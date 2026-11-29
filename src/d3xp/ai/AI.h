@@ -272,6 +272,11 @@ public:
 
 							// Outputs a list of all monsters to the console.
 	static void				List_f( const idCmdArgs &args );
+							// openD3: this AI's state for the playthrough helpers (gamesys/SysCmds.cpp).
+	void					OpenD3Describe( idStr &text ) const;
+	bool					OpenD3Activated( void ) const;
+	const char *			OpenD3StateName( void ) const;
+	const char *			OpenD3MoveName( void ) const;
 
 							// Finds a path around dynamic obstacles.
 	static bool				FindPathAroundObstacles( const idPhysics *physics, const idAAS *aas, const idEntity *ignore, const idVec3 &startPos, const idVec3 &seekPos, obstaclePath_t &path );

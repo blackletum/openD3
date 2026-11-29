@@ -31,4 +31,14 @@ If you have questions concerning this license or the applicable additional terms
 
 void	D_DrawDebugLines( void );
 
+// openD3: the playthrough helpers' hooks (SysCmds.cpp)
+class idPlayer;
+class idAI;
+class idEntity;
+void	OpenD3_NoteMapStart( bool restored );
+void	OpenD3_RunFrame( void );
+void	OpenD3_HarnessUsercmd( idPlayer *player, usercmd_t &cmd );
+void	OpenD3_NotePlayerDamage( idPlayer *player, idEntity *inflictor, idEntity *attacker, const char *damageDefName, int damage );
+void	OpenD3_NoteAIKilled( idAI *ai, idEntity *inflictor, idEntity *attacker );
+
 #endif /* !__SYS_CMDS_H__ */

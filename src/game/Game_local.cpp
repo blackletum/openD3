@@ -1203,6 +1203,9 @@ void idGameLocal::InitFromNewMap( const char *mapName, idRenderWorld *renderWorl
 
 	gamestate = GAMESTATE_ACTIVE;
 
+	// openD3: the playthrough helpers' map-start config
+	OpenD3_NoteMapStart( false );
+
 	Printf( "--------------------------------------\n" );
 }
 
@@ -1438,6 +1441,9 @@ bool idGameLocal::RestoreSaveGame( idRestoreGame &savegame, const char *mapName 
 	animationLib.FlushUnusedAnims();
 
 	gamestate = GAMESTATE_ACTIVE;
+
+	// openD3: the playthrough helpers' map-start config
+	OpenD3_NoteMapStart( true );
 
 	Printf( "--------------------------------------\n" );
 
@@ -2236,6 +2242,9 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 #endif
 
 	player = GetLocalPlayer();
+
+	// openD3: the playthrough helpers (gamesys/SysCmds.cpp)
+	OpenD3_RunFrame();
 
 	if ( !isMultiplayer && g_stopTime.GetBool() ) {
 		// clear any debug lines from a previous frame

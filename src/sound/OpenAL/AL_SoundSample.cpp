@@ -1105,6 +1105,22 @@ void idSoundSample_OpenAL::LoadResource()
 			{
 				loaded = LoadRoQ( roqName );
 			}
+
+#ifdef OPEND3
+			// openD3: Doom 3 swapped only the shader's own extension for .ogg, so
+			// player_rocketlauncher_reload's "rocket_launcher_reload.st.wav"
+			// loads the retail "rocket_launcher_reload.st.ogg". The sample's name
+			// arrives with that extension already stripped, and SetFileExtension
+			// then takes ".st" for one; try the name with .ogg and .wav appended.
+			if( !loaded && !preferRoQ && ext.Length() )
+			{
+				idStr appendedOgg = sampleName;
+				appendedOgg.Append( ".ogg" );
+				idStr appendedWav = sampleName;
+				appendedWav.Append( ".wav" );
+				loaded = LoadOgg( appendedOgg ) || LoadWav( appendedWav );
+			}
+#endif
 		}
 
 		if( loaded )

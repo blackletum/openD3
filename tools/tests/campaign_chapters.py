@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOOM3 = [
     ("game/mars_city1", ""), ("game/mc_underground", ""), ("game/mars_city2", ""), ("game/admin", ""),
     ("game/alphalabs1", ""), ("game/alphalabs2", ""), ("game/alphalabs3", ""), ("game/alphalabs4", ""),
-    ("game/enpro", ""), ("game/commoutside", ""), ("game/communications", ""), ("game/recycling1", ""),
+    ("game/enpro", ""), ("game/commoutside", ""), ("game/comm1", ""), ("game/recycling1", ""),
     ("game/recycling2", ""), ("game/monorail", ""), ("game/delta1", ""), ("game/delta2a", ""),
     ("game/delta2b", ""), ("game/delta3", ""), ("game/delta4", ""), ("game/hell1", ""),
     ("game/delta5", ""), ("game/cpu", ""), ("game/cpuboss", ""), ("game/site3", ""),

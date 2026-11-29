@@ -4349,6 +4349,31 @@ void idCollisionModelManagerLocal::LoadMap( const idMapFile *mapFile, bool force
 	EnsureModelTable();
 	SetupTrmModelStructure();
 
+#ifdef OPEND3
+	// openD3: Doom 3's game frees no collision models at a map change, since
+	// id's LoadMap freed the previous map itself, and it never gives back the
+	// reference each clip model's LoadModel takes. Release what the previous
+	// map held, its own models and those references, and purge what is left
+	// unused, or every level's models stay resident and the table runs out of
+	// slots a few levels into the campaign ("LoadModel: no free slots").
+	if ( loaded && mapName.Length() && mapName.Icmp( mapFile->GetName() ) != 0 ) {
+		FreeMap( mapName.c_str() );
+		int inUse = 0;
+		for ( int i = 0; i < numModels; i++ ) {
+			if ( models[i] != NULL && CM_IsRenderModelName( models[i]->name.c_str() ) ) {
+				models[i]->refCount = 0;
+			}
+		}
+		PurgeModels();
+		for ( int i = 0; i < numModels; i++ ) {
+			if ( models[i] != NULL && models[i]->fileTime != static_cast<ID_TIME_T>( -1 ) ) {
+				inUse++;
+			}
+		}
+		common->Printf( "Collision models of %s released: %i of %i slots still hold a model\n", mapName.c_str(), inUse, numModels );
+	}
+#endif
+
 	// Collision data decoded from the generated cache must not outlive a pure
 	// lock (or fs_restrict); a purged world model is rebuilt below. See
 	// idFileSystemLocal::GeneratedCacheReadsRefused.

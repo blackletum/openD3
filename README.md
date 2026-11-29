@@ -126,6 +126,7 @@ These guides follow the current source tree. Start with [release status](docs/us
 - [TECHNICAL.md](TECHNICAL.md): layout, modules, configuration and dependencies
 - [AGENTS.md](AGENTS.md): project rules and the debug loop
 - [The rebase record](docs/dev/doom3-rebase.md): how openD3 moved onto openQ4, the engine/game contract and the open items
+- [The roadmap](docs/dev/roadmap.md): the plan for closing the open items and the gaps against openQ4, in priority order
 - [Game source provenance](docs/dev/game-source-provenance.md): where the game library came from
 - [UI visual design](docs/dev/ui-visual-design.md) and the [Interface Atlas](docs/dev/ui/atlas/opend3-interface-atlas.html): the measured Doom 3 interface and the contract for the new one
 - [TrueType font system](docs/dev/ttf-font-system.md): the faces rebuilt from Doom 3's bitmap fonts and how the engine draws with them

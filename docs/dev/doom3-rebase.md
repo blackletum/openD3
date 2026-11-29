@@ -44,7 +44,9 @@ The branch history, oldest first:
    headphone HRTF off unless chosen, video capture (`recordVideo`),
    controller aim assist, gyro and an on-screen keyboard, an HTTPS
    server-list fallback (`net_serverListUrl`), engine-side bans, mutes and
-   an admin log, retained GUIs in saves that survive an edited document,
+   an admin log (the engine side only: aim assist has no game to pick its
+   targets, the keyboard has no Doom 3 document and the ban list nothing to
+   feed it; see the [roadmap](roadmap.md)), retained GUIs in saves that survive an edited document,
    a Low preset without shadows, integrated GPUs detected as Low, a
    `fatal.log` on Windows, and VR session work. The one before it, through
    `d3056567a` (2026-11-21), brought HBAO and GTAO beside SSAO (`r_ssaoMethod`) with
@@ -850,7 +852,9 @@ run a map.
 
 ## Open items
 
-Listed roughly by how much they block a player.
+Listed roughly by how much they block a player. The [roadmap](roadmap.md)
+plans the work that closes them, with the gaps against upstream, in order
+and with what counts as done.
 
 1. **Resurrection of Evil is unverified.** The expansion mounts and its
    module initialises, but no map of its own has been loaded: the machine this
@@ -1041,10 +1045,13 @@ Listed roughly by how much they block a player.
 13. **Gaps left by the comparison with upstream** (2026-11-29, against
     `6247f644c`, read from the code; the fixes it led to are under
     "Verified").
-    - Not merged: six upstream commits after `85c34e0c5`. Only `5ebe09835`
-      reaches the engine: an Experimental tab for the renderer's SSR, SSGI,
-      froxel volumetrics, dynamic resolution and GPU skinning previews.
-      openD3's SYSTEM page has no such tab.
+    - Not merged: thirteen upstream commits after `85c34e0c5`, through
+      `5440073e8` (roadmap SYNC-01). The engine parts are an Experimental
+      tab for the renderer's SSR, SSGI, froxel volumetrics, dynamic
+      resolution and GPU skinning previews (openD3's SYSTEM page has no
+      such tab), openQ4-ios's fixes for every platform, server lists from
+      every configured master, and one save-layout rule for trees without
+      git history.
     - Inert without game support, beyond gate D9: controller aim assist (the
       engine reads `in_aimAssistSlow`, `in_aimAssistYaw` and
       `in_aimAssistPitch`, which only upstream's game sets); VR hands, weapon

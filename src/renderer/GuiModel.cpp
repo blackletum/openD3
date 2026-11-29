@@ -740,7 +740,7 @@ EmitSurface
 ================
 */
 void idGuiModel::EmitSurface( guiModelSurface_t *surf, float modelMatrix[16], float modelViewMatrix[16], bool depthHack,
-		const viewEntity_t *sharedSpace, bool surfaceGui, bool hostReflected ) {
+		const viewEntity_t *sharedSpace, bool surfaceGui, bool hostReflected, const guiScreenFit_t *fit ) {
 	srfTriangles_t	*tri;
 
 	if ( surf->numVerts == 0 ) {
@@ -760,6 +760,12 @@ void idGuiModel::EmitSurface( guiModelSurface_t *surf, float modelMatrix[16], fl
 	// guis, need to access the verts in cpu space, not just through the vertex range
 	tri->verts = (idDrawVert *)R_FrameAlloc( tri->numVerts * sizeof( tri->verts[0] ) );
 	memcpy( tri->verts, &verts[surf->firstVert], tri->numVerts * sizeof( tri->verts[0] ) );
+	if ( fit != NULL ) {
+		for ( int i = 0; i < tri->numVerts; i++ ) {
+			tri->verts[i].xyz.x = tri->verts[i].xyz.x * fit->xScale + fit->xBias;
+			tri->verts[i].xyz.y = tri->verts[i].xyz.y * fit->yScale + fit->yBias;
+		}
+	}
 
 	// move the verts to the vertex cache
 	tri->ambientCache = vertexCache.AllocFrameTemp( tri->verts, tri->numVerts * sizeof( tri->verts[0] ) );
@@ -819,6 +825,68 @@ void idGuiModel::EmitToCurrentView( float modelMatrix[16], bool depthHack, bool 
 	for ( int i = 0 ; i < surfaces.Num() ; i++ ) {
 		EmitSurface( &surfaces[i], modelMatrix, modelViewMatrix, depthHack, NULL, true, hostReflected );
 	}
+}
+
+/*
+================
+R_FitDoom3DemoSurface
+
+openD3: the 2D of a Doom 3 render demo (OPEND3_RENDERDEMO_DOOM3_LAST_VERSION)
+was laid out on Doom 3's 4:3 screen, and 640x480 drawn over a wider or taller
+one stretches it. Each surface keeps its shape instead and goes where openD3's
+own HUD layouts put such pieces: one that covers the screen (a fade, the
+damage vignette, double vision) still covers it; one in the middle third stays
+in the middle; any other docks to the nearer edge, so the HUD's panels sit in
+the screen's corners. A recording names no windows, only surfaces, so the
+side is read from where each surface lies. Without docking (ui_widescreenLayouts
+0) every surface stays in a centred 4:3 picture, as the stock HUD then does.
+False when the surface keeps its place, as on a 4:3 screen.
+================
+*/
+static bool R_FitDoom3DemoSurface( const idDrawVert *verts, int numVerts, float screenAspect, bool dock, guiScreenFit_t &fit ) {
+	static const float DOOM3_SCREEN_ASPECT = 4.0f / 3.0f;
+	if ( numVerts <= 0 || idMath::Fabs( screenAspect - DOOM3_SCREEN_ASPECT ) < 0.01f ) {
+		return false;
+	}
+	idBounds bounds;
+	bounds.Clear();
+	for ( int i = 0; i < numVerts; i++ ) {
+		bounds.AddPoint( verts[i].xyz );
+	}
+	fit.xScale = 1.0f;
+	fit.xBias = 0.0f;
+	fit.yScale = 1.0f;
+	fit.yBias = 0.0f;
+	// along the axis the screen has more room in: a surface's lowest and
+	// highest coordinate, the axis's length and the scale that keeps the shape
+	const bool wide = screenAspect > DOOM3_SCREEN_ASPECT;
+	const int axis = wide ? 0 : 1;
+	const float low = bounds[0][axis];
+	const float high = bounds[1][axis];
+	const float length = wide ? SCREEN_WIDTH : SCREEN_HEIGHT;
+	const float scale = wide ? DOOM3_SCREEN_ASPECT / screenAspect : screenAspect / DOOM3_SCREEN_ASPECT;
+	float anchor;
+	if ( low <= 0.5f && high >= length - 0.5f ) {
+		return false;
+	} else if ( !dock || ( low >= length / 3.0f && high <= length * 2.0f / 3.0f ) ) {
+		anchor = 0.5f;
+	} else if ( high <= length * 0.55f ) {
+		anchor = 0.0f;
+	} else if ( low >= length * 0.45f ) {
+		anchor = 1.0f;
+	} else {
+		anchor = 0.5f;
+	}
+	// the anchor point of the axis stays where it is
+	const float bias = anchor * length * ( 1.0f - scale );
+	if ( wide ) {
+		fit.xScale = scale;
+		fit.xBias = bias;
+	} else {
+		fit.yScale = scale;
+		fit.yBias = bias;
+	}
+	return true;
 }
 
 /*
@@ -933,13 +1001,26 @@ void idGuiModel::EmitFullScreen( void ) {
 	viewDef_t	*oldViewDef = tr.viewDef;
 	tr.viewDef = viewDef;
 
+	// openD3: a Doom 3 render demo's 2D, laid out for 4:3 (R_FitDoom3DemoSurface),
+	// unless every 2D interface is to stretch (ui_aspectCorrection 0)
+	const bool fitDoom3Demo = this == tr.demoGuiModel && session != NULL &&
+		session->renderdemoVersion >= 1 && session->renderdemoVersion <= OPEND3_RENDERDEMO_DOOM3_LAST_VERSION &&
+		cvarSystem->GetCVarBool( "ui_aspectCorrection" );
+	const bool dockDoom3Demo = fitDoom3Demo && cvarSystem->GetCVarBool( "ui_widescreenLayouts" );
+	const int viewportWidth = viewDef->viewport.x2 - viewDef->viewport.x1 + 1;
+	const int viewportHeight = viewDef->viewport.y2 - viewDef->viewport.y1 + 1;
+	const float screenAspect = viewportHeight > 0 ? static_cast<float>( viewportWidth ) / viewportHeight : 0.0f;
+
 	// add the surfaces to this view
 	for ( int i = 0 ; i < surfaces.Num() ; i++ ) {
+		guiScreenFit_t fit;
+		const bool fitted = fitDoom3Demo && screenAspect > 0.0f && surfaces[i].numVerts > 0 &&
+			R_FitDoom3DemoSurface( &verts[surfaces[i].firstVert], surfaces[i].numVerts, screenAspect, dockDoom3Demo, fit );
 		// Fullscreen surfaces use exactly the view's cleared world space. Its
 		// frame lifetime covers deferred/SMP consumption, and its identity lets
 		// the backend retain the same transform between adjacent GUI draws.
 		EmitSurface( &surfaces[i], viewDef->worldSpace.modelMatrix, viewDef->worldSpace.modelViewMatrix, false,
-			r_guiSharedSpace.GetBool() ? &viewDef->worldSpace : NULL );
+			r_guiSharedSpace.GetBool() ? &viewDef->worldSpace : NULL, false, false, fitted ? &fit : NULL );
 	}
 
 	tr.viewDef = oldViewDef;

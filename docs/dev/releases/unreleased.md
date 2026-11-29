@@ -162,4 +162,9 @@ is limited to what the [rebase record](../doom3-rebase.md#verified) covers. See
 - Play and time the render demos that ship with Doom 3: `timeDemo demo1`,
   Doom 3's standard benchmark, runs to its end, and `playDemo shot_demo001`
   and `shot_demo002` show their frames. Doom 3's own demo layout (versions 1
-  and 2) is read beside openD3's.
+  and 2) is read beside openD3's. On a screen that is not 4:3 their HUD keeps
+  its shape in the corners and their view widens to the screen.
+- Launch with the retained interface, openD3's default: the guides, `AGENTS.md`
+  and the generated VS Code launch configurations no longer pass
+  `ui_retained 0`, and a retained launch no longer warns at every map that
+  upstream's retained HUD documents are missing.

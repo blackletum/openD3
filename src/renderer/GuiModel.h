@@ -42,6 +42,12 @@ class idGuiModel;
 // the frame's screen 2D, a retained layer's content, or NULL (GuiModel.cpp).
 idGuiModel *R_DemoGuiTarget();
 
+// A 2D surface's place on a screen of another shape than the one it was laid
+// out for: x' = x * xScale + xBias, y' = y * yScale + yBias, in 640x480 units.
+typedef struct {
+	float	xScale, xBias, yScale, yBias;
+} guiScreenFit_t;
+
 class idGuiModel {
 public:
 	idGuiModel();
@@ -86,7 +92,8 @@ private:
 	bool	ReadSurfacesFromDemo( idDemoFile *demo );
 	void	AdvanceSurf();
 	void	EmitSurface( guiModelSurface_t *surf, float modelMatrix[16], float modelViewMatrix[16], bool depthHack,
-				const struct viewEntity_s *sharedSpace = NULL, bool surfaceGui = false, bool hostReflected = false );
+				const struct viewEntity_s *sharedSpace = NULL, bool surfaceGui = false, bool hostReflected = false,
+				const guiScreenFit_t *fit = NULL );
 
 	guiModelSurface_t		*surf;
 

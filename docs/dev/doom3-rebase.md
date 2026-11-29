@@ -620,6 +620,30 @@ release of Doom 3 (1.3.1 packs):
   - openD3's own render demos still play: a 900-frame recording on
     `game/alphalabs1` read back as v15, and `timeDemoQuit` rendered all 900
     frames and quit.
+  - The frame keeps its shape on screens that are not 4:3 (2026-11-29,
+    OpenGL, `ui_retained 1`). The recorded 2D, laid out for 640x480, had
+    stretched across 16:9: `GuiModel.cpp` now draws a Doom 3 demo's
+    full-screen surfaces (the damage vignette, double vision, the armour
+    effect) full-screen, keeps the crosshair centred and docks every other
+    surface to the nearer edge at its own shape, as openD3's live HUD layout
+    does; `ui_widescreenLayouts 0` centres the 4:3 HUD and
+    `ui_aspectCorrection 0` stretches it, as for the stock HUD. The recorded
+    view, framed with Doom 3's 4:3 fields of view, keeps its vertical one
+    and widens the horizontal one as `idGameLocal::CalcFov` does (the
+    reverse where the screen is taller than 4:3). Seen at 1280x720 on
+    `shot_demo001`, `shot_demo002` and demo1 partway, and at 600x900 on
+    `shot_demo002`: the panels sit in the corners like the live HUD on
+    `alphalabs1`, the crosshair is round, and the cacodemons keep their
+    shape, where the tall window had squeezed them. Every surface the three
+    retail demos draw lies wholly in the screen's left or right half, the
+    middle third or across the whole width, which is what the docking reads;
+    a recording with a full-screen GUI such as the PDA was not at hand.
+- The retained interface as the default for launches (2026-11-29, OpenGL,
+  1280x720, `ui_retained 1`): a map load on `game/alphalabs1` logs the same
+  47 distinct warnings as with `ui_retained 0`; before, it added the missing
+  Remastered HUD document, the missing HUD artwork for `guis/hud.gui` and
+  `guis/cursor.gui`, and five images upstream's retained HUD precaches.
+  The HUD drawn is the stock one with openD3's wide layout.
   - Not checked: sound during `playDemo` (a timedemo is muted; its sound
     commands were all read without a warning); the 26 frames of demo1 that
     record Doom 3's double vision (crop, render, capture `_scratch`, uncrop),
@@ -730,13 +754,13 @@ Listed roughly by how much they block a player.
    pages, with the Mods and Multiplayer Settings panels in the title, are
    built to the
    [visual design specification](ui-visual-design.md) and present with
-   `ui_retained 1` ([retained Doom 3 menus](ui/retained-menus.md)). Every
-   other page and the HUD have none, so launches
-   still
-   pin `ui_retained 0` (the cvar itself defaults to 1) and the stock Doom 3 GUIs remain their interface. With
-   `ui_retained 1` the pages without a document are the stock ones, reached
-   from the retained home, and a map load warns that the retained HUD
-   documents are missing before it uses the stock HUD.
+   `ui_retained 1` ([retained Doom 3 menus](ui/retained-menus.md)), the
+   default, which launches and the generated launch configurations now pin
+   (2026-11-29). Every other page and the HUD have none: the pages without a
+   document are the stock ones, reached from the retained home, and the HUD
+   is the stock one. openD3 ships no retained HUD artwork or Remastered HUD
+   documents, so under `OPEND3` the retained HUD no longer warns at every map
+   load that they are missing, nor precaches upstream's HUD images.
 6. **Tooling under `tools/` is inherited and unadapted.** The test corpus,
    validation profiles, packaging, installer and release scripts were written
    for openQ4. They were renamed mechanically and have not been run for

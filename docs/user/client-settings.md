@@ -8,7 +8,7 @@ This guide covers the handful of settings you need to run openD3 today, and wher
 
 For now, most of what you will change is on the command line:
 
-- **The interface**: every launch needs `+set ui_retained 0`
+- **The interface**: openD3's retained menus, or Doom 3's own with `+set ui_retained 0`
 - **The window**: windowed or fullscreen
 - **The renderer**: OpenGL or Vulkan
 - **Logging**: a log file to attach when something goes wrong
@@ -27,7 +27,7 @@ Put these after the executable name. Each `+set` takes a name and a value.
 
 | Option | What it does |
 |---|---|
-| `+set ui_retained 0` | Use Doom 3's own menus and HUD. Always needed; see [The Interface](#the-interface) |
+| `+set ui_retained 0` | Use Doom 3's own menus throughout instead of the retained ones; see [The Interface](#the-interface) |
 | `+set r_fullscreen 0` | Start in a window. `1` starts fullscreen |
 | `+set r_renderApi vulkan` | Use the Vulkan renderer. `gl`, the default, is OpenGL. Read at startup only |
 | `+set fs_basepath "<folder>"` | The Doom 3 folder that contains `base/`, if openD3 does not find it by itself |
@@ -39,7 +39,7 @@ Put these after the executable name. Each `+set` takes a name and a value.
 A complete example:
 
 ```text
-openD3-client_x64 +set r_fullscreen 0 +set ui_retained 0 +set logFile 2 +set logFileName logs/opend3.log
+openD3-client_x64 +set r_fullscreen 0 +set logFile 2 +set logFileName logs/opend3.log
 ```
 
 `r_mode`, `r_customWidth`, `r_customHeight` and `r_screen` choose the display mode and monitor. They come from openQ4 and have not been checked on openD3.
@@ -55,9 +55,9 @@ The choice is read when openD3 starts, so set it on the command line or restart 
 
 ## The Interface
 
-openD3 uses Doom 3's original menus, HUD and in-world screens. The engine also carries the newer interface openQ4 built, switched by `ui_retained`, but that interface has no Doom 3 pages. Launch with `+set ui_retained 0` every time.
+openD3 starts in its retained interface (`ui_retained 1`), vector pages drawn in Doom 3's style: the start-up screen, the system check, the title screen, the pause menu, the message box, the death screen, the level loading screens, the in-game multiplayer menu and the Load Game, Save Game, Controls, Game Options, System, Mods, Credits, Game Browser, Create Server and Multiplayer Settings pages. Every other page, the HUD and the in-world screens are Doom 3's originals. `+set ui_retained 0` uses Doom 3's original menus throughout; the setting is saved, so set it back to 1 to return.
 
-On a widescreen or tall display the menus, HUD and loading screens use the whole screen: the HUD sits in the corners and the menu frame reaches the edges, without stretching the artwork. The PDA keeps its 4:3 screen, with a softened view of the game beside it.
+On a widescreen or tall display the menus, HUD and loading screens use the whole screen: the HUD sits in the corners and the menu frame reaches the edges, without stretching the artwork. The PDA keeps its 4:3 screen, with a softened view of the game beside it. Doom 3's own recorded demos (`timeDemo demo1`) are drawn the same way: their HUD sits in the corners at its own shape and their view widens to the screen.
 
 | Setting | Default | What it does |
 | --- | --- | --- |

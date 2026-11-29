@@ -10835,6 +10835,45 @@ void idSessionLocal::PacifierUpdate() {
 
 /*
 ===============
+Session_RenderDemoViewForScreen
+
+The view a render demo's frame draws. openD3: a Doom 3 render demo's views
+were framed for Doom 3's 4:3 screen and record that frame's fields of view.
+On a screen of another shape the view keeps the recorded vertical field of
+view and widens the horizontal one, or keeps the horizontal one where the
+screen is narrower than the frame and widens the vertical one, as the game's
+own view does (idGameLocal::CalcFov), rather than stretching the frame.
+===============
+*/
+static renderView_t Session_RenderDemoViewForScreen( const renderView_t &recorded, int renderdemoVersion ) {
+	renderView_t view = recorded;
+#if defined( OPEND3 )
+	const float screenWidth = static_cast<float>( renderSystem->GetScreenWidth() );
+	const float screenHeight = static_cast<float>( renderSystem->GetScreenHeight() );
+	if ( renderdemoVersion < 1 || renderdemoVersion > OPEND3_RENDERDEMO_DOOM3_LAST_VERSION ||
+		 screenWidth <= 0.0f || screenHeight <= 0.0f ||
+		 !( view.fov_x > 0.0f && view.fov_x < 180.0f ) || !( view.fov_y > 0.0f && view.fov_y < 180.0f ) ) {
+		return view;
+	}
+	const float aspect = screenWidth / screenHeight;
+	const float tanHalfX = tanf( DEG2RAD( view.fov_x * 0.5f ) );
+	const float tanHalfY = tanf( DEG2RAD( view.fov_y * 0.5f ) );
+	float fovX = RAD2DEG( 2.0f * atanf( tanHalfY * aspect ) );
+	float fovY = view.fov_y;
+	if ( fovX < view.fov_x ) {
+		fovX = view.fov_x;
+		fovY = RAD2DEG( 2.0f * atanf( tanHalfX / aspect ) );
+	}
+	view.fov_x = fovX;
+	view.fov_y = fovY;
+#else
+	(void)renderdemoVersion;
+#endif
+	return view;
+}
+
+/*
+===============
 idSessionLocal::Draw
 ===============
 */
@@ -10928,7 +10967,8 @@ void idSessionLocal::Draw() {
 			// Playback controls are translucent, so keep the current recorded
 			// frame live behind them even though this GUI does not request the
 			// ordinary in-game "gameDraw" path.
-			rw->RenderScene( &currentDemoRenderView );
+			const renderView_t demoView = Session_RenderDemoViewForScreen( currentDemoRenderView, renderdemoVersion );
+			rw->RenderScene( &demoView );
 			renderSystem->DrawDemoPics();
 #if defined( OPEND3 )
 		} else if ( guiActive == guiSystem && guiSystem != NULL && guiMainMenu != NULL && !RetainedSystemOverGame() ) {
@@ -11015,7 +11055,8 @@ void idSessionLocal::Draw() {
 			menuIntroBlackoutFadeStart = -1;
 		}
 	} else if ( readDemo ) {
-		rw->RenderScene( &currentDemoRenderView );
+		const renderView_t demoView = Session_RenderDemoViewForScreen( currentDemoRenderView, renderdemoVersion );
+		rw->RenderScene( &demoView );
 		renderSystem->DrawDemoPics();
 	} else if ( mapSpawned ) {
 		bool gameDraw = false;

@@ -52,6 +52,7 @@ std::string Key(std::string key) {
 // MAX_USERCMD_DUPLICATION repeats the attack let go.
 struct Catalog {
 	std::string error; // why there is no catalog
+	bool missing=false; // the artwork or its registry is not installed
 	bool prefetched=false; // a worker parsed the artwork during the level load
 	opend3::ui::Document artwork;
 	std::map<std::string,std::string> materials,imageAliases;
@@ -84,7 +85,7 @@ std::shared_ptr<const Catalog> SharedCatalog() {
 	if (catalog) return catalog;
 	auto loaded=std::make_shared<Catalog>();
 	std::string registry,artwork;
-	if (!Read(Registry,registry) || !Read(Artwork,artwork)) loaded->error="missing retained artwork catalog";
+	if (!Read(Registry,registry) || !Read(Artwork,artwork)) { loaded->error="missing retained artwork catalog"; loaded->missing=true; }
 	else if (ReadRegistry(registry,*loaded)) {
 		std::vector<opend3::ui::Diagnostic> diagnostics;
 		std::string prefetchedSource; ID_TIME_T prefetchedStamp=FILE_NOT_FOUND_TIMESTAMP;
@@ -125,6 +126,10 @@ bool idRetainedHud::Usable() const { return !impl->attempted || impl->view!=null
 void idRetainedHud::Precache() {
 	PrefetchCatalog();
 	if (!cvarSystem->GetCVarBool("ui_retained")) return;
+#if defined( OPEND3 )
+	// openD3 ships no retained HUD artwork, so nothing would draw these images.
+	if (fileSystem->ReadFile(Artwork,nullptr)<0) return;
+#endif
 	// Game-owned damage numbers use the console atlas outside the GUI font
 	// loader. Prepare its retained alias while image loading is deferred too.
 	RetainedUI_PrecacheImage("fonts/english/bigchars",false);
@@ -184,6 +189,11 @@ bool idRetainedHud::Prepare(const char* source) {
 	const int started=Sys_Milliseconds();
 	const bool shared=catalog!=nullptr;
 	impl->catalog=SharedCatalog();
+#if defined( OPEND3 )
+	// openD3 ships no retained HUD artwork: its stock HUDs are the HUD, which
+	// is no failure to report at every level.
+	if (impl->catalog->missing) return false;
+#endif
 	if (!impl->catalog->error.empty()) { impl->Failure(source,impl->catalog->error); return false; }
 	impl->view=RetainedUI_CreateView(); std::vector<Diagnostic> diagnostics;
 	if (!impl->view || !RetainedUI_LoadParsedView(impl->view,impl->catalog->artwork,Artwork,diagnostics)) {
@@ -394,7 +404,13 @@ struct idRemasteredHud::Impl {
 	// generator's join events and readbacks, so the source parses once.
 	bool Load(const char* source) {
 		if (idLegacyHudLayout::ModOwns(source)) { failed=true; return false; }
-		if (fileSystem->ReadFile(document.c_str(),nullptr)<0) { Fail("the document is not installed"); return false; }
+		if (fileSystem->ReadFile(document.c_str(),nullptr)<0) {
+#if defined( OPEND3 )
+			// openD3 ships no Remastered HUD documents: the stock layout is the HUD.
+			reported=true;
+#endif
+			Fail("the document is not installed"); return false;
+		}
 		gui=uiManager->FindGui(document.c_str(),true,true);
 		if (!gui) { Fail("the document did not load"); return false; }
 		const auto* model=UI_RetainedDocumentModel(gui);

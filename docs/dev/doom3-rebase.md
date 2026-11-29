@@ -754,9 +754,59 @@ release of Doom 3 (1.3.1 packs):
     with the controller (B closed the pause menu in two of five tries; the
     retained menus refuse input while the window has no focus, which
     these runs never gave it, so the misses were not judged); the run
-    button; the PDA's cursor, which no controller moves (see "Open
-    items"); multiplayer; Vulkan; Resurrection of Evil, whose bindings
-    use the same impulses but whose `default.cfg` was not at hand.
+    button (see the next item); the PDA's cursor, which no controller
+    moves (see "Open items"); multiplayer; Vulkan; Resurrection of Evil,
+    whose bindings use the same impulses but whose `default.cfg` was not
+    at hand.
+- Running and Always Run (2026-11-29). `in_alwaysRun` now applies only in
+  multiplayer, as id's `UsercmdGen.cpp` had it: `IsRunButtonActive` and
+  `InitCurrent` test `idAsyncNetwork::IsActive()` at two `OPEND3` sites,
+  and the CVar's help says "only in MP". Its default stays `1`. That value
+  now matters only in multiplayer, where Doom 3 left the choice to the
+  Multiplayer settings page (Always Run, `#str_04102`, which openD3's
+  retained and stock pages both show), and the controller's default look
+  speed (PAD-02) is still derived from it. Upstream's
+  `MigrateLegacyRunDefaults`, which turned a saved `in_alwaysRun 0` into
+  `1` once for Quake 4's footstep-authored run animations, is compiled
+  out with its `in_runDefaultMigrated` flag: in Doom 3 a saved `0` is the
+  player's choice. Two runs of the staged client on OpenGL in a 1280x720
+  window that was never activated, `ui_retained 1`, `s_noSound 1`, with
+  no saved settings: `+devmap game/alphalabs1 +waitMsec 22000 +exec
+  <cfg>`. Each measured leg pushed a virtual Xbox controller's left stick
+  (`virtualController`) fully forward for 700 ms, then waited 500 ms for
+  the player to stop, and did the same backwards. The run button was
+  Classic's left-stick click (`_speed`). Positions came from `getviewpos`
+  and game time from `sys.getTime()` through `script`. The second run's
+  figures, each leg 1.0 to 1.3 s of game time:
+  - Single player: a fresh profile reads `in_alwaysRun 1`, and
+    `in_runDefaultMigrated` no longer exists. The stick alone walked 98
+    and 100 units. With the click held the player ran 161 units, and a
+    forward leg that stopped at 138 met something at the same spot as the
+    layouts run's 136 (y 935.7). After 26 s of walking back and forth the
+    click still ran 161 and 164 units. After 26 s of running back and
+    forth with it held, it gave 108 and 113, against 98 and 85 for
+    walking straight afterwards; after 6 s standing still it ran 161
+    again. Doom 3's player runs at 220 units a second for 20 of its 24 s
+    of stamina and then slows to the 140 of a walk (`idPlayer::AdjustSpeed`,
+    the player definition's `pm_` keys), so the run button now runs,
+    walking spends no stamina, and running does.
+  - Multiplayer: a listen server on `game/mp/d3dm1` (Deathmatch, in
+    warmup), started by `spawnServer` from the same script. The stick
+    alone ran 204 and 199 units, and with the click held the player
+    walked 116 and 114 (the first run; the second run's spawn point put a
+    step and a slope in the way, and gave 186 and 152 against 75 and 114).
+  - The first run's three legs after the running shuttle came out at
+    about half length, which was not explained: that window had been
+    minimized from outside once, and its mouse was live (the view turned
+    2 degrees). The second run added the game-time stamps and
+    `in_mouse 0`, and was not minimized.
+  - Not covered: Shift and the other keyboard paths (the same `_speed`
+    button, but no key was pressed); the turn keys, which in single
+    player now turn faster only while the run button is held, as in
+    Doom 3; `in_toggleRun`; Resurrection of Evil, whose player runs and
+    spends stamina by the same code; the Android touch controls'
+    always-run switch, which sets `in_alwaysRun` and so now changes only
+    multiplayer.
 
 That is all that has been run. In particular, nothing here is evidence for:
 playing past the first cinematic, combat, AI, the PDA beyond its first page,
@@ -1003,11 +1053,6 @@ Listed roughly by how much they block a player.
       buttons, so its first-use tip ("Click to Continue") stays up until
       View closes the PDA. In-world screens are not affected: they follow
       the crosshair.
-    - `in_alwaysRun` (default `1`) applies in single player. Doom 3 applied
-      it only in multiplayer; openD3's `UsercmdGen.cpp` follows upstream's
-      Quake 4 rule. In single player the player therefore always runs and
-      spends stamina, and the run button (Shift, the left stick's click)
-      walks.
     - Quake 4's context actions are still offered (`KeyInput.cpp`, PAD-06):
       with the scores held in a match RB runs `buymenu`, and D-pad up
       becomes voice chat when two buttons show the scores (none of openD3's

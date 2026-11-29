@@ -571,8 +571,14 @@ idCVar idUsercmdGenLocal::in_yawSpeed( "in_yawspeed", "140", CVAR_SYSTEM | CVAR_
 idCVar idUsercmdGenLocal::in_pitchSpeed( "in_pitchspeed", "140", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT, "pitch change speed when holding down look _lookUp or _lookDown button" );
 idCVar idUsercmdGenLocal::in_angleSpeedKey( "in_anglespeedkey", "1.5", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_FLOAT, "angle change scale when holding down _speed button" );
 idCVar idUsercmdGenLocal::in_freeLook( "in_freeLook", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "look around with mouse (reverse _mlook button)" );
+#if defined( OPEND3 )
+// Doom 3 applies always run only in multiplayer (IsRunButtonActive), so
+// there is no Quake 4 run default to migrate
+idCVar idUsercmdGenLocal::in_alwaysRun( "in_alwaysRun", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "always run (reverse _speed button) - only in MP" );
+#else
 idCVar idUsercmdGenLocal::in_alwaysRun( "in_alwaysRun", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "always run (reverse _speed button)" );
 static idCVar in_runDefaultMigrated( "in_runDefaultMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "one-time migration flag for legacy openD3 run defaults" );
+#endif
 idCVar idUsercmdGenLocal::in_toggleRun( "in_toggleRun", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "pressing _speed button toggles run on/off - only in MP" );
 idCVar idUsercmdGenLocal::in_toggleCrouch( "in_toggleCrouch", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "pressing _movedown button toggles player crouching/standing" );
 idCVar idUsercmdGenLocal::in_toggleZoom( "in_toggleZoom", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "pressing _zoom button toggles zoom on/off" );
@@ -711,6 +717,7 @@ bool idUsercmdGenLocal::Inhibited( void ) {
 	return inhibitCommands != 0 || RetainedUI_IsOpen() || NativeInput_Inhibited();
 }
 
+#if !defined( OPEND3 )
 /*
 ================
 idUsercmdGenLocal::MigrateLegacyRunDefaults
@@ -733,6 +740,7 @@ void idUsercmdGenLocal::MigrateLegacyRunDefaults( void ) {
 
 	in_runDefaultMigrated.SetBool( true );
 }
+#endif
 
 /*
 ================
@@ -741,10 +749,17 @@ idUsercmdGenLocal::IsRunButtonActive
 Retail Quake 4 treats _speed as an inversion of in_alwaysRun in both SP and MP.
 The player footstep events are authored on the run anims, so honoring that logic
 is required to reach the retail movement/sound path.
+
+openD3: Doom 3 inverts _speed only in multiplayer, as id's UsercmdGen.cpp did.
+In single player _speed runs and running spends stamina (idPlayer::AdjustSpeed).
 ================
 */
 bool idUsercmdGenLocal::IsRunButtonActive( void ) const {
+#if defined( OPEND3 )
+	return ( toggled_run.on != 0 ) != ( in_alwaysRun.GetBool() && idAsyncNetwork::IsActive() );
+#else
 	return ( toggled_run.on != 0 ) != in_alwaysRun.GetBool();
+#endif
 }
 
 /*
@@ -1500,7 +1515,11 @@ void idUsercmdGenLocal::InitCurrent( void ) {
 	memset( &cmd, 0, sizeof( cmd ) );
 	cmd.flags = flags;
 	cmd.impulse = impulse;
+#if defined( OPEND3 )
+	cmd.buttons |= ( in_alwaysRun.GetBool() && idAsyncNetwork::IsActive() ) ? BUTTON_RUN : 0;	// only in MP, as IsRunButtonActive
+#else
 	cmd.buttons |= in_alwaysRun.GetBool() ? BUTTON_RUN : 0;
+#endif
 	cmd.buttons |= in_freeLook.GetBool() ? BUTTON_MLOOK : 0;
 }
 
@@ -1649,7 +1668,9 @@ idUsercmdGenLocal::Init
 ================
 */
 void idUsercmdGenLocal::Init( void ) {
+#if !defined( OPEND3 )
 	MigrateLegacyRunDefaults();
+#endif
 	toggled_run.on = in_alwaysRun.GetBool();
 	initialized = true;
 }

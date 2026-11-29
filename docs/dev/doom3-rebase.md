@@ -739,16 +739,28 @@ release of Doom 3 (1.3.1 packs):
     three back; before, the menus' resets ran `default.cfg` alone, whose
     `unbindall` dropped openD3's defaults. The fallback for a missing
     layout file had the same gap and now restores Classic (not run).
+  - The PDA with a controller (`idPlayer::RouteGuiStick` in both game
+    trees; one more run like the above, with `gui_debug 1` to print the
+    PDA's cursor position): `give pda` opened the PDA with its first-use
+    tip and the cursor at (-107, 0), the left edge of a 16:9 screen in the
+    PDA's 640x480 units. The right stick at 0.6 for one second took it to
+    (75, 0) and the right trigger then dismissed the tip, which takes
+    clicks from 10 s after it opens. The stick at 0.5 down for 0.7 s took
+    the cursor to (75, 70), and the right trigger there opened USER EMAIL:
+    the inbox and the first email were shown. After View closed the PDA
+    and the stick turned the view from yaw 90 to 4.9, View opened it again
+    with the cursor still at (75, 70). The cursor itself is not drawn in
+    these captures: the PDA is a menu GUI, which draws no cursor while the
+    window has no focus.
   - Not covered: a physical controller; navigating or leaving the menus
     with the controller (B closed the pause menu in two of five tries; the
     retained menus refuse input while the window has no focus, which
     these runs never gave it, so the misses were not judged); the run
-    button; the PDA's cursor, which no controller moves (see "Open
-    items"); multiplayer; Vulkan; Resurrection of Evil, whose bindings
+    button; multiplayer; Vulkan; Resurrection of Evil, whose bindings
     use the same impulses but whose `default.cfg` was not at hand.
 
 That is all that has been run. In particular, nothing here is evidence for:
-playing past the first cinematic, combat, AI, the PDA beyond its first page,
+playing past the first cinematic, combat, AI, the PDA beyond its email list,
 video playback, level transitions, fighting between players in multiplayer,
 Linux, macOS, Android, ARM64 or VR. The TrueType text was not compared
 screen by screen with the bitmap path, and was not checked on Vulkan, in the
@@ -985,13 +997,6 @@ Listed roughly by how much they block a player.
         (the Arena ladder loads only with a campaign file).
 14. **Controllers past the button layouts** (2026-11-29; the layouts are
     under "Verified").
-    - The PDA's cursor does not follow a stick. Doom 3 moves it only from
-      the usercmd's mouse position (`idPlayer::RouteGuiMouse`), which the
-      engine fills from mouse motion alone. A controller opens and closes
-      the PDA and clicks with the right trigger, but cannot reach its
-      buttons, so its first-use tip ("Click to Continue") stays up until
-      View closes the PDA. In-world screens are not affected: they follow
-      the crosshair.
     - `in_alwaysRun` (default `1`) applies in single player. Doom 3 applied
       it only in multiplayer; openD3's `UsercmdGen.cpp` follows upstream's
       Quake 4 rule. In single player the player therefore always runs and

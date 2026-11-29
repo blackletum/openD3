@@ -535,6 +535,7 @@ public:
 	void					TogglePDA( void );
 	void					ToggleScoreboard( void );
 	void					RouteGuiMouse( idUserInterface *gui );
+	void					RouteGuiStick( idUserInterface *gui );
 	void					UpdateHud( void );
 	const idDeclPDA *		GetPDA( void ) const;
 	const idDeclVideo *		GetVideo( int index );
@@ -693,6 +694,7 @@ private:
 	// full screen guis track mouse movements directly
 	int						oldMouseX;
 	int						oldMouseY;
+	idVec2					guiStickCursor;		// openD3: a stick-driven cursor move short of a unit (RouteGuiStick)
 
 	idStr					pdaAudio;
 	idStr					pdaVideo;

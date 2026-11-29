@@ -1889,6 +1889,11 @@ void idWeapon::PresentWeapon( bool showViewModel ) {
 	// kick up based on repeat firing
 	MuzzleRise( viewWeaponOrigin, viewWeaponAxis );
 
+	// openD3: the PDA model framing the open PDA (idPlayer::PDAFrameWeaponPos)
+	if ( owner->weapon.GetEntity() == this ) {
+		owner->PDAFrameWeaponPos( viewWeaponOrigin, viewWeaponAxis );
+	}
+
 	// set the physics position and orientation
 	GetPhysics()->SetOrigin( viewWeaponOrigin );
 	GetPhysics()->SetAxis( viewWeaponAxis );

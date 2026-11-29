@@ -1227,6 +1227,14 @@ idPlayer::idPlayer() {
 	hud						= NULL;
 	objectiveSystem			= NULL;
 	objectiveSystemOpen		= false;
+	pdaFrameTime			= 0;
+	pdaFrameValid			= false;
+	pdaFrameIn				= false;
+	pdaFrameActivated		= false;
+	pdaFrameCenter.Zero();
+	pdaFrameAxis.Identity();
+	pdaFrameHalfWidth		= 0.0f;
+	pdaFrameHalfHeight		= 0.0f;
 
 #ifdef _D3XP
 	mountedObject			= NULL;
@@ -2290,6 +2298,9 @@ void idPlayer::Restore( idRestoreGame *savefile ) {
 	savefile->ReadUserInterface( hud );
 	savefile->ReadUserInterface( objectiveSystem );
 	savefile->ReadBool( objectiveSystemOpen );
+	pdaFrameValid = false;
+	pdaFrameIn = false;
+	pdaFrameActivated = false;
 
 	savefile->ReadInt( weapon_soulcube );
 	savefile->ReadInt( weapon_pda );
@@ -4631,6 +4642,232 @@ void idPlayer::SelectWeapon( int num, bool force ) {
 
 /*
 ===============
+idPlayer::PDAHeldInView
+
+openD3: whether the PDA model is up in the player's hand, raised and ready.
+===============
+*/
+bool idPlayer::PDAHeldInView( void ) const {
+	const idWeapon *heldWeapon = weapon.GetEntity();
+	if ( !showWeaponViewModel || heldWeapon == NULL || weapon_pda < 0 || currentWeapon != weapon_pda ) {
+		return false;
+	}
+	return !heldWeapon->IsHidden() && heldWeapon->IsReady();
+}
+
+/*
+===============
+idPlayer::FindPDAScreen
+
+openD3: the PDA model's raise leaves it small in the middle of the view, where
+the stock game replaced it with the full-screen PDA. On a screen of another
+shape than 4:3 the PDA keeps a 4:3 canvas, so the model is brought on from
+there until its screen covers that canvas, and its frame fills in beside it.
+This finds the screen (the model's GUI surface) as the raise left it, in the
+model's own space: its centre, its axes (right, up, and the normal toward the
+eye) and its half extents.
+===============
+*/
+bool idPlayer::FindPDAScreen( void ) {
+	idWeapon *heldWeapon = weapon.GetEntity();
+	if ( heldWeapon == NULL ) {
+		return false;
+	}
+	renderEntity_t *ent = heldWeapon->GetRenderEntity();
+	if ( ent == NULL || ent->hModel == NULL || ent->joints == NULL ) {
+		return false;
+	}
+	idRenderModel *posed = ent->hModel->InstantiateDynamicModel( ent, NULL, NULL );
+	if ( posed == NULL ) {
+		return false;
+	}
+
+	const idMat3 toModel = ent->axis.Transpose();
+	bool found = false;
+	for ( int i = 0; i < posed->NumSurfaces() && !found; i++ ) {
+		const modelSurface_t *surf = posed->Surface( i );
+		if ( surf == NULL || surf->shader == NULL || !surf->shader->HasGui() ) {
+			continue;
+		}
+		const srfTriangles_t *tri = surf->geometry;
+		if ( tri == NULL || tri->verts == NULL || tri->numVerts < 3 ) {
+			continue;
+		}
+
+		idVec3 average = vec3_origin;
+		for ( int v = 0; v < tri->numVerts; v++ ) {
+			average += tri->verts[ v ].xyz;
+		}
+		average /= static_cast<float>( tri->numVerts );
+
+		idVec3 normal = ( tri->verts[ 1 ].xyz - tri->verts[ 0 ].xyz ).Cross( tri->verts[ 2 ].xyz - tri->verts[ 0 ].xyz );
+		if ( normal.Normalize() < 1e-4f ) {
+			continue;
+		}
+		const idVec3 eye = ( firstPersonViewOrigin - ent->origin ) * toModel;
+		if ( normal * ( eye - average ) < 0.0f ) {
+			normal = -normal;
+		}
+		idVec3 up = firstPersonViewAxis[ 2 ] * toModel;
+		up -= normal * ( up * normal );
+		if ( up.Normalize() < 1e-4f ) {
+			continue;
+		}
+		const idVec3 right = up.Cross( normal );
+
+		float minRight = idMath::INFINITY, maxRight = -idMath::INFINITY;
+		float minUp = idMath::INFINITY, maxUp = -idMath::INFINITY;
+		for ( int v = 0; v < tri->numVerts; v++ ) {
+			const float r = tri->verts[ v ].xyz * right;
+			const float u = tri->verts[ v ].xyz * up;
+			minRight = Min( minRight, r );
+			maxRight = Max( maxRight, r );
+			minUp = Min( minUp, u );
+			maxUp = Max( maxUp, u );
+		}
+		pdaFrameHalfWidth = ( maxRight - minRight ) * 0.5f;
+		pdaFrameHalfHeight = ( maxUp - minUp ) * 0.5f;
+		if ( pdaFrameHalfWidth < 0.01f || pdaFrameHalfHeight < 0.01f ) {
+			continue;
+		}
+		pdaFrameCenter = right * ( ( minRight + maxRight ) * 0.5f ) + up * ( ( minUp + maxUp ) * 0.5f ) + normal * ( average * normal );
+		pdaFrameAxis = idMat3( right, up, normal );
+		found = true;
+	}
+	renderModelManager->FreeModel( posed );
+	return found;
+}
+
+static const int PDA_FRAME_MSEC = 300;
+
+/*
+===============
+idPlayer::PDAFrameFraction
+
+openD3: how far the PDA model is between the end of its raise (0) and framing
+the canvas (1).
+===============
+*/
+float idPlayer::PDAFrameFraction( void ) const {
+	if ( !pdaFrameValid ) {
+		return 0.0f;
+	}
+	const float t = idMath::ClampFloat( 0.0f, 1.0f, static_cast<float>( gameLocal.time - pdaFrameTime ) / PDA_FRAME_MSEC );
+	return pdaFrameIn ? t : 1.0f - t;
+}
+
+/*
+===============
+idPlayer::StartPDAFrame
+
+openD3: starts the PDA model toward the framing pose or back, from wherever it
+is, so closing the PDA on the way in turns it straight round.
+===============
+*/
+void idPlayer::StartPDAFrame( bool in ) {
+	const float current = PDAFrameFraction();
+	const float elapsed = in ? current : 1.0f - current;
+	pdaFrameValid = true;
+	pdaFrameIn = in;
+	pdaFrameActivated = false;
+	pdaFrameTime = gameLocal.time - static_cast<int>( elapsed * PDA_FRAME_MSEC );
+}
+
+/*
+===============
+idPlayer::UpdatePDAFrame
+
+openD3: switches the PDA's screen on when the model arrives, and ends the
+move when the model is back where its raise left it, or no longer in the hand.
+===============
+*/
+void idPlayer::UpdatePDAFrame( void ) {
+	if ( !pdaFrameValid ) {
+		return;
+	}
+	if ( pdaFrameIn ) {
+		const bool held = PDAHeldInView();
+		if ( !pdaFrameActivated && ( !held || PDAFrameFraction() >= 1.0f ) ) {
+			pdaFrameActivated = true;
+			if ( objectiveSystemOpen && objectiveSystem != NULL ) {
+				objectiveSystem->Activate( true, gameLocal.time );
+			}
+		}
+		if ( !held ) {
+			pdaFrameValid = false;
+		}
+	} else if ( PDAFrameFraction() <= 0.0f || weapon.GetEntity() == NULL || currentWeapon != weapon_pda ) {
+		pdaFrameValid = false;
+	}
+}
+
+/*
+===============
+idPlayer::PDAFramed
+
+openD3: the PDA model frames the open PDA, so the view beside the canvas shows
+as it is.
+===============
+*/
+bool idPlayer::PDAFramed( void ) const {
+	return pdaFrameValid && pdaFrameIn && pdaFrameActivated;
+}
+
+/*
+===============
+idPlayer::PDAFrameMoving
+
+openD3: the PDA model is on its way to framing the canvas or back; the view
+shows the model alone, with no HUD and no PDA screen.
+===============
+*/
+bool idPlayer::PDAFrameMoving( void ) const {
+	return pdaFrameValid && !PDAFramed();
+}
+
+/*
+===============
+idPlayer::PDAFrameWeaponPos
+
+openD3: moves the PDA model from where its raise left it toward the pose in
+which its screen covers the 4:3 canvas, square to the eye and centred.
+===============
+*/
+void idPlayer::PDAFrameWeaponPos( idVec3 &origin, idMat3 &axis ) const {
+	float f = PDAFrameFraction();
+	if ( f <= 0.0f ) {
+		return;
+	}
+	f = f * f * ( 3.0f - 2.0f * f );
+
+	float fovX, fovY;
+	gameLocal.CalcFov( const_cast<idPlayer *>( this )->CalcFov( true ), fovX, fovY );
+	const float tanX = idMath::Tan( DEG2RAD( fovX * 0.5f ) );
+	const float tanY = idMath::Tan( DEG2RAD( fovY * 0.5f ) );
+	float boxX, boxY;
+	if ( renderSystem->GetScreenWidth() * 3 >= renderSystem->GetScreenHeight() * 4 ) {
+		boxY = tanY;
+		boxX = tanY * 4.0f / 3.0f;
+	} else {
+		boxX = tanX;
+		boxY = tanX * 3.0f / 4.0f;
+	}
+	// near enough that the screen covers the canvas both ways
+	const float distance = Min( pdaFrameHalfWidth / boxX, pdaFrameHalfHeight / boxY );
+
+	const idMat3 &view = firstPersonViewAxis;
+	const idMat3 framed( -view[ 1 ], view[ 2 ], -view[ 0 ] );
+	const idMat3 framedAxis = pdaFrameAxis.Transpose() * framed;
+	const idVec3 framedOrigin = firstPersonViewOrigin + view[ 0 ] * distance - pdaFrameCenter * framedAxis;
+
+	idQuat blend;
+	blend.Slerp( axis.ToQuat(), framedAxis.ToQuat(), f );
+	origin += ( framedOrigin - origin ) * f;
+	axis = blend.ToMat3();
+}
+
+/*
+===============
 idPlayer::CanUseWeaponWheel
 
 openD3: whether the weapon wheel may open now (docs/dev/weapon-wheel.md).
@@ -6544,7 +6781,14 @@ void idPlayer::TogglePDA( void ) {
 		objectiveSystem->SetStateInt( "listPDAEmail_sel_0", inventory.selEMail );
 		UpdatePDAInfo( false );
 		UpdateObjectiveInfo();
-		objectiveSystem->Activate( true, gameLocal.time );
+		// openD3: with the PDA model up in the hand on a screen of another shape
+		// than 4:3, the model comes the rest of the way to frame the canvas, and
+		// the screen switches on when it arrives (UpdatePDAFrame)
+		if ( renderSystem->GetScreenWidth() * 3 != renderSystem->GetScreenHeight() * 4 && PDAHeldInView() && FindPDAScreen() ) {
+			StartPDAFrame( true );
+		} else {
+			objectiveSystem->Activate( true, gameLocal.time );
+		}
 		hud->HandleNamedEvent( "pdaPickupHide" );
 		hud->HandleNamedEvent( "videoPickupHide" );
 	} else {
@@ -6553,6 +6797,10 @@ void idPlayer::TogglePDA( void ) {
 		inventory.selAudio = objectiveSystem->State().GetInt( "listPDAAudio_sel_0" );
 		inventory.selEMail = objectiveSystem->State().GetInt( "listPDAEmail_sel_0" );
 		objectiveSystem->Activate( false, gameLocal.time );
+		// openD3: the model goes back to where its raise left it before it lowers
+		if ( pdaFrameValid ) {
+			StartPDAFrame( false );
+		}
 	}
 	objectiveSystemOpen ^= 1;
 }
@@ -7561,6 +7809,8 @@ void idPlayer::Think( void ) {
 	CalculateRenderView();
 
 	inventory.UpdateArmor();
+
+	UpdatePDAFrame();
 
 	if ( spectating ) {
 		UpdateSpectating();
@@ -9324,7 +9574,9 @@ idPlayer::Event_InPDA
 ==================
 */
 void idPlayer::Event_InPDA( void ) {
-	idThread::ReturnInt( objectiveSystemOpen );
+	// openD3: the PDA weapon's script lowers the model once this is false,
+	// so it waits for the model to leave the framing pose
+	idThread::ReturnInt( objectiveSystemOpen || ( pdaFrameValid && !pdaFrameIn ) );
 }
 
 /*

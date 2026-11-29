@@ -126,7 +126,7 @@ A controller plays Doom 3 as soon as it is plugged in: the left stick moves, the
 | View | PDA; the scores in multiplayer | PDA; the scores in multiplayer |
 | Menu | The menu | The menu |
 
-D-pad up and down and the right stick's click are left free in both. **Run** holds Doom 3's run button; with Always Run on (`in_alwaysRun 1`, openD3's default), holding it walks instead.
+D-pad up and down and the right stick's click are left free in both. **Run** holds Doom 3's run button, as Shift does on the keyboard. In single player you walk unless you hold it, and running spends stamina: after about twenty seconds of it you slow to a walk until you rest. Always Run (`in_alwaysRun`, on by default; Always Run on the Multiplayer settings page) applies only in multiplayer, as it did in Doom 3. There you run all the time, with no stamina, and holding Run walks.
 
 Two one-handed layouts put what you need to play on one half of the controller and leave the rest on the other half, for a second hand or a helper. Crouch becomes a toggle in both (a press crouches, the next stands):
 

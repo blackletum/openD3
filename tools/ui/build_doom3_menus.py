@@ -36,6 +36,7 @@ from doom3_menu_options import controls_document, game_options_document
 from doom3_menu_presetcheck import preset_check_document
 from doom3_menu_pages import FIRST_PLACE, SECOND_PLACE, load_game_document, save_game_document
 from doom3_menu_system import system_document
+from doom3_menu_prompts import STANDARD
 
 ROOT = Path(__file__).resolve().parents[2]
 PAK0 = ROOT / "content" / "baseod3" / "pak0"
@@ -504,7 +505,7 @@ def home_document(pause: bool) -> dict:
                                            "else": [{"op": "if", "condition": {"state": "mp.open"}, "then": [{"op": "call", "event": "mpClose"}],
                                                      "else": [{"op": "call", "event": "exitAsk"}]}]}]}]
 
-    hint = doc.hint_line()
+    hint = doc.hint_line(STANDARD)
     # Section 3: on a view taller than 4:3 the top bar and its flare stay
     # under the top edge; the nav band with its lists, the bottom strips, the
     # footer links and the hint line stand on the bottom edge; the logo

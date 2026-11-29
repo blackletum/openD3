@@ -24,6 +24,7 @@ from doom3_menu_kit import (
     label, length, nav_button, number, path, rgb, solid, stroke, token, track, typeface, vector,
 )
 from doom3_menu_pages import PLACEHOLDER, WHOLE, name_field, page_frame, page_shell, title_and_rule
+from doom3_menu_prompts import KEY_DEL, STANDARD, VERB_CLEAR
 
 STR = {
     "controls": "#str_02164", "game": "#str_02129", "apply": "#str_04062", "controls.apply.hint": "#str_04063",
@@ -223,6 +224,7 @@ def controls_document() -> dict:
     doc.events["onBack"] = [{"op": "call", "event": "pageClose"}]
     bar = apply_bar(doc, STR["apply"], 267, STR["controls.apply.hint"])
     return page_frame(doc, page_shell(doc, CONTROLS_PLATE, BRIDGE, FLAIRS), content, bar, [], on_canvas=True, content_box=(165, 50, 450, 350),
+                      prompts=[*STANDARD, ("secondary", VERB_CLEAR, {"key": KEY_DEL})],
                       back="controlsBack")
 
 

@@ -405,6 +405,9 @@ public:
 	// button's prompt, `fallback` for a control that names none, or empty
 	// while nothing focused can be activated.
 	std::string AcceptPrompt(const std::string& fallback, double monotonicSeconds);
+	// Whether the pointer leads (it moved or pressed since the last menu
+	// input or programmed focus), so prompts can stand down for the mouse.
+	bool PointerLeads() const;
 	std::optional<ControlState> GetControlState(const std::string& id) const;
 	std::optional<WidgetViewState> GetWidgetState(const std::string& id) const;
     // Semantic popup presentation only. No device event, option acceptance or

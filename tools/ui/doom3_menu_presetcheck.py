@@ -41,8 +41,9 @@ from pathlib import Path
 
 from doom3_menu_kit import (
     FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, box, colour, cut_plate, dialog, edge_glow, em, font, footer_link,
-    group, hairline, keyword, label, length, menu_item, number, path, rgb, solid, token, typeface, vector, walk, SLOT_12,
+    group, hairline, keyword, label, length, menu_item, number, path, rgb, solid, token, typeface, vector, walk, SLOT_12, pinned,
 )
+from doom3_menu_prompts import STANDARD, prompt_bar
 
 ROOT = Path(__file__).resolve().parents[2]
 STRINGS_DIR = ROOT / "content" / "baseod3" / "pak0" / "strings"
@@ -248,5 +249,5 @@ def preset_check_document() -> dict:
     doc.events["onActivate"] = [{"op": "call", "event": "checkShow"}, {"op": "focus", "control": "check_apply"},
                                 {"op": "playTimeline", "timeline": "edgeGlow"}]
     root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])},
-                 [modal, edge_glow(doc)])
+                 [modal, group("stage-low", pinned("bottom"), [prompt_bar(doc, STANDARD)]), edge_glow(doc)])
     return doc.build(root)

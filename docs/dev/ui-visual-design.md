@@ -3379,6 +3379,18 @@ controller or keyboard it rests at 50% and carries the actions the focused contr
 accepts, each as a glyph and a verb, ahead of the description. It updates in the same
 frame as focus and shows at most four actions.
 
+The prompts follow the device in the frame it changes. With the mouse they show Back and
+any action with a keyboard key, but not Accept, which the mouse gives by clicking the
+control itself; with the keyboard each action's key as a keycap; with a controller the
+button of the family the platform reports, Accept and Back exchanged while Swap Confirm
+and Back is on. Accept names the focused control's verb (SELECT unless the control names
+its own) and stands down while nothing focused can be activated. An action with no
+keyboard key, such as a face button's secondary action, is prompted only on a controller.
+A prompt is also a target: the pointer lights it as a footer link, and a click does what
+its key does. The verbs are Bank 0.25 in text.dim. A screen without a hint line (the
+death screen, the system check, the in-game multiplayer menu) carries its prompts in the
+hint line's place.
+
 **Values.** A value is still bare text. Left and right step a cycling value; Accept
 opens the full list as a sub-menu stack when it has more than seven choices. A slider
 steps along its ruler one minor tick at a time and one major tick with the triggers.
@@ -3407,7 +3419,10 @@ only by a tooltip that needs hover.
 Glyphs are vector symbols in `text.action`, drawn at the cap height of the text beside
 them; their shape and letter carry the identity, and they follow the controller the
 platform reports. A keyboard key is a small box with one 5 u chamfered corner, the
-sub-menu item at glyph size.
+sub-menu item at glyph size: chrome.fill inside a chrome.line hairline, the key's Doom 3
+name (ENTER, ESC, DEL) in Default and text.action. Controller buttons are hairline rings
+around the family's letter or symbol; a generic controller shows the four face positions
+as a diamond with the one meant filled.
 
 **In game.** The PDA opens on View and behaves as a menu: the bumpers change its tabs,
 the D-pad moves through the file list, Accept plays an audio log or a video. At an

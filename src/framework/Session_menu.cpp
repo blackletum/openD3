@@ -4805,6 +4805,24 @@ static idStr Session_LocalAddressText( void ) {
 
 /*
 ==============
+Session_ExecDefaultConfigs
+
+openD3: the menus' resets restore the shipped bindings as start-up lays them
+down: default.cfg, then opend3_defaults.cfg over it (the weapon wheel's keys
+and the Classic controller layout), which default.cfg's unbindall would
+otherwise leave out. exec inserts a file at the front of the command buffer,
+so the file to run second goes in first.
+==============
+*/
+static void Session_ExecDefaultConfigs( void ) {
+	if ( fileSystem->ReadFile( "opend3_defaults.cfg", NULL ) >= 0 ) {
+		cmdSystem->BufferCommandText( CMD_EXEC_NOW, "exec opend3_defaults.cfg" );
+	}
+	cmdSystem->BufferCommandText( CMD_EXEC_NOW, "exec default.cfg" );
+}
+
+/*
+==============
 idSessionLocal::HandleMainMenuCommands
 
 Executes any commands returned by the gui
@@ -5282,7 +5300,7 @@ void idSessionLocal::HandleMainMenuCommands( const char *menuCommand ) {
 		}
 
 		if ( !idStr::Icmp( cmd, "resetdefaults" ) ) {
-			cmdSystem->BufferCommandText( CMD_EXEC_NOW, "exec default.cfg" );
+			Session_ExecDefaultConfigs();
 			guiMainMenu->SetKeyBindingNames();
 			SetMainMenuVideoGuiVars( guiMainMenu );
 			SetMainMenuQualityGuiVars( guiMainMenu );
@@ -5573,7 +5591,7 @@ void idSessionLocal::HandleMainMenuCommands( const char *menuCommand ) {
 
 			cmdSystem->BufferCommandText( CMD_EXEC_NOW, args.Argv( icmd++ ) );
 			if ( idStr::Icmp( "cvar_restart", args.Argv( icmd - 1 ) ) == 0 ) {
-				cmdSystem->BufferCommandText( CMD_EXEC_NOW, "exec default.cfg" );
+				Session_ExecDefaultConfigs();
 				cmdSystem->BufferCommandText( CMD_EXEC_NOW, "setMachineSpec\n" );
 
 				//Make sure that any r_brightness changes take effect

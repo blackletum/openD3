@@ -104,7 +104,7 @@ the usercmd). Hold it to open the wheel, release it to take the lit point.
 
 | | Keyboard and mouse | Controller |
 | --- | --- | --- |
-| Open | hold Q (openD3's default since the openQ4 import, `opend3_defaults.cfg`) | hold LB (`JOY1`, same file) |
+| Open | hold Q (openD3's default since the openQ4 import, `opend3_defaults.cfg`) | hold LB (`JOY1`, same file, in the Classic layout; RB in Bumper Jumper and the one-handed left layout; see "Controllers" in `docs/user/client-settings.md`) |
 | Choose | move the mouse: a cursor moves inside the ring; the point in its direction lights once it leaves the centre | point the look stick: the point in its direction lights at 35% deflection; letting go keeps it lit |
 | Take | release the button, or press attack | release the button, or press attack |
 | Cancel | bring the cursor back to the centre and release, or Escape | B (the engine's radial Back, `ui_radialCancel`) |

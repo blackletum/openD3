@@ -707,6 +707,56 @@ release of Doom 3 (1.3.1 packs):
     view softened by the nine-tap copy, the weapon included; the first try,
     one tap of a 128x64 copy, looked blocky. The crosshair was hidden while a
     wheel showed. Not run again: multiplayer, Resurrection of Evil's tree.
+- Controller layouts (2026-11-29; the buttons are listed under "Controllers"
+  in `docs/user/client-settings.md`). Classic is now `opend3_defaults.cfg`'s
+  controller binds; Bumper Jumper and the one-handed left and right layouts
+  are `controller_layout_<name>.cfg`, written for Doom 3. Three test runs of
+  the staged client on OpenGL in a 1280x720 window that was never
+  activated, `ui_retained 1`, `s_noSound 1`, `g_debugWeapon 1`, each with
+  no saved settings in its `fs_savepath`: `+devmap game/alphalabs1
+  +waitMsec 22000 +exec <cfg>`, with input from a virtual Xbox controller
+  (`virtualController`) and state read with `getviewpos`, the weapon
+  states, `bind` and `ui_retainedStatus`:
+  - A fresh profile starts in Classic (`in_joystickLayout 1`,
+    `controllerLayout` answers "classic") with every Classic button bound.
+    After `give all` and the machine gun: the right trigger fired (six
+    `Fire` states in two pulls), X reloaded (`Reload`), the left stick
+    walked 136 units in 0.7 s, the right stick turned the view from yaw 90
+    to 34.3, A jumped (view height 164 to 209) and B crouched (164 to 128).
+    Y took the chaingun, D-pad left the machine gun back, the right bumper
+    the flashlight and a second press the machine gun again; the left
+    bumper opened the weapon wheel (the world slowed to 0.30 and recovered
+    on release); the left trigger held zoom (captured beside the same view
+    unzoomed); Menu opened the retained pause menu, four times out of four.
+    View closed the PDA that `give pda` opened with its first-use tip, and
+    opened and closed it again. With View held, the context layer gave A
+    `savegame quick`; the save itself was not seen, because a context
+    command is appended to the command buffer, where the test's own script
+    reached `quit` first.
+  - Each preset applied and reported its number (2, 3, 4), its binds and
+    its settings: the one-handed layouts set `in_toggleCrouch 1`, the left
+    one `in_joystickSouthpaw 1`, and choosing Classic afterwards put all
+    three settings back to `0`. Bumper Jumper's left bumper jumped (164 to
+    210). One-handed left fired from the left trigger, walked forward 136
+    units on the left bumper, turned with the left stick (yaw 90 to 36.1)
+    and opened the pause menu from View, which is bound to `togglemenu`
+    (newly honoured by `idSessionLocal::ProcessEvent`). One-handed right
+    walked forward on the right bumper and crouched and stood with two
+    presses of B.
+  - Rebinding one button showed Custom (`0`). `resetController` after the
+    one-handed left layout restored Classic, the stick swap and the toggle
+    and left a changed keyboard bind alone. The retained title's DEFAULTS
+    (YES) after unbinding the right trigger, the left bumper and Q put all
+    three back; before, the menus' resets ran `default.cfg` alone, whose
+    `unbindall` dropped openD3's defaults. The fallback for a missing
+    layout file had the same gap and now restores Classic (not run).
+  - Not covered: a physical controller; navigating or leaving the menus
+    with the controller (B closed the pause menu in two of five tries; the
+    retained menus refuse input while the window has no focus, which
+    these runs never gave it, so the misses were not judged); the run
+    button; the PDA's cursor, which no controller moves (see "Open
+    items"); multiplayer; Vulkan; Resurrection of Evil, whose bindings
+    use the same impulses but whose `default.cfg` was not at hand.
 
 That is all that has been run. In particular, nothing here is evidence for:
 playing past the first cinematic, combat, AI, the PDA beyond its first page,
@@ -944,6 +994,26 @@ Listed roughly by how much they block a player.
       - `reloadModels` and `reloadGuis` can miss a changed pack member;
       - `ArenaCampaign.cpp` still tests upstream's `game_sp` and `game_mp`
         (the Arena ladder loads only with a campaign file).
+14. **Controllers past the button layouts** (2026-11-29; the layouts are
+    under "Verified").
+    - The PDA's cursor does not follow a stick. Doom 3 moves it only from
+      the usercmd's mouse position (`idPlayer::RouteGuiMouse`), which the
+      engine fills from mouse motion alone. A controller opens and closes
+      the PDA and clicks with the right trigger, but cannot reach its
+      buttons, so its first-use tip ("Click to Continue") stays up until
+      View closes the PDA. In-world screens are not affected: they follow
+      the crosshair.
+    - `in_alwaysRun` (default `1`) applies in single player. Doom 3 applied
+      it only in multiplayer; openD3's `UsercmdGen.cpp` follows upstream's
+      Quake 4 rule. In single player the player therefore always runs and
+      spends stamina, and the run button (Shift, the left stick's click)
+      walks.
+    - Quake 4's context actions are still offered (`KeyInput.cpp`, PAD-06):
+      with the scores held in a match RB runs `buymenu`, and D-pad up
+      becomes voice chat when two buttons show the scores (none of openD3's
+      layouts does that). Doom 3 has neither.
+    - `tools/tests/controller_runtime.py` still expects upstream's layouts
+      and its `g_autoExecAfterMapLoad`, so it fails against openD3's.
 
 ## Naming
 

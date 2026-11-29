@@ -10270,6 +10270,13 @@ bool idSessionLocal::IsGUIActive() const {
 	return guiActive != NULL || guiTest != NULL || RetainedUI_IsOpen();
 }
 
+// openD3: a key bound to togglemenu opens the menu as Escape does (Doom 3's
+// default.cfg binds Escape so), which lets a controller layout put the menu
+// where one hand reaches it: the one-handed left layout's View button.
+static bool Session_KeyBoundToMenu( int key ) {
+	return key != K_ESCAPE && idStr::Icmp( idKeyInput::GetBinding( key ), "togglemenu" ) == 0;
+}
+
 bool idSessionLocal::ProcessEvent( const sysEvent_t *event ) {
     if (!NativeInput_SessionCurrent()) return false;
 	if ( event->evType == SE_RETAINED_UI ) return RetainedUI_ProcessEvent( event );
@@ -10280,8 +10287,10 @@ bool idSessionLocal::ProcessEvent( const sysEvent_t *event ) {
 	// pad can always reach the menu. The View button does not (PAD-06): in play
 	// it follows its binding, the scoreboard or the objectives while held, as
 	// the shipped layout and section 13.5 have it; inside a menu it goes back.
+	// Any key bound to togglemenu also brings up the menu.
 	if ( !guiActive && !guiTest && !RetainedUI_IsOpen() && event->evType == SE_KEY && event->evValue2 == 1 &&
-		( ( event->evValue == K_ESCAPE && !console->Active() ) || event->evValue == K_JOY7 ) ) {
+		( ( event->evValue == K_ESCAPE && !console->Active() ) || event->evValue == K_JOY7 ||
+			Session_KeyBoundToMenu( event->evValue ) ) ) {
 		console->Close();
 		if (!NativeInput_SessionCurrent()) return true;
 		if ( IsDemoPlaybackActive() ) {

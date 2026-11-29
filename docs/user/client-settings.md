@@ -110,6 +110,52 @@ Prefer Hell? `g_weaponWheelPentagram 1` draws the wheel as an inverted pentagram
 | `g_weaponWheelTap` | `9` | What a quick tap of the button does, as an impulse: `9` is Doom 3's soul cube key, `-1` nothing |
 | `in_weaponWheelSensitivity` | `4` | The cursor speed for a controller whose stick direction the engine cannot read directly |
 
+## Controllers
+
+A controller plays Doom 3 as soon as it is plugged in: the left stick moves, the right stick looks and the buttons follow the **Classic** layout below. The button names are an Xbox controller's; on other controllers the buttons in the same places do the same.
+
+| Button | Classic | Bumper Jumper |
+| --- | --- | --- |
+| Right trigger | Fire | Fire |
+| Left trigger | Zoom | Zoom |
+| Left bumper | Weapon wheel (hold, point with the right stick) | Jump |
+| Right bumper | Flashlight (again to put it away) | Weapon wheel |
+| A | Jump | Flashlight |
+| B | Crouch | Crouch |
+| X | Reload | Reload |
+| Y | Next weapon | Next weapon |
+| D-pad right / left | Next / previous weapon | Next / previous weapon |
+| Left stick click | Run | Run |
+| View | PDA; the scores in multiplayer | PDA; the scores in multiplayer |
+| Menu | The menu | The menu |
+
+D-pad up and down and the right stick's click are left free in both. **Run** holds Doom 3's run button; with Always Run on (`in_alwaysRun 1`, openD3's default), holding it walks instead.
+
+Two one-handed layouts put what you need to play on one half of the controller and leave the rest on the other half, for a second hand or a helper. Crouch becomes a toggle in both (a press crouches, the next stands):
+
+| | One-handed (left) | One-handed (right) |
+| --- | --- | --- |
+| Look | Left stick (the sticks swap) | Right stick |
+| Walk forward | Left bumper | Right bumper |
+| Fire | Left trigger | Right trigger |
+| Jump / crouch | D-pad up / down | A / B |
+| Reload | D-pad left | X |
+| Next weapon | D-pad right | Y |
+| Flashlight | Left stick click | Right stick click |
+| The menu | View (and Menu) | Menu |
+| On the other half | Right trigger zoom, right bumper weapon wheel (point with the left stick), Y PDA, X previous weapon | Left trigger zoom, left bumper weapon wheel, View PDA, D-pad left previous weapon |
+
+- **Choosing a layout.** There is no controller page in the menus yet, so use the console: `controllerLayout classic`, `bumperjumper`, `onehandedleft` or `onehandedright`, or `set in_joystickLayout` to `1`, `2`, `3` or `4`. `controllerLayout` on its own names the layout the buttons are now; any other change to a controller button makes it **custom** (`in_joystickLayout 0`).
+- **What a layout changes.** Only the controller's buttons, and three settings it states: the stick swap (`in_joystickSouthpaw`) and the crouch and zoom toggles (`in_toggleCrouch`, `in_toggleZoom`). The two toggles also apply to the keyboard. A layout that does not turn one of them on turns it off, so going back to Classic undoes a one-handed layout completely.
+- **Resetting.** `resetController` puts back the Classic layout and the controller's settings and leaves the keyboard and mouse alone; `resetKeyboardMouse` does the opposite. DEFAULTS on the Options menu resets everything, the controller included.
+- **The Menu button** always opens the menu, whatever it is bound to. Any other button or key bound to `togglemenu` opens it too.
+- **Quick save and quick load.** Holding View is meant to turn A into quick save and X into quick load in single player (View opens the PDA as you press it; press View again to put it away). A test confirmed that A takes the quick save command while View is held, but has not yet seen the save made.
+- **The PDA** opens and closes from the controller, and the right trigger clicks in it, but its cursor follows only the mouse for now, so reading emails and playing videos needs the mouse. View (or Menu) closes the PDA, its first-use tip included. Screens in the world take their cursor from the crosshair rather than the mouse, so they should answer the right stick, but that has not been tried yet.
+- **Settings files from earlier builds** keep their own bindings, which had no controller buttons apart from the weapon wheel's. Run `resetController` once to get the layout.
+- The layouts are plain configs in `baseod3/pak0.pk4`: the Classic buttons are in `opend3_defaults.cfg`, the others in `controller_layout_<name>.cfg`. Bind a button yourself with `bind JOY<n> <command>`; `JOY1` is the left bumper, `JOY2` the right, `JOY3` to `JOY6` are A, B, Y and X, `JOY7` Menu, `JOY8` View, `JOY9` to `JOY12` the D-pad's up, down, right and left, `JOY13` and `JOY14` the stick clicks, `JOY15` the right trigger and `JOY16` the left.
+
+The rest of the controller settings (dead zones, sensitivity, rumble, gyro) come from openQ4 and are reachable only as `in_joystick*` and `in_gyro*` console settings; see [Settings Inherited from openQ4](#settings-inherited-from-openq4).
+
 ## Where Settings Are Saved
 
 Settings are written to `openD3Config.cfg` in your save folder, together with saves, screenshots and logs:
@@ -126,6 +172,6 @@ Settings are written to `openD3Config.cfg` in your save folder, together with sa
 
 ## Settings Inherited from openQ4
 
-The engine brings openQ4's display, input and rendering features with it: performance presets, shadow maps, light grids, post-processing, controller support and more. They are described in [openQ4's guides](https://github.com/themuffinator/openQ4/tree/main/docs/user). Apart from shadow maps (see "Shadows" above), none has been checked with Doom 3 yet, and those guides describe menus openD3 does not have, so use their console variable names rather than their menu paths.
+The engine brings openQ4's display, input and rendering features with it: performance presets, shadow maps, light grids, post-processing, controller support and more. They are described in [openQ4's guides](https://github.com/themuffinator/openQ4/tree/main/docs/user). Apart from shadow maps (see "Shadows" above) and the controller's buttons and sticks (see "Controllers"), none has been checked with Doom 3 yet, and those guides describe menus openD3 does not have, so use their console variable names rather than their menu paths.
 
 If you want deeper technical details or console-level configuration, see [TECHNICAL.md](../../TECHNICAL.md).

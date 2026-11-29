@@ -95,13 +95,13 @@ These guides follow the current source tree. Start with [release status](docs/us
 
 **Set up**
 - [Getting Started](docs/user/getting-started.md): what you need, first launch and where your files go
-- [Client Settings](docs/user/client-settings.md): launch options, the renderer choice and where settings are saved
+- [Client Settings](docs/user/client-settings.md): launch options, the renderer choice, controller layouts and where settings are saved
 
 **Play**
 - [Campaigns](docs/user/campaigns.md): starting Doom 3's levels, and the state of Resurrection of Evil
 
 **Look and feel**
-- The renderer and display features inherited from openQ4 (shadow maps, light grids, post-processing, presets, controller support) are described in [openQ4's guides](https://github.com/themuffinator/openQ4/tree/main/docs/user). None has been checked with Doom 3 yet.
+- The renderer and display features inherited from openQ4 (shadow maps, light grids, post-processing, presets, controller support) are described in [openQ4's guides](https://github.com/themuffinator/openQ4/tree/main/docs/user). Apart from shadow maps and the controller layouts in [Client Settings](docs/user/client-settings.md#controllers), none has been checked with Doom 3 yet.
 
 **Host and create**
 - [Server Setup](docs/user/server-setup.md): starting a dedicated server (startup only has been run)

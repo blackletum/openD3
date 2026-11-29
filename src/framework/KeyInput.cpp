@@ -828,11 +828,12 @@ void Key_Unbindall_f( const idCmdArgs &args ) {
 
 	Controller layouts and separate resets (PAD-06)
 
-	default.cfg holds the shipped bindings for every device. Reset Controller
-	and Reset Keyboard and Mouse each restore their own half of it and leave
-	the other half alone; exec default.cfg would reset both, and the player's
-	name with them. The layout presets are small configs of controller binds,
-	applied only when the player chooses one.
+	default.cfg, with opend3_defaults.cfg over it, holds the shipped bindings
+	for every device. Reset Controller and Reset Keyboard and Mouse each
+	restore their own half of them and leave the other half alone; exec
+	default.cfg would reset both, and the player's name with them. The layout
+	presets are small configs of controller binds, applied only when the
+	player chooses one.
 
 ==============================================================
 */
@@ -850,9 +851,19 @@ static void Key_NoteLayoutChanged( void ) {
 }
 
 // The settings a layout or a reset may write besides bindings.
+static const char *const key_layoutSettings[] = { "in_joystickSouthpaw", "in_toggleZoom", "in_toggleCrouch" };
+static const int KEY_LAYOUT_SETTING_COUNT = sizeof( key_layoutSettings ) / sizeof( key_layoutSettings[0] );
+
 static bool Key_LayoutMaySet( const char *name ) {
-	return !idStr::Icmp( name, "in_joystickSouthpaw" ) || !idStr::Icmp( name, "in_toggleZoom" ) || !idStr::Icmp( name, "in_toggleCrouch" );
+	for ( int i = 0; i < KEY_LAYOUT_SETTING_COUNT; i++ ) {
+		if ( !idStr::Icmp( name, key_layoutSettings[i] ) ) {
+			return true;
+		}
+	}
+	return false;
 }
+
+static void Key_ResetSettings( const char *const *names, int count );
 
 /*
 ===================
@@ -926,17 +937,24 @@ static bool Key_LayoutBindings( int layout, idStr *bindings ) {
 	return Key_ApplyConfigBinds( Key_LayoutFile( layout ), true, false, bindings );
 }
 
+static void Key_ApplyClassicBinds( void ) {
+	(void)Key_ApplyConfigBinds( "default.cfg", true, false, NULL );
+	(void)Key_ApplyConfigBinds( "opend3_defaults.cfg", true, false, NULL );
+}
+
 static void Key_ApplyControllerLayout( int layout ) {
 	if ( layout <= 0 || layout >= KEY_LAYOUT_COUNT ) {
 		return;
 	}
 	Key_UnbindFamily( true );
+	// openD3: a layout's settings are the defaults unless its file sets them,
+	// so the stick swap and the toggles a one-handed layout turns on end with it
+	Key_ResetSettings( key_layoutSettings, KEY_LAYOUT_SETTING_COUNT );
 	if ( layout == 1 ) {
-		(void)Key_ApplyConfigBinds( "default.cfg", true, false, NULL );
-		(void)Key_ApplyConfigBinds( "opend3_defaults.cfg", true, false, NULL );
+		Key_ApplyClassicBinds();
 	} else if ( !Key_ApplyConfigBinds( Key_LayoutFile( layout ), true, true, NULL ) ) {
 		common->Warning( "controller layout '%s' is missing; restoring the classic layout", key_layoutNames[ layout ] );
-		(void)Key_ApplyConfigBinds( "default.cfg", true, false, NULL );
+		Key_ApplyClassicBinds();
 	}
 	key_layoutDirty = true;
 	common->Printf( "controller: %s layout\n", key_layoutNames[ layout ] );

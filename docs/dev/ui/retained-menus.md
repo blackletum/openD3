@@ -48,8 +48,9 @@ artwork, and the retained HUD falls back to the stock one without a warning.
 Everything else is still the stock GUI, reached from the retained home as
 before: the update check, the entry prompt, the CD key box and the download
 box. The fallback loading screen (`guis/map/loading.gui`, for a map with no
-screen of its own) is a picture with one line that only a demo fills; it has
-no furniture to replace and stays the stock GUI.
+screen of its own) is the start-up picture with one line that only a demo
+fills, and the start-up screen's document presents for it (see the start-up
+screen below).
 
 All three documents use the Remastered layout of section 3: the frame, the
 OPTIONS tab, the hint line and the footer links anchor to the real edges, NEW
@@ -321,6 +322,18 @@ differ for Doom 3, each at an `OPEND3` site in `src/framework/Session_menu.cpp`.
   load begins, nothing stock beneath, and `clock` set each frame from
   `DrawRetainedPageHome`. A mod that supplies its own `loading.gui` keeps
   it.
+
+  The session also has a stand-in frame of its own for when nothing else
+  draws: after start-up, before the first menu or level presents
+  (`Session_DrawFallbackLoadingScreen`). Start-up's view outlives
+  start-up for it, and the stand-in draws that same view on, with the
+  last line, INITIALIZING MENUS (`#str_04351`), so the animation runs on
+  unbroken; a stand-in frame with no start-up view left (after a
+  disconnect, say) builds one. Until 29 November the stand-in drew the
+  stock picture, pillarboxed at 4:3, for a frame or more between the
+  start-up screen and the level's loading screen: openD3's copy of the
+  function had lost upstream's first line. The stock picture remains
+  only for `ui_retained 0` or a document that fails to load.
 
 A mod whose main menu lacks one of those stock buttons keeps its own menu.
 
@@ -972,6 +985,15 @@ from the window.
   batches a vector's alike paths), the first frame 393 ms and the rest a
   median of 24 ms, with `step` reaching 6. A browser run logs 7 warnings
   where it logged about 265.
+- The session's stand-in frame (29 November), on OpenGL at 1280x720 with
+  `+devmap testmaps/test_box` from a clean start, through window grabs
+  every 0.15 s. Before the fix one grab between INITIALIZING MENUS and
+  the level's loading screen showed the stock launch picture pillarboxed
+  at 4:3, and the log loaded the `splashscreen` material. After it, all
+  17 grabs from the start-up screen to the level are the retained screen
+  (INITIALIZING MENUS continuing, then the fallback loading screen with
+  no line), and nothing loads `splashscreen`. Not seen: the stand-in
+  before the title (no `+devmap`), after a disconnect, or on Vulkan.
 
 Not verified: Resurrection of Evil, Vulkan, a controller, touch, reduced
 motion, languages other than English, the multiplayer pause, a mod's menu, and

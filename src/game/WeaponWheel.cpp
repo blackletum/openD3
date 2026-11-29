@@ -959,10 +959,46 @@ idWeaponWheel::SetColor
 */
 void idWeaponWheel::SetColor( const char *key, float r, float g, float b, float a ) {
 	const idStr base = key;
-	gui->SetStateFloat( ( base + "_r" ).c_str(), r );
-	gui->SetStateFloat( ( base + "_g" ).c_str(), g );
-	gui->SetStateFloat( ( base + "_b" ).c_str(), b );
-	gui->SetStateFloat( ( base + "_a" ).c_str(), a );
+	PublishFloat( ( base + "_r" ).c_str(), r );
+	PublishFloat( ( base + "_g" ).c_str(), g );
+	PublishFloat( ( base + "_b" ).c_str(), b );
+	PublishFloat( ( base + "_a" ).c_str(), a );
+}
+
+/*
+================
+idWeaponWheel::PublishFloat
+
+Writes a value only when it moved by more than the GUI could show. Most of the
+wheel's three hundred values hold still from frame to frame, and every write
+costs a dictionary update, and in the retained interface a forward to the
+document and a re-evaluation of what binds it.
+================
+*/
+void idWeaponWheel::PublishFloat( const char *key, float value ) {
+	float *last = NULL;
+	idHashTable<float> &cache = publishedFloats[ style ];
+	if ( cache.Get( key, &last ) && idMath::Fabs( *last - value ) < 0.002f ) {
+		return;
+	}
+	cache.Set( key, value );
+	gui->SetStateFloat( key, value );
+}
+
+/*
+================
+idWeaponWheel::PublishString
+================
+*/
+void idWeaponWheel::PublishString( const char *key, const char *value ) {
+	idStr *last = NULL;
+	idHashTable<idStr> &cache = publishedStrings[ style ];
+	if ( cache.Get( key, &last ) && !last->Cmp( value ) ) {
+		return;
+	}
+	idStr copy = value;
+	cache.Set( key, copy );
+	gui->SetStateString( key, value );
 }
 
 /*
@@ -1021,7 +1057,7 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	// the HUD's furniture breathes on a slow flicker, within a few per cent
 	const float breathe = reduced ? 0.97f : 0.94f + 0.06f * ( WheelFlicker( nowMs, 7.0f ) - 0.64f ) / 0.36f;
 
-	gui->SetStateFloat( "open", open );
+	PublishFloat( "open", open );
 
 	// ui_weaponWheelOffset (the engine's, openQ4's 27 by default) moves the wheel
 	// sideways by a share of the view's width, in canvas units: the canvas widens
@@ -1036,32 +1072,32 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 		const float share = idMath::ClampFloat( -40.0f, 40.0f, cvarSystem->GetCVarFloat( "ui_weaponWheelOffset" ) ) * 0.01f;
 		const float limit = Max( 0.0f, canvasWidth * 0.5f - ( hell ? 195.0f : 158.0f ) );
 		wheelOffset = idMath::ClampFloat( -limit, limit, share * canvasWidth );
-		gui->SetStateFloat( "wheel_x", wheelOffset );
+		PublishFloat( "wheel_x", wheelOffset );
 	}
-	gui->SetStateFloat( "veil", open * st.veil[ sp ? 0 : 1 ] );
+	PublishFloat( "veil", open * st.veil[ sp ? 0 : 1 ] );
 	if ( hell ) {
-		gui->SetStateFloat( "backing", open * 0.42f );
-		gui->SetStateFloat( "faces", open * ( sp ? 0.07f : 0.04f ) );
-		gui->SetStateFloat( "sigil", open * 0.16f * flicker );
-		gui->SetStateFloat( "sigil_rot", reduced ? 0.0f : idMath::AngleNormalize360( nowMs * 0.006f ) );
-		gui->SetStateFloat( "shade", open * 0.35f );
+		PublishFloat( "backing", open * 0.42f );
+		PublishFloat( "faces", open * ( sp ? 0.07f : 0.04f ) );
+		PublishFloat( "sigil", open * 0.16f * flicker );
+		PublishFloat( "sigil_rot", reduced ? 0.0f : idMath::AngleNormalize360( nowMs * 0.006f ) );
+		PublishFloat( "shade", open * 0.35f );
 		// the circle burns round in ten pieces, then the star is traced point to
 		// point from the bottom, each stroke with a spark at its burning end
 		for ( int k = 0; k < WEAPONWHEEL_ARCS; k++ ) {
 			const float burn = reduced ? 1.0f : WheelClamp01( ( since - k * 10.0f ) / 70.0f );
-			gui->SetStateFloat( va( "arc%d", k ), open * burn * 0.7f * flicker );
+			PublishFloat( va( "arc%d", k ), open * burn * 0.7f * flicker );
 		}
 		SetColor( "line", st.owned.x, st.owned.y, st.owned.z, 1.0f );
 		for ( int k = 0; k < WEAPONWHEEL_LINES; k++ ) {
 			const float burn = reduced ? 1.0f : WheelClamp01( ( since - 70.0f - k * 40.0f ) / 90.0f );
-			gui->SetStateFloat( va( "l%d", k ), burn );
-			gui->SetStateFloat( va( "l%d_a", k ), open * ( burn > 0.0f ? 0.75f : 0.0f ) * ( reduced ? 1.0f : WheelFlicker( nowMs, 1.0f + k ) ) );
-			gui->SetStateFloat( va( "l%d_spark", k ), ( burn > 0.0f && burn < 1.0f ) ? open : 0.0f );
+			PublishFloat( va( "l%d", k ), burn );
+			PublishFloat( va( "l%d_a", k ), open * ( burn > 0.0f ? 0.75f : 0.0f ) * ( reduced ? 1.0f : WheelFlicker( nowMs, 1.0f + k ) ) );
+			PublishFloat( va( "l%d_spark", k ), ( burn > 0.0f && burn < 1.0f ) ? open : 0.0f );
 		}
 	} else {
-		gui->SetStateFloat( "scan", open * 0.08f * breathe );
-		gui->SetStateFloat( "plate_a", open * 0.42f );
-		gui->SetStateFloat( "plate_e", open * 0.5f * breathe );
+		PublishFloat( "scan", open * 0.08f * breathe );
+		PublishFloat( "plate_a", open * 0.42f );
+		PublishFloat( "plate_e", open * 0.5f * breathe );
 	}
 	const float lightUp = reduced ? 1.0f : WheelClamp01( ( since - 40.0f ) / 160.0f );
 
@@ -1096,9 +1132,9 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			nodeColor.Lerp( nodeColor, st.hot, Max( h, flash ) );
 			const float nodeAlpha = points[p].numSlots == 0 ? 0.2f : ( owned ? 0.5f + 0.5f * h : 0.15f + 0.3f * h );
 			SetColor( ( key + "_n" ).c_str(), nodeColor.x, nodeColor.y, nodeColor.z, a * Min( 1.0f, nodeAlpha * ( owned ? ember : 1.0f ) + flash ) );
-			gui->SetStateFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.55f + 0.3f * ember ) : 0.0f );
+			PublishFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.55f + 0.3f * ember ) : 0.0f );
 			// the lit point burns: an ember glow behind its icon, dull red where it cannot be taken
-			gui->SetStateFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.8f : 0.35f ) * h * ember + 0.7f * flash ) );
+			PublishFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.8f : 0.35f ) * h * ember + 0.7f * flash ) );
 		} else {
 			// cell: a faint plate and hairline; owned cells firmer, the lit one bright
 			idVec3 fill = hudPlate;
@@ -1118,8 +1154,17 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			SetColor( ( key + "_f" ).c_str(), fill.x, fill.y, fill.z, a * Min( 1.0f, Max( fillAlpha, white * 0.4f ) ) );
 			SetColor( ( key + "_e" ).c_str(), edge.x, edge.y, edge.z, a * Min( 1.0f, Max( edgeAlpha, white * 0.85f ) ) );
 			// the HUD's pip: owned at 40%, in hand at 90%
-			gui->SetStateFloat( ( key + "_pip" ).c_str(), owned ? a * ( holdsInHand ? 0.9f : 0.4f ) : 0.0f );
+			PublishFloat( ( key + "_pip" ).c_str(), owned ? a * ( holdsInHand ? 0.9f : 0.4f ) : 0.0f );
 		}
+
+		// what the retained documents compose their cells from: the point's
+		// alpha, heat and flash, its kind (0 no weapon, 1 not found, 2 ready,
+		// 3 dry) and whether it holds the weapon in hand
+		PublishFloat( ( key + "_a" ).c_str(), a );
+		PublishFloat( ( key + "_h" ).c_str(), h );
+		PublishFloat( ( key + "_w" ).c_str(), white );
+		PublishFloat( ( key + "_k" ).c_str(), slot < 0 ? 0.0f : ( !owned ? 1.0f : ( usable ? 2.0f : 3.0f ) ) );
+		PublishFloat( ( key + "_in" ).c_str(), holdsInHand ? 1.0f : 0.0f );
 
 		// icon (or the weapon's name where no retail icon is installed)
 		idStr icon = slot >= 0 ? slotIcons[slot] : idStr();
@@ -1128,9 +1173,11 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			label = slotDefs[slot]->dict.GetString( "inv_name", slotDefs[slot]->GetName() );
 			label = language->GetString( label );
 		}
-		gui->SetStateString( ( key + "_icon" ).c_str(), icon.c_str() );
-		gui->SetStateFloat( ( key + "_wide" ).c_str(), ( slot >= 0 && slotIconWide[slot] ) ? 1.0f : 0.0f );
-		gui->SetStateString( ( key + "_label" ).c_str(), label.c_str() );
+		PublishString( ( key + "_icon" ).c_str(), icon.c_str() );
+		// the retained route turns a key ending in "icon" into a bare name; images go by path
+		PublishString( ( key + "_image" ).c_str(), icon.c_str() );
+		PublishFloat( ( key + "_wide" ).c_str(), ( slot >= 0 && slotIconWide[slot] ) ? 1.0f : 0.0f );
+		PublishString( ( key + "_label" ).c_str(), label.c_str() );
 		idVec3 iconColor;
 		float iconAlpha;
 		if ( slot < 0 ) {
@@ -1160,20 +1207,20 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 				partner = other;
 			}
 		}
-		gui->SetStateString( ( key + "_alt" ).c_str(), partner >= 0 ? slotIcons[partner].c_str() : "" );
-		gui->SetStateFloat( ( key + "_altwide" ).c_str(), ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
-		gui->SetStateFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.3f + 0.25f * h ) : 0.0f );
+		PublishString( ( key + "_alt" ).c_str(), partner >= 0 ? slotIcons[partner].c_str() : "" );
+		PublishFloat( ( key + "_altwide" ).c_str(), ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
+		PublishFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.3f + 0.25f * h ) : 0.0f );
 
 		// ammunition
 		const int rounds = SlotRounds( slot );
-		gui->SetStateString( ( key + "_ammo" ).c_str(), ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
+		PublishString( ( key + "_ammo" ).c_str(), ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
 		idVec3 textColor = usable ? st.digit : st.dry;
 		textColor.Lerp( textColor, st.hot, h );
 		SetColor( ( key + "_t" ).c_str(), textColor.x, textColor.y, textColor.z, a * ( 0.4f + 0.6f * h ) );
 
 		// the soul cube's spiked halo turns when it is charged, as on the HUD
 		const bool charged = owned && SlotHasAmmo( slot ) && !idStr::Icmp( slotDefs[slot]->GetName(), "weapon_soulcube" );
-		gui->SetStateFloat( ( key + "_halo" ).c_str(), charged ? a * 0.6f : 0.0f );
+		PublishFloat( ( key + "_halo" ).c_str(), charged ? a * 0.6f : 0.0f );
 	}
 
 	// the centre names the lit point
@@ -1194,9 +1241,9 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			ammoLine = va( "%d", rounds );
 		}
 	}
-	gui->SetStateString( "name", name.c_str() );
-	gui->SetStateString( "ammo", ammoLine.c_str() );
-	gui->SetStateString( "note", note.c_str() );
+	PublishString( "title", name.c_str() );	// "name" is reserved in retained documents
+	PublishString( "ammo", ammoLine.c_str() );
+	PublishString( "note", note.c_str() );
 	const float centerHeat = lit >= 0 ? heat[lit] : 0.0f;
 	idVec3 nameColor;
 	nameColor.Lerp( st.name, st.nameHot, centerHeat );
@@ -1207,7 +1254,7 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 
 	// the cursor: a mote where the mouse points
 	const bool showCursor = holding && !consumed && !stickMode;
-	gui->SetStateFloat( "cx", WHEEL_CENTER_X + cursor.x );
-	gui->SetStateFloat( "cy", WHEEL_CENTER_Y + cursor.y );
-	gui->SetStateFloat( "cur_a", showCursor ? open * ( hell ? flicker : breathe ) : 0.0f );
+	PublishFloat( "cx", WHEEL_CENTER_X + cursor.x );
+	PublishFloat( "cy", WHEEL_CENTER_Y + cursor.y );
+	PublishFloat( "cur_a", showCursor ? open * ( hell ? flicker : breathe ) : 0.0f );
 }

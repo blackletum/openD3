@@ -100,6 +100,8 @@ Prefer Hell? `g_weaponWheelPentagram 1` draws the wheel as an inverted pentagram
 - **Points.** Clockwise from the top, in the order of the number keys: fists and chainsaw (choosing that point again swaps between them), pistol, shotgun, machine gun, chaingun, grenades, plasma gun, rocket launcher, BFG 9000 and the soul cube. In Resurrection of Evil the grabber shares the fists' point, the double-barrel shotgun the shotgun's, and the artifact takes the soul cube's. The flashlight stays on its own key (F).
 - **Changing your mind.** Bring the mouse back to the middle and let go, or press Escape (B on a controller). The mouse wheel steps round the weapons you have while the wheel is open.
 - **While it is open** your view and your gun hold still, and you can still move. In single player the world slows down; in multiplayer it never does, and the focus is lighter. With Depth of Field off (the lower graphics presets turn it off), the wheel softens the view itself, the gun included.
+- With the retained interface and the Remastered or Minimal HUD layout, both wheels are drawn as sharp vector art at any resolution; the Classic layout draws the original versions.
+
 - The wheel's buttons come from `opend3_defaults.cfg`; a settings file from an earlier build keeps its own bindings. Bind it yourself with `bind <key> _weaponWheel`.
 
 | Setting | Default | What it does |

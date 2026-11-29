@@ -114,6 +114,8 @@ private:
 	int						litStartMs[ WEAPONWHEEL_POINTS ];	// when each point last lit
 	float					softFocus;
 	float					wheelOffset;		// canvas units right of the centre
+	idHashTable<float>		publishedFloats[ 2 ];	// per style: the value each key last got
+	idHashTable<idStr>		publishedStrings[ 2 ];
 	bool					loggedFocus;
 
 	void					Resolve( void );
@@ -135,6 +137,10 @@ private:
 	void					ApplyTimeScale( float scale );
 	void					UpdateGui( int nowMs );
 	void					SetColor( const char *key, float r, float g, float b, float a );
+	// state writes that skip a value the GUI already holds (each write is also
+	// forwarded to the retained document that draws the wheel, when one does)
+	void					PublishFloat( const char *key, float value );
+	void					PublishString( const char *key, const char *value );
 };
 
 #endif /* !__GAME_WEAPONWHEEL_H__ */

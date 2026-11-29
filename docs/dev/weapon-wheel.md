@@ -11,9 +11,13 @@ styles, the same in everything but their look and sound:
   whose five tips and five inner corners are the points, burning in over the
   game.
 
-Both are stock GUIs (`guis/weaponwheel.gui`, `guis/weaponwheel_pentagram.gui`)
-drawn by the game over the view, so they are the same with `ui_retained 1` (the
-launch default) and `ui_retained 0`; neither has a retained document.
+Each style is a stock GUI (`guis/weaponwheel.gui`, `guis/weaponwheel_pentagram.gui`)
+that the game draws over the view, and a retained document
+(`guis/hud/weaponwheel.rui`, `guis/hud/weaponwheel_pentagram.rui`) that draws
+in its place with the retained interface on (`ui_retained 1`, the launch
+default) and a HUD layout other than Classic (`ui_hudLayout 1` or 2). The
+document is a vector version of the GUI, fed the same values; Classic, or
+`ui_retained 0`, draws the stock GUI.
 
 This note is the design record. What has been run and seen is in
 [doom3-rebase.md](doom3-rebase.md) under "Verified"; nothing here claims more.
@@ -302,6 +306,45 @@ GUIs read the same keys, each the ones it draws. GUI `rotate` turns a window
 counter-clockwise on screen (`idWindow::SetupTransforms`); the generator places
 each stroke and cell with that sign.
 
+Every write goes through `PublishFloat` or `PublishString`, which skip a value
+the GUI already holds (a float that moved less than 0.002). Most of the wheel's
+three hundred values hold still from frame to frame, and each write costs a
+dictionary update and, under the retained interface, a forward to the document
+and a fresh evaluation of what binds it. The cache is per style and is never
+cleared: both GUIs live for the player's lifetime.
+
+### The retained documents
+
+`tools/ui/doom3_weapon_wheel_rui.py`, called by the same generator, builds the
+two documents from the GUIs' geometry, in dp on the 960x720 dp canvas
+(1 unit = 1.5 dp). The route (`RemasteredRoutes` in `src/ui/RetainedHud.cpp`,
+under `OPEND3`) forwards each `gui::` key the document declares.
+
+- The HUD cells are vector paths: one chamfered sector, drawn as six layers
+  (plate, lit box, hairline, dry warning, hot hairline, white flash), each a
+  shared symbol turned into place. Instead of the GUI's mixed colours the
+  layers' opacities are composed from four values per point: `pN_a` (alpha),
+  `pN_h` (heat), `pN_w` (white flash) and `pN_k` (0 no weapon, 1 not found,
+  2 ready, 3 dry). Hairlines are three strokes, a core and two faint wider
+  passes, added for the glow.
+- The pentagram's circle (ten arcs, one shared symbol) and its five strokes are
+  vector paths; a stroke grows from its first tip by a bound scale on its
+  length, and its spark travels by a bound translation.
+- Icons, nodes, glows, brands, the sigil and the Hell faces are images tinted
+  by the colours the game publishes. Icons go by `pN_image`, because the route
+  turns a key ending in "icon" into a bare name.
+- Text is the shipped TrueType faces (`an`, `bank`).
+- There is no timeline: every animated value comes from the game.
+- The wheel is the 640x480 canvas centred on the view, moved by `wheel_x` as
+  the GUI's `Wheel` window is; the veil and the faces cover the view.
+- Both documents are on the level-load prefetch list (`WheelDocuments` in
+  `src/ui/UserInterfaceRetained.cpp`, under `OPEND3`), so they parse during
+  the load, not on the first opening.
+- A retained document cannot declare a state key called `name`, so the
+  readout's weapon name is published as `title`.
+- The documents' cells, pips and text sit where the GUIs put them; the vector
+  hairlines carry a glow the GUI's textures do not.
+
 ## Settings
 
 | CVar | Default | Effect |
@@ -324,11 +367,14 @@ each stroke and cell with that sign.
 | Focus request, soft focus copy, drawing order | `idPlayerView::RenderPlayerView` and `SingleView` in both trees' `PlayerView.cpp` |
 | CVars | declared in `WeaponWheel.cpp` (both trees) |
 | GUIs, materials, sounds, textures | `tools/ui/build_doom3_weapon_wheel.py`, output under `content/baseod3/pak0/` |
+| Retained documents | `tools/ui/doom3_weapon_wheel_rui.py` (run by the generator above), output `guis/hud/weaponwheel*.rui` |
+| Retained route | `RemasteredRoutes` in `src/ui/RetainedHud.cpp` |
 | Default binds | `content/baseod3/pak0/opend3_defaults.cfg` |
 | Input (unchanged) | `src/framework/UsercmdGen.cpp`: `_weaponWheel`, the radial stick cvars, `ui_radialOwner` and `ui_radialCancel` |
 
-The retained interface's wheel routes (`src/ui/UserInterfaceRetained.cpp`,
-`src/ui/RetainedHud.cpp`) were written for Quake 4's game and stay inert.
+The retained interface's own radial-menu routes (`src/ui/UserInterfaceRetained.cpp`)
+were written for Quake 4's game and stay inert; the wheel's documents use the
+HUD route instead.
 
 `WeaponWheel.cpp` and `WeaponWheel.h` are byte-identical in the two trees;
 `_D3XP` marks the expansion's differences (a clip's rounds kept apart from the
@@ -353,5 +399,8 @@ Evil the soft focus copy goes over the scene after its full-screen effects
   a physical keyboard, mouse and controller have not been tried.
 - The HUD wheel, the lens focus and the soft focus have been seen in single
   player only; multiplayer was last run before them.
+- The retained documents have been seen in single player, Doom 3's tree, at
+  16:9, in the Remastered HUD layout. The sigil's turning direction in the
+  pentagram's document has not been compared with the GUI's.
 - The style is a console variable only: neither the stock options menu nor the
   retained Game Options page has a row for it.

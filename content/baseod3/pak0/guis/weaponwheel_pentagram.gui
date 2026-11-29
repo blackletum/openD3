@@ -676,7 +676,7 @@ windowDef Desktop {
 		}
 		windowDef Name {
 			rect 210, 242, 220, 18
-			text "gui::name"
+			text "gui::title"
 			font "fonts/an"
 			textscale 0.24
 			textalign 1

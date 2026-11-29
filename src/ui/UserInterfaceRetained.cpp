@@ -2872,7 +2872,14 @@ void DropPrefetched(const char* path) {
 // The weapon wheels and quick chat the game names (WeaponWheel.inl,
 // QuickChat.inl), by family and campaign; the HUD documents come from the
 // Remastered routes of the stock HUD sources a spawn creates.
+#if defined( OPEND3 )
+// openD3: the game's two wheel styles (docs/dev/weapon-wheel.md). The player
+// loads both GUIs at spawn, so both documents parse inside the level load
+// rather than on the frame the wheel first opens.
+constexpr const char* WheelDocuments[] = {"guis/hud/weaponwheel.rui","guis/hud/weaponwheel_pentagram.rui"};
+#else
 constexpr const char* WheelDocuments[] = {"guis/hud/weapon_wheel_marine.rui","guis/hud/weapon_wheel_strogg.rui"};
+#endif
 // Single player precaches the scoreboard but never draws it, so its document
 // is not expected there; multiplayer draws the Marine HUD under its own.
 constexpr const char* SinglePlayerHudSources[] = {"guis/hud.gui","guis/hud_strogg.gui","guis/wristcomm.gui","guis/wristcomm_strogg.gui","guis/vehicles/hud.gui"};
@@ -2887,8 +2894,13 @@ std::vector<const char*> GameplayDocuments(bool multiplayer) {
 				std::span<const char* const>(SinglePlayerHudSources))
 			if (const char* document = idRemasteredHud::DocumentFor(source)) documents.push_back(document);
 	}
+#if defined( OPEND3 )
+	// openD3: both wheel styles in either mode, and no quick chat document.
+	if (idRemasteredHud::Enabled()) for (const char* wheel : WheelDocuments) documents.push_back(wheel);
+#else
 	if (multiplayer) { documents.push_back(WheelDocuments[0]); documents.push_back(QuickChatDocument); }
 	else for (const char* wheel : WheelDocuments) documents.push_back(wheel);
+#endif
 	documents.push_back(ViewEffectsDocument);
 	return documents;
 }

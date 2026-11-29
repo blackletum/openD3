@@ -717,6 +717,25 @@ release of Doom 3 (1.3.1 packs):
     screen, with the crosshair showing; with 0 the HUD wheel was centred.
     Both took their weapons. Not looked at: other screen shapes, where the
     clamp holds the wheel on screen.
+  - The retained documents (2026-11-29, one client, Vulkan, 1280x720,
+    `ui_retained 1`, `ui_hudLayout` 1): both wheel documents loaded inside the
+    level load ("parse prefetched", 14 ms and 9 ms) once the prefetch named
+    them; before, the first opening parsed the pentagram's on the spot in
+    839 ms and loaded its images then. With the HUD layout at 1 each wheel
+    drew from its document, to the right at the default offset: the HUD
+    style's ten vector cells, icons, ammunition, pips and readout plate with
+    the shotgun lit, and the pentagram's circle, strokes, nodes, sigil and
+    readout with the plasma gun lit; setting `ui_hudLayout 0` mid-hold
+    switched each to its stock GUI, and the captures match apart from the
+    vector strokes' glow. `ui_weaponWheelOffset 0` mid-hold re-centred the
+    pentagram's document. The first attempt was refused with "State ID is
+    reserved by the GUI source contract: name"; the readout's weapon name is
+    now `gui::title`. The pips' smaller size and the lit cell's dimmer box
+    were set after the run and have not been looked at. Not covered: the
+    sigil's turning direction, multiplayer, Resurrection of Evil's tree, the
+    Minimal layout (`ui_hudLayout 2`) and other screen shapes. The virtual
+    controller's left bumper did not reach the wheel in two of the runs; the
+    run that drew both styles bound the wheel to JOY1 to JOY6 in its script.
 - Controller layouts (2026-11-29; the buttons are listed under "Controllers"
   in `docs/user/client-settings.md`). Classic is now `opend3_defaults.cfg`'s
   controller binds; Bumper Jumper and the one-handed left and right layouts

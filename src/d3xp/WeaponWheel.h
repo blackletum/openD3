@@ -62,6 +62,8 @@ public:
 	bool					IsHolding( void ) const { return holding; }
 	bool					IsShown( void ) const { return shown; }
 	bool					IsDrawn( void ) const { return openFrac > 0.0f; }
+	// drawn over the screen's centre (ui_weaponWheelOffset small enough), where the crosshair is
+	bool					CoversCenter( void ) const { return openFrac > 0.0f && idMath::Fabs( wheelOffset ) < 150.0f; }
 	// without the renderer's depth of field: how much the view is softened, and
 	// the softened copy, drawn over the scene before the HUD (idPlayerView)
 	float					SoftFocusAmount( void ) const { return softFocus; }
@@ -111,6 +113,7 @@ private:
 	int						takePoint;
 	int						litStartMs[ WEAPONWHEEL_POINTS ];	// when each point last lit
 	float					softFocus;
+	float					wheelOffset;		// canvas units right of the centre
 	bool					loggedFocus;
 
 	void					Resolve( void );

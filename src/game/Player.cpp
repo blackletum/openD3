@@ -2627,8 +2627,8 @@ void idPlayer::DrawHUD( idUserInterface *_hud ) {
 
 	// weapon targeting crosshair
 	if ( !GuiActive() ) {
-		// openD3: the weapon wheel takes the centre of the screen
-		if ( cursor && weapon.GetEntity()->ShowCrosshair() && !weaponWheel.IsDrawn() ) {
+		// openD3: the weapon wheel, unless moved aside, takes the centre of the screen
+		if ( cursor && weapon.GetEntity()->ShowCrosshair() && !weaponWheel.CoversCenter() ) {
 			cursor->Redraw( gameLocal.realClientTime );
 		}
 	}

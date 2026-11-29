@@ -161,7 +161,17 @@ The wheel is meant to cost the player as little of the view as it can:
   `_scratch`, and `idWeaponWheel::DrawSoftFocus` stretches it over the scene,
   before the HUD, as nine taps a texel apart in equal shares, so it reads as a
   blur and not as blocks. The view weapon is softened with the rest.
-- **No crosshair** while the wheel shows: the centre holds the wheel's readout.
+- **Beside the centre.** Like openQ4's wheel, both sit to the right of the
+  centre by `ui_weaponWheelOffset` per cent of the view's width (the engine's
+  cvar, default 27, -40 to 40; 0 centres them). The share is of the whole
+  view, so on a wide screen the wheel moves into the room the wider canvas
+  gives; it is held back so it never leaves the screen (on a 4:3 screen the
+  pentagram stops at 125 units, the HUD wheel at 162). `UpdateGui` sets
+  `gui::wheel_x`, the x of the `Wheel` window that holds everything but the
+  full-screen layers. Picking is by direction, so the offset changes nothing
+  about choosing.
+- **The crosshair** hides only while a wheel covers the centre (an offset
+  under 150 units).
 - **A light veil**: 10% black (6% in multiplayer) for the HUD wheel, 12% (6%)
   for the pentagram, which also lays a soft dark disc behind its star instead
   of dimming the whole view.
@@ -302,6 +312,7 @@ each stroke and cell with that sign.
 | `g_weaponWheelTap` | 9 | impulse a short tap sends; 9 is Doom 3's Q (soul cube), -1 none |
 | `g_weaponWheelDebug` | 0 | logs the points as resolved, opening and style, the focus used, lit points, picks, the weapon in hand and the world speed |
 | `in_weaponWheelSensitivity` | 4 | engine: controller cursor speed when the stick's direction is not published |
+| `ui_weaponWheelOffset` | 27 | engine: the wheel's sideways shift, per cent of the view's width; 0 centres it |
 | `r_depthOfField` | per preset | engine: the player's Depth of Field setting; off, the wheel softens the view itself |
 
 ## Code

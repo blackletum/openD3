@@ -710,6 +710,11 @@ release of Doom 3 (1.3.1 packs):
     view softened by the nine-tap copy, the weapon included; the first try,
     one tap of a 128x64 copy, looked blocky. The crosshair was hidden while a
     wheel showed. Not run again: multiplayer, Resurrection of Evil's tree.
+  - The offset (2026-11-29, one client, 1280x720): with `ui_weaponWheelOffset`
+    at its default 27 both wheels drew to the right of the centre, whole and on
+    screen, with the crosshair showing; with 0 the HUD wheel was centred.
+    Both took their weapons. Not looked at: other screen shapes, where the
+    clamp holds the wheel on screen.
 - Controller layouts (2026-11-29; the buttons are listed under "Controllers"
   in `docs/user/client-settings.md`). Classic is now `opend3_defaults.cfg`'s
   controller binds; Bumper Jumper and the one-handed left and right layouts

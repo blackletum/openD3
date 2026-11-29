@@ -162,8 +162,19 @@ def header(style: str) -> str:
             "// docs/dev/weapon-wheel.md describes it; src/game/WeaponWheel.cpp feeds every gui:: value.\n\n")
 
 
+FULL_SCREEN = ("Veil", "Faces", "Faces2")
+
+
 def desktop(parts: list[str]) -> str:
-    return "windowDef Desktop {\n\trect 0, 0, 640, 480\n\tbackcolor 0, 0, 0, 0\n\tnocursor 1\n\n" + "\n".join(parts) + "\n}\n"
+    """The full-screen layers on the desktop; everything else in "Wheel", which the
+    game moves sideways by ui_weaponWheelOffset (gui::wheel_x, canvas units)."""
+    screen = [p for p in parts if p.split("{", 1)[0].split()[-1] in FULL_SCREEN]
+    wheel = [p for p in parts if p not in screen]
+    nested = "\n".join("\t" + line for part in wheel for line in part.split("\n"))
+    container = ("\twindowDef Wheel {\n\t\trect \"gui::wheel_x\", 0, 640, 480\n\t\tnoclip 1\n\t\tnoevents 1\n\n"
+                 + nested + "\n\t}")
+    return ("windowDef Desktop {\n\trect 0, 0, 640, 480\n\tbackcolor 0, 0, 0, 0\n\tnocursor 1\n\n"
+            + "\n".join(screen + [container]) + "\n}\n")
 
 
 def build_gui_pentagram() -> str:

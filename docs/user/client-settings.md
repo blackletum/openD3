@@ -92,7 +92,7 @@ These settings are saved like any other, so a settings file written by an earlie
 
 ## The Weapon Wheel
 
-Hold the weapon wheel button and a ring of ten cells builds itself round the centre of the screen in the style of Doom 3's HUD, with your arsenal in it. Move the mouse (or point the right stick) towards a weapon and let go of the button to take it. Weapons you have are lit with their ammunition beneath and a pip at the rim; weapons you have not found yet are faint outlines; a weapon out of ammunition turns amber. The weapon in your hands has the brighter pip. Behind the wheel the scene goes out of focus while your gun stays sharp.
+Hold the weapon wheel button and a ring of ten cells builds itself to the right of the screen's centre in the style of Doom 3's HUD, with your arsenal in it. Move the mouse (or point the right stick) towards a weapon and let go of the button to take it. Weapons you have are lit with their ammunition beneath and a pip at the rim; weapons you have not found yet are faint outlines; a weapon out of ammunition turns amber. The weapon in your hands has the brighter pip. Behind the wheel the scene goes out of focus while your gun stays sharp.
 
 Prefer Hell? `g_weaponWheelPentagram 1` draws the wheel as an inverted pentagram that burns in over the game, its weapons glowing orange, with Hell's whispers when it opens. Everything else works the same.
 
@@ -105,6 +105,7 @@ Prefer Hell? `g_weaponWheelPentagram 1` draws the wheel as an inverted pentagram
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `g_weaponWheelPentagram` | `0` | `1` draws Hell's pentagram instead of the HUD-style ring |
+| `ui_weaponWheelOffset` | `27` | How far right of the centre the wheel sits, as a percentage of the screen's width; `0` centres it, negative values move it left |
 | `g_weaponWheelSlowMo` | `0.3` | How fast the world runs in single player while the wheel is open. `1` keeps full speed |
 | `g_weaponWheelSensitivity` | `12` | How far the mouse moves the wheel's cursor |
 | `g_weaponWheelTap` | `9` | What a quick tap of the button does, as an impulse: `9` is Doom 3's soul cube key, `-1` nothing |

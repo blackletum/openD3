@@ -237,6 +237,7 @@ idWeaponWheel::idWeaponWheel() {
 		litStartMs[p] = 0;
 	}
 	softFocus = 0.0f;
+	wheelOffset = 0.0f;
 	loggedFocus = false;
 }
 
@@ -1021,6 +1022,22 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	const float breathe = reduced ? 0.97f : 0.94f + 0.06f * ( WheelFlicker( nowMs, 7.0f ) - 0.64f ) / 0.36f;
 
 	gui->SetStateFloat( "open", open );
+
+	// ui_weaponWheelOffset (the engine's, openQ4's 27 by default) moves the wheel
+	// sideways by a share of the view's width, in canvas units: the canvas widens
+	// beyond 640 on a wide screen with ui_aspectCorrection. It stays on screen.
+	{
+		float canvasWidth = 640.0f;
+		const int screenWidth = renderSystem->GetScreenWidth();
+		const int screenHeight = renderSystem->GetScreenHeight();
+		if ( cvarSystem->GetCVarBool( "ui_aspectCorrection" ) && screenWidth > 0 && screenHeight > 0 ) {
+			canvasWidth = Max( 640.0f, 480.0f * (float)screenWidth / (float)screenHeight );
+		}
+		const float share = idMath::ClampFloat( -40.0f, 40.0f, cvarSystem->GetCVarFloat( "ui_weaponWheelOffset" ) ) * 0.01f;
+		const float limit = Max( 0.0f, canvasWidth * 0.5f - ( hell ? 195.0f : 158.0f ) );
+		wheelOffset = idMath::ClampFloat( -limit, limit, share * canvasWidth );
+		gui->SetStateFloat( "wheel_x", wheelOffset );
+	}
 	gui->SetStateFloat( "veil", open * st.veil[ sp ? 0 : 1 ] );
 	if ( hell ) {
 		gui->SetStateFloat( "backing", open * 0.42f );

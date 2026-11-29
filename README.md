@@ -42,7 +42,7 @@ There is no release yet, so you build openD3 yourself:
 
 1. Install **Doom 3**. Leave it where it is; openD3 keeps to its own folder.
 2. Build and stage openD3 with [BUILDING.md](BUILDING.md). The staged package lands in `.install/`.
-3. Launch `openD3-client_x64` (`.exe` on Windows) from `.install/` with `+set ui_retained 0`.
+3. Launch `openD3-client_x64` (`.exe` on Windows) from `.install/`.
 4. openD3 finds your Doom 3 install on its own. If it doesn't, see [If auto-detection fails](docs/user/getting-started.md#if-auto-detection-fails).
 
 > [!TIP]
@@ -65,7 +65,7 @@ Not yet checked, so don't rely on it: playing beyond the first cinematic, loadin
 Not working yet:
 
 - **Resurrection of Evil.** `+set fs_game d3xp` loads the expansion's game module, but no expansion map has been run yet. See [Campaigns](docs/user/campaigns.md#resurrection-of-evil).
-- **The retained menus and HUD.** Only the start-up screen, the title screen, the pause menu, the message box, the death screen, the level loading screens, the in-game multiplayer menu and the Load Game, Save Game, Controls, Game Options, System, Mods, Credits, Game Browser, Create Server and Multiplayer Settings pages have Doom 3 pages so far, as a preview behind `ui_retained 1`; openD3 uses Doom 3's own menus, which is why you launch with `ui_retained 0`.
+- **The retained menus.** openD3 starts in its retained interface (`ui_retained 1`). The start-up screen, the title screen, the pause menu, the message box, the death screen, the level loading screens, the in-game multiplayer menu and the Load Game, Save Game, Controls, Game Options, System, Mods, Credits, Game Browser, Create Server and Multiplayer Settings pages are openD3's own; every other page, and the HUD, is Doom 3's. `+set ui_retained 0` uses Doom 3's menus throughout.
 
 [Release status](docs/user/release-status.md) puts this in player terms. The [rebase record](docs/dev/doom3-rebase.md) is the detailed and current statement of what has been verified and what is open.
 

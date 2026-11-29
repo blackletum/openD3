@@ -404,6 +404,8 @@ private:
 	// Shared save/demo state decoder. demoFile is non-NULL only for the
 	// non-fatal render-demo path.
 	bool			ReadSoundState( idFile* savefile, idDemoFile* demoFile );
+	// openD3: SCMD_STATE in Doom 3's own render demos (OPEND3_RENDERDEMO_DOOM3_LAST_VERSION)
+	bool			ReadDoom3DemoState( idDemoFile* demoFile );
 
 public:
 	// even though all these variables are public, nobody outside the sound system includes SoundWorld_local.h

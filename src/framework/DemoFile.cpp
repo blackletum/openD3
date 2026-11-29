@@ -48,6 +48,12 @@ static const char DEMO_MAGIC[] = GAME_NAME " RDEMO";
 
 static const int DEMO_MAGIC_LENGTH = sizeof( DEMO_MAGIC ) / sizeof( DEMO_MAGIC[0] );
 static const int DEMO_WRAPPER_BYTES = DEMO_MAGIC_LENGTH + static_cast<int>( sizeof( int ) );
+#if defined( OPEND3 )
+// Doom 3 1.2 and later start a recording with their own magic and one of the
+// compression schemes 0 to 3; 1.0 and 1.1 wrote none (render demo v1).
+static const char DOOM3_DEMO_MAGIC[] = "DOOM 3 RDEMO";
+static_assert( sizeof( DOOM3_DEMO_MAGIC ) == DEMO_MAGIC_LENGTH, "Doom 3's demo magic is as long as openD3's" );
+#endif
 
 // A recording closes its open block at the end of the first frame that fills
 // it (idDemoBlock::TARGET_RAW_BYTES), or that ends this long after the block
@@ -558,6 +564,15 @@ bool idDemoFile::OpenForReading( const char *fileName, bool allowPreload, bool q
 			Close();
 			return false;
 		}
+#if defined( OPEND3 )
+	} else if ( memcmp( magicBuffer, DOOM3_DEMO_MAGIC, DEMO_MAGIC_LENGTH ) == 0 ) {
+		if ( f->ReadInt( compression ) != sizeof( compression ) ||
+			 compression < DEMO_SCHEME_NONE || compression > DEMO_SCHEME_HUFFMAN ) {
+			bytes.CloseDirect();
+			Close();
+			return false;
+		}
+#endif
 	} else {
 		// Ideally we would error out if the magic string isn't there,
 		// but for backwards compatibility we are going to assume it's just an uncompressed demo file

@@ -34,7 +34,7 @@ Nothing in this list is known to be broken. Nobody has tried it yet:
 
 - **Resurrection of Evil is unverified.** `+set fs_game d3xp` loads the expansion's game module, but no expansion map has been run, and the one attempt so far stopped at the expansion's main menu. See [Campaigns](campaigns.md#resurrection-of-evil).
 - **Saves are tied to the build that wrote them.** See [Campaigns](campaigns.md#saves-and-switching).
-- **The newer menus and HUD are a preview.** Only the title screen, the pause menu, the message box, the death screen, the level loading screens, the in-game multiplayer menu but for its System page and the Load Game, Save Game, Controls, Game Options, System, Mods, Credits, Game Browser, Create Server and Multiplayer Settings pages have Doom 3 pages. Launch with `+set ui_retained 0` to use Doom 3's own.
+- **The retained menus are not complete.** openD3 starts in them, but only the title screen, the pause menu, the message box, the death screen, the level loading screens, the in-game multiplayer menu and the Load Game, Save Game, Controls, Game Options, System, Mods, Credits, Game Browser, Create Server and Multiplayer Settings pages are retained pages; the rest, and the HUD, are Doom 3's own. `+set ui_retained 0` uses Doom 3's menus throughout.
 - **Startup logs warnings.** A `mars_city1` load currently logs about 25 distinct warnings, some of them from the retail content itself.
 
 ## These guides follow the source tree
@@ -49,6 +49,6 @@ The guides in this directory describe the current source. There is no released v
 | Saves | Written on autosave; loading is untested and saves do not carry across builds |
 | Multiplayer | A dedicated server seats up to 16; 15 clients on one machine joined it and spawned |
 | Platforms | Windows x64 only |
-| Interface | Doom 3's own menus and HUD, with `ui_retained 0` |
+| Interface | openD3's retained menus where they have pages, Doom 3's own elsewhere and for the HUD; Doom 3's throughout with `ui_retained 0` |
 
 The [rebase record](../dev/doom3-rebase.md) is the detailed and current statement of what has been verified, how, and what is still open. Where this page and that record disagree, the record is right.

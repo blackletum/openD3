@@ -35,14 +35,14 @@ No memory or performance minimums have been measured.
 3. Launch the client from `.install/`:
 
    ```text
-   openD3-client_x64 +set ui_retained 0
+   openD3-client_x64
    ```
 
    Add `+set r_fullscreen 0` to start in a window.
 
 openD3 will try to find your Doom 3 install automatically. It looks in your Steam libraries, GOG folders, the Windows registry and the usual install folders.
 
-`ui_retained 0` selects Doom 3's own menus. openD3 has no pages for the newer interface inherited from openQ4, so every launch needs it; see [Client Settings](client-settings.md#the-interface).
+openD3 starts in its retained interface: its own title screen, pause menu and the other pages listed in [Client Settings](client-settings.md#the-interface), with Doom 3's own for the rest and for the HUD. `+set ui_retained 0` uses Doom 3's menus throughout.
 
 ## Folder Layout Options
 
@@ -89,7 +89,7 @@ Point openD3 at the **Doom 3 root folder** that contains `base/`.
 Example:
 
 ```text
-openD3-client_x64 +set ui_retained 0 +set fs_basepath "C:\path\to\Doom 3"
+openD3-client_x64 +set fs_basepath "C:\path\to\Doom 3"
 ```
 
 Do not point it directly at `base/` or `baseod3/`.

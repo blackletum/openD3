@@ -5,11 +5,11 @@ vector replacement has begun with the title screen, the single-player pause, the
 message box, the death screen's choices, the level loading screens' furniture, the in-game multiplayer menu and the Load Game, Save Game, Controls, Game Options, System, Mods,
 Credits, Game Browser, Create Server and Multiplayer Settings pages ([retained Doom 3 menus](ui/retained-menus.md)), which
 present with
-`ui_retained 1`. openD3 otherwise runs the stock Doom 3 GUIs, set in
+`ui_retained 1`, openD3's default. Everything else, the HUD included, runs the
+stock Doom 3 GUIs, set in
 the reconstructed TrueType faces and, on wide and tall screens, arranged by
 [layout patches](widescreen-layout.md) that follow the Remastered rules of
-section 3. Launches pin `ui_retained 0` because most of the retained interface has no
-Doom 3 documents yet ([rebase record](doom3-rebase.md)).
+section 3; `ui_retained 0` runs them throughout ([rebase record](doom3-rebase.md)).
 [What exists today](#what-exists-today) separates the two. This specification
 applies to every player-facing GUI: menus, dialogs, the HUD, the PDA, gun-mounted
 displays, in-world device screens, multiplayer overlays, loading screens and the

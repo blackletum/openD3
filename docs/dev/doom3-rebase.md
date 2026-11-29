@@ -102,7 +102,8 @@ The branch history, oldest first:
   differ from openQ4's Quake 4 ones: the AAS file version (1.07), the map
   geometry CRC (Doom 3 does not hash `model` key/values), the Quake 4 game
   services BSE and the async layer would otherwise call, Quake 4-only
-  precaches and the Quake 4 language-archive check.
+  precaches, the Quake 4 language-archive check, and Doom 3's own render
+  demo layout (`OPEND3_RENDERDEMO_DOOM3_LAST_VERSION`, versions 1 and 2).
 - **The game API is Doom 3's**, `GAME_API_VERSION` 8, defined in
   `src/game/Game.h`. The engine includes that header. Call sites pass Doom 3's
   arguments (`ServerClientConnect` with the guid, `ClientPrediction` with
@@ -586,6 +587,70 @@ release of Doom 3 (1.3.1 packs):
   - `timeDemoQuit` of an `.mvd` warns "Can't time 'nothing.mvd':
     multi-view demos are disabled for Doom 3's game API" and quits, where it
     failed silently and left the run waiting.
+- Retail render demos, 2026-11-29, staged build, windowed at 1280x720, one
+  profile per run under `.tmp/`:
+  - `timeDemoQuit demo1` plays the retail `demos/demo1.demo`
+    (`game/mc_underground`, 2,148 frames) to its end and quits: "2148 frames
+    rendered in 22.4 seconds = 96.0 fps" on OpenGL, 21.2 s and 101.5 fps on
+    Vulkan, with a fresh profile's settings. The demo logged no warning. A
+    Vulkan screenshot taken partway shows Energy Processing with the HUD
+    (64 armour, 84 health), the flashlight on and an imp throwing fire.
+    Rerun on OpenGL after merging `fca445865` (Doom 3's `DECAL_MACRO` among
+    it), the same run took 33.2 seconds, 64.7 fps; whether that is the
+    decals or other load on the machine was not looked into.
+  - `playDemo shot_demo001` and `playDemo shot_demo002` each hold their one
+    frame (OpenGL, `screenshot`): the Mars City Hangar (`mars_city1`) with
+    the HUD at 100 health and a marine by the crates, and the B2 Material
+    Transfer Lift (`caverns1`) with two cacodemons, the HUD's health, armour
+    and ammunition, and the view shotgun. The shotgun is black: the only
+    light in that recording that reaches the player is a fog light.
+  - Doom 3's own demos are v1 (Doom 3 1.0 and 1.1: no `DS_VERSION`, and the
+    retail files have no magic either) or v2 (1.2 and later), and keep id's
+    layouts, now read wherever a version is at most
+    `OPEND3_RENDERDEMO_DOOM3_LAST_VERSION` (`Session.h`): entity and light
+    records with Doom 3's 12 shader parms (the engine keeps 13), the
+    reference sound's emitter index after the names, `weaponDepthHack`, and
+    in v2 `timeGroup` and `xrayIndex`; the sound world's `SCMD_STATE` as Doom
+    3's savegame wrote it; and Doom 3's listener, update and modify records
+    (no velocity, six parms with the volume in dB). The state rebuilds each
+    emitter with its place and overrides and starts its looping sounds
+    again; a one-shot sound caught halfway is not restarted. Before the
+    engine work, a script read all three files with id's layout to their
+    last byte.
+  - openD3's own render demos still play: a 900-frame recording on
+    `game/alphalabs1` read back as v15, and `timeDemoQuit` rendered all 900
+    frames and quit.
+  - The frame keeps its shape on screens that are not 4:3 (2026-11-29,
+    OpenGL, `ui_retained 1`). The recorded 2D, laid out for 640x480, had
+    stretched across 16:9: `GuiModel.cpp` now draws a Doom 3 demo's
+    full-screen surfaces (the damage vignette, double vision, the armour
+    effect) full-screen, keeps the crosshair centred and docks every other
+    surface to the nearer edge at its own shape, as openD3's live HUD layout
+    does; `ui_widescreenLayouts 0` centres the 4:3 HUD and
+    `ui_aspectCorrection 0` stretches it, as for the stock HUD. The recorded
+    view, framed with Doom 3's 4:3 fields of view, keeps its vertical one
+    and widens the horizontal one as `idGameLocal::CalcFov` does (the
+    reverse where the screen is taller than 4:3). Seen at 1280x720 on
+    `shot_demo001`, `shot_demo002` and demo1 partway, and at 600x900 on
+    `shot_demo002`: the panels sit in the corners like the live HUD on
+    `alphalabs1`, the crosshair is round, and the cacodemons keep their
+    shape, where the tall window had squeezed them. Every surface the three
+    retail demos draw lies wholly in the screen's left or right half, the
+    middle third or across the whole width, which is what the docking reads;
+    a recording with a full-screen GUI such as the PDA was not at hand.
+- The retained interface as the default for launches (2026-11-29, OpenGL,
+  1280x720, `ui_retained 1`): a map load on `game/alphalabs1` logs the same
+  47 distinct warnings as with `ui_retained 0`; before, it added the missing
+  Remastered HUD document, the missing HUD artwork for `guis/hud.gui` and
+  `guis/cursor.gui`, and five images upstream's retained HUD precaches.
+  The HUD drawn is the stock one with openD3's wide layout.
+  - Not checked: sound during `playDemo` (a timedemo is muted; its sound
+    commands were all read without a warning); the 26 frames of demo1 that
+    record Doom 3's double vision (crop, render, capture `_scratch`, uncrop),
+    which playback replays as Doom 3's did, before the frame's scene is
+    drawn; and a Doom 3 1.2 or later recording, since none was at hand. Such
+    a file starts with Doom 3's magic, `DOOM 3 RDEMO`, which `DemoFile.cpp`
+    now accepts with Doom 3's compression schemes 0 to 3.
 - The weapon wheel ([weapon-wheel.md](weapon-wheel.md)), 2026-11-29, on the
   staged build of its branch, Vulkan, a 1280x720 window, `ui_retained 0`,
   `s_noSound 1`, `g_weaponWheelDebug 1`; input from a virtual controller
@@ -734,13 +799,13 @@ Listed roughly by how much they block a player.
    pages, with the Mods and Multiplayer Settings panels in the title, are
    built to the
    [visual design specification](ui-visual-design.md) and present with
-   `ui_retained 1` ([retained Doom 3 menus](ui/retained-menus.md)). Every
-   other page and the HUD have none, so launches
-   still
-   pin `ui_retained 0` (the cvar itself defaults to 1) and the stock Doom 3 GUIs remain their interface. With
-   `ui_retained 1` the pages without a document are the stock ones, reached
-   from the retained home, and a map load warns that the retained HUD
-   documents are missing before it uses the stock HUD.
+   `ui_retained 1` ([retained Doom 3 menus](ui/retained-menus.md)), the
+   default, which launches and the generated launch configurations now pin
+   (2026-11-29). Every other page and the HUD have none: the pages without a
+   document are the stock ones, reached from the retained home, and the HUD
+   is the stock one. openD3 ships no retained HUD artwork or Remastered HUD
+   documents, so under `OPEND3` the retained HUD no longer warns at every map
+   load that they are missing, nor precaches upstream's HUD images.
 6. **Tooling under `tools/` is inherited and unadapted.** The test corpus,
    validation profiles, packaging, installer and release scripts were written
    for openQ4. They were renamed mechanically and have not been run for
@@ -852,16 +917,11 @@ Listed roughly by how much they block a player.
       output, stereo 3D, VR, touch or experimental preview appears on
       openD3's pages, so each is reachable only as a CVar.
     - Demos: there are no network or multi-view demo commands (gate D9), and
-      no demo library or playback GUI in `baseod3`. Retail Doom 3 render
-      demos do not play: `timedemo demo1` stops at its first record with
-      "SCMD_STATE contains invalid emitter count 0". Doom 3's demos (version
-      1, no header) open the sound world's state with its time and listener,
-      where openD3 reads upstream's emitter count, and their entity, light
-      and view records keep Doom 3's own layout (pointer fields, the sound
-      index after the names, `weaponDepthHack`, version 2's `timeGroup` and
-      `xrayIndex`). Playing them needs a reader for Doom 3's format.
-      Playback's loading screen warns about `guis/loading/generic.gui` and an
-      image named `}`.
+      no demo library or playback GUI in `baseod3`. The retail render demos
+      play (see "Verified"). `timeDemoQuit` of a render demo that stops at
+      its first frame, as the retail demo1 did before the Doom 3 reader,
+      leaves the run waiting, as upstream's does. Playback's loading screen
+      warns about `guis/loading/generic.gui` and an image named `}`.
     - `r_renderApi best` means OpenGL on desktop, where upstream means
       Vulkan; the reason given is Prey's ARB interaction stages and a plan
       document that does not exist. Which default openD3 wants is undecided.
@@ -1057,7 +1117,10 @@ render-demo step back of `e20144d74` were lost that way; both were restored
 on 2026-11-29. Read a reversed commit's hunks before dropping all of them.
 openD3 numbers its render-demo versions on from upstream's 14: version 15
 keeps `weaponDepthHack`. A merge that brings upstream's own version 15 must
-renumber one side.
+renumber one side. Versions 1 and 2 are Doom 3's own layout: a merge that
+changes upstream's pre-v6 readers in `RenderWorld_demo.cpp` or the sound
+commands in `snd_world.cpp` must keep the sites that compare a version with
+`OPEND3_RENDERDEMO_DOOM3_LAST_VERSION`, and `timeDemoQuit demo1` checks them.
 
 `rebrand_upstream.py` has no `--help`: any argument other than `--check`
 runs it for real. Besides the files below, it renames openD3's own

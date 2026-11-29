@@ -45,8 +45,21 @@ typedef struct {
 	short		combat;
 } logStats_t;
 
-static const int	MAX_LOGGED_STATS = 60 * 120;		// log every half second 
+static const int	MAX_LOGGED_STATS = 60 * 120;		// log every half second
 static const int	OPEND3_RENDERDEMO_CURRENT_VERSION = 15;
+// openD3: Doom 3's own render demos. Version 1 is a stream without DS_VERSION,
+// as Doom 3 1.0 and 1.1 wrote it (the retail demos/demo1.demo and the shot
+// demos are raw v1 files), version 2 one stamped by Doom 3 1.2 or later. Both
+// keep id's layouts: pointers written as ints with the names they stand for
+// after the record, a reference sound's emitter index after the names, raw
+// joints, the sound world's SCMD_STATE as Doom 3's savegame wrote it and Doom
+// 3's sound command records. Upstream's and openD3's own versions start at 3.
+// Every reader site of that layout compares a version with this constant.
+#if defined( OPEND3 )
+static const int	OPEND3_RENDERDEMO_DOOM3_LAST_VERSION = 2;
+#else
+static const int	OPEND3_RENDERDEMO_DOOM3_LAST_VERSION = 0;
+#endif
 static const int	OPEND3_RENDERDEMO_ENTITY_EXTRAS_VERSION = 3;
 static const int	OPEND3_RENDERDEMO_LIGHT_EXTRAS_VERSION = 4;
 static const int	OPEND3_RENDERDEMO_RENDER_VIEW_DECLS_VERSION = 5;

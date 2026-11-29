@@ -9,7 +9,7 @@ openD3 builds a game module for each campaign: one for Doom 3 and one for its ex
 Start the first level directly from the command line:
 
 ```text
-openD3-client_x64 +set ui_retained 0 +map game/mars_city1
+openD3-client_x64 +map game/mars_city1
 ```
 
 `game/mars_city1` loads, plays the intro cinematic with its in-world screens and writes its autosave. That is as far as testing has gone: combat, the PDA, level changes and the rest of the campaign have not been played on openD3.
@@ -57,7 +57,7 @@ Resurrection of Evil is not playable yet.
 Select it the way the original game does:
 
 ```text
-openD3-client_x64 +set ui_retained 0 +set fs_game d3xp
+openD3-client_x64 +set fs_game d3xp
 ```
 
 openD3 then mounts the `d3xp` folder of your Doom 3 install and loads its own expansion module, `game-d3xp`, from `baseod3/`. The retail expansion's game binaries are never loaded.

@@ -9,8 +9,10 @@ Every configuration runs the client that the VS Code build task stages into
 .install, with .home as the savepath, and pins the archived CVars that decide
 what a launch exercises, so a value left in .home/<game>/openD3Config.cfg
 cannot change it: r_renderApi (each launch is a GL and Vulkan pair),
-ui_retained 0 because Doom 3 runs its stock GUIs (the retained RmlUi
-interface inherited from openQ4 has no Doom 3 documents) and r_fullscreen 0.
+ui_retained 1, the retained interface openD3 defaults to (its pages without
+a Doom 3 document, and the HUD, are the stock ones; a profile that saved 0
+from an older launch would otherwise keep the stock menus), and
+r_fullscreen 0.
 
 fs_basepath is left unset: the engine finds the installed Doom 3 through
 Steam or GOG, or OPEND3_DOOM3_PATH, so no machine's path is baked in.
@@ -164,7 +166,7 @@ def configuration(launch: Launch, renderer: tuple[str, str], group: str, order: 
     cvars["fs_game"] = launch.game
     # r_renderApi has to precede the map command: the module loads at startup.
     cvars["r_renderApi"] = render_api
-    cvars["ui_retained"] = "0"
+    cvars["ui_retained"] = "1"
     if launch.multiplayer:
         cvars["si_gameType"] = launch.game_type
         cvars.update(MULTIPLAYER_CVARS)

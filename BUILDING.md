@@ -124,7 +124,7 @@ Use `--buildtype=debug` or `--buildtype=release` as needed.
 ### Running
 
 ```powershell
-.install\openD3-client_x64.exe +set r_fullscreen 0 +set ui_retained 0 +set logFile 2 +set logFileName logs/opend3.log
+.install\openD3-client_x64.exe +set r_fullscreen 0 +set logFile 2 +set logFileName logs/opend3.log
 ```
 
 - The engine finds Doom 3 through Steam, GOG, the registry and known folders. Otherwise add `+set fs_basepath "<Doom 3 folder>"`, or set `OPEND3_DOOM3_PATH`.

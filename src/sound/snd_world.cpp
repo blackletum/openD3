@@ -155,6 +155,36 @@ static bool ReadDemoShaderParms( idSoundDemoCommandReader& reader, soundShaderPa
 	return true;
 }
 
+/*
+Doom 3's soundShaderParms_t in a render demo (OPEND3_RENDERDEMO_DOOM3_LAST_VERSION):
+six fields, with the volume in dB and 0 for no override, where this engine takes
+a linear scale. The fields Doom 3 did not have stay 0, which overrides nothing.
+*/
+template< class reader_t >
+static bool ReadDoom3DemoShaderParms( reader_t& reader, soundShaderParms_t& parms )
+{
+	memset( &parms, 0, sizeof( parms ) );
+	if( !reader.ReadFloat( parms.minDistance, "minimum distance" ) ||
+		!reader.ReadFloat( parms.maxDistance, "maximum distance" ) ||
+		!reader.ReadFloat( parms.volume, "volume" ) ||
+		!reader.ReadFloat( parms.shakes, "shake amplitude" ) ||
+		!reader.ReadInt( parms.soundShaderFlags, "sound shader flags" ) ||
+		!reader.ReadInt( parms.soundClass, "sound class" ) )
+	{
+		return false;
+	}
+	if( parms.soundClass < 0 || parms.soundClass >= SOUND_MAX_CLASSES )
+	{
+		return reader.Fail( va( "contains invalid sound class %d", parms.soundClass ) );
+	}
+	if( FLOAT_IS_NAN( parms.volume ) )
+	{
+		return reader.Fail( "contains an invalid volume" );
+	}
+	parms.volume = parms.volume != 0.0f ? idMath::dBToScale( parms.volume ) : 0.0f;
+	return true;
+}
+
 class idSoundStateReader
 {
 public:
@@ -187,6 +217,22 @@ public:
 	bool ReadMat3( idMat3& value, const char* fieldName )
 	{
 		return ReadChecked( file->ReadMat3( value ), sizeof( value ), fieldName );
+	}
+
+	// fields of a record with no counterpart here
+	bool Skip( int numBytes, const char* fieldName )
+	{
+		byte buffer[256];
+		while( numBytes > 0 )
+		{
+			const int chunk = Min( numBytes, static_cast<int>( sizeof( buffer ) ) );
+			if( !ReadChecked( file->Read( buffer, chunk ), chunk, fieldName ) )
+			{
+				return false;
+			}
+			numBytes -= chunk;
+		}
+		return true;
 	}
 
 	bool ReadString( idStr& value, const char* fieldName )
@@ -1438,6 +1484,13 @@ bool idSoundWorldLocal::ProcessDemoCommand( idDemoFile* readDemo )
 	}
 
 	idSoundDemoCommandReader reader( readDemo, SoundDemoCommandName( command ) );
+	// Doom 3's own demos keep Doom 3's records for the state, the listener and
+	// the parms; it never wrote SCMD_CACHESOUNDSHADER.
+	const bool doom3Demo = session != NULL && session->renderdemoVersion <= OPEND3_RENDERDEMO_DOOM3_LAST_VERSION;
+	if( doom3Demo && command == SCMD_CACHESOUNDSHADER )
+	{
+		return reader.Fail( va( "has unknown command identifier %d", command ) );
+	}
 	switch( command )
 	{
 		case SCMD_CACHESOUNDSHADER:
@@ -1464,7 +1517,7 @@ bool idSoundWorldLocal::ProcessDemoCommand( idDemoFile* readDemo )
 		}
 		case SCMD_STATE:
 		{
-			if( !ReadSoundState( readDemo, readDemo ) )
+			if( doom3Demo ? !ReadDoom3DemoState( readDemo ) : !ReadSoundState( readDemo, readDemo ) )
 			{
 				return false;
 			}
@@ -1476,10 +1529,12 @@ bool idSoundWorldLocal::ProcessDemoCommand( idDemoFile* readDemo )
 			idVec3	origin;
 			idMat3	axis;
 			int		listenerId;
+			int		gameTime = 0;
 
 			if( !reader.ReadVec3( origin, "listener origin" ) ||
 				!reader.ReadMat3( axis, "listener axis" ) ||
-				!reader.ReadInt( listenerId, "listener id" ) )
+				!reader.ReadInt( listenerId, "listener id" ) ||
+				( doom3Demo && !reader.ReadInt( gameTime, "game time" ) ) )
 			{
 				return false;
 			}
@@ -1539,7 +1594,19 @@ bool idSoundWorldLocal::ProcessDemoCommand( idDemoFile* readDemo )
 			int listenerId = 0;
 			soundShaderParms_t parms;
 
-			if( !reader.ReadInt( index, "emitter index" ) ||
+			if( doom3Demo )
+			{
+				// Doom 3 had no emitter velocity
+				velocity.Zero();
+				if( !reader.ReadInt( index, "emitter index" ) ||
+					!reader.ReadVec3( origin, "emitter origin" ) ||
+					!reader.ReadInt( listenerId, "listener id" ) ||
+					!ReadDoom3DemoShaderParms( reader, parms ) )
+				{
+					return false;
+				}
+			}
+			else if( !reader.ReadInt( index, "emitter index" ) ||
 				!reader.ReadVec3( origin, "emitter origin" ) ||
 				!reader.ReadVec3( velocity, "emitter velocity" ) ||
 				!reader.ReadInt( listenerId, "listener id" ) ||
@@ -1592,7 +1659,7 @@ bool idSoundWorldLocal::ProcessDemoCommand( idDemoFile* readDemo )
 
 			if( !reader.ReadInt( index, "emitter index" ) ||
 				!reader.ReadInt( channel, "channel" ) ||
-				!ReadDemoShaderParms( reader, parms ) )
+				!( doom3Demo ? ReadDoom3DemoShaderParms( reader, parms ) : ReadDemoShaderParms( reader, parms ) ) )
 			{
 				return false;
 			}
@@ -2148,6 +2215,208 @@ bool idSoundWorldLocal::ReadSoundState( idFile* savefile, idDemoFile* demoFile )
 	listener = restoredListener;
 	shakeAmp = restoredShakeAmp;
 	rumbleAmp = 0.0f;
+	return true;
+}
+
+/*
+=================
+idSoundWorldLocal::ReadDoom3DemoState
+
+openD3: SCMD_STATE of a Doom 3 render demo, the sound world as Doom 3's own
+WriteToSaveGame wrote it: the listener, then every emitter slot with its place,
+its overrides, Doom 3's eight mixer channels and the sounds they were playing.
+Doom 3's mixer state has no counterpart in this engine, so each live emitter is
+rebuilt with its place and overrides and its looping sounds start again; a
+one-shot sound caught halfway is not restarted. Doom 3 1.2 and later (v2) end
+the record with the slow-motion and enviro suit state.
+=================
+*/
+bool idSoundWorldLocal::ReadDoom3DemoState( idDemoFile* demoFile )
+{
+	// A channel is 100 bytes: its trigger state padded to four bytes, two
+	// trigger times, the parms, the leadin sample's pointer, the logical
+	// channel, the shader's and the decoder's pointers, the diversity, then
+	// the mixer's last volume, six speaker volumes and a fade.
+	static const int DOOM3_SOUND_MAX_CHANNELS = 8;
+	static const int DOOM3_CHANNEL_TRIGGER_TIME_BYTES = 4 * 2;
+	static const int DOOM3_CHANNEL_MIXER_BYTES = 4 + 4 * 6 + 4 * 4;
+
+	ForgetSubtitleTails( -1 );
+	if( demoFile == NULL )
+	{
+		return false;
+	}
+	idSoundStateReader reader( demoFile, demoFile );
+	bool rebuildingEmitters = false;
+	const auto AbortRead = [&]() -> bool
+	{
+		if( rebuildingEmitters )
+		{
+			ClearAllSoundEmitters();
+		}
+		return false;
+	};
+
+	idVec3 listenerOrigin;
+	idMat3 listenerAxis;
+	int listenerId = 0;
+	int ignoredTime = 0;
+	int numEmitters = 0;
+	if( !reader.ReadVec3( listenerOrigin, "listener origin" ) ||
+		!reader.ReadMat3( listenerAxis, "listener axis" ) ||
+		!reader.ReadInt( listenerId, "listener id" ) ||
+		!reader.ReadInt( ignoredTime, "game time" ) ||
+		!reader.ReadInt( ignoredTime, "game 44kHz time" ) ||
+		!reader.ReadInt( ignoredTime, "sound time" ) ||
+		!reader.ReadInt( numEmitters, "sound emitter count" ) )
+	{
+		return false;
+	}
+	if( numEmitters < 1 || numEmitters > SOUND_SAVEGAME_MAX_EMITTERS )
+	{
+		return reader.Fail( va( "contains invalid emitter count %d", numEmitters ) );
+	}
+
+	ClearAllSoundEmitters();
+	rebuildingEmitters = true;
+	idStr shaderName;
+	idStr sampleName;
+	// slot 0 is this world's localSound emitter, as it was Doom 3's empty slot
+	for( int e = 1; e < numEmitters; e++ )
+	{
+		idSoundEmitterLocal* emitter = emitterAllocator.Alloc();
+		if( emitter == NULL )
+		{
+			reader.Fail( va( "could not allocate emitter %d", e ) );
+			return AbortRead();
+		}
+		const int restoredIndex = emitters.Append( emitter );
+		emitter->Init( restoredIndex, this );
+		if( restoredIndex != e )
+		{
+			reader.Fail( va( "could not recreate emitter index %d (got %d)", e, restoredIndex ) );
+			return AbortRead();
+		}
+
+		int handle = 0;
+		if( !reader.ReadInt( handle, "emitter index" ) )
+		{
+			return AbortRead();
+		}
+		if( handle < 0 )
+		{
+			// freed in Doom 3: free here too, until SCMD_ALLOC_EMITTER takes it
+			emitter->canFree = true;
+			continue;
+		}
+		if( handle != e )
+		{
+			reader.Fail( va( "names emitter %d in slot %d", handle, e ) );
+			return AbortRead();
+		}
+
+		float ignoredFloat = 0.0f;
+		bool ignoredBool = false;
+		if( !reader.ReadVec3( emitter->origin, "emitter origin" ) ||
+			!reader.ReadInt( emitter->emitterId, "emitter listener id" ) ||
+			!ReadDoom3DemoShaderParms( reader, emitter->parms ) ||
+			!reader.ReadFloat( ignoredFloat, "emitter amplitude" ) ||
+			!reader.ReadInt( ignoredTime, "emitter amplitude time" ) )
+		{
+			return AbortRead();
+		}
+
+		int logicalChannel[DOOM3_SOUND_MAX_CHANNELS];
+		float diversity[DOOM3_SOUND_MAX_CHANNELS];
+		soundShaderParms_t channelParms[DOOM3_SOUND_MAX_CHANNELS];
+		for( int c = 0; c < DOOM3_SOUND_MAX_CHANNELS; c++ )
+		{
+			int pointerOrId = 0;
+			if( !reader.Skip( 4, "channel trigger state" ) ||
+				!reader.Skip( DOOM3_CHANNEL_TRIGGER_TIME_BYTES, "channel trigger times" ) ||
+				!ReadDoom3DemoShaderParms( reader, channelParms[c] ) ||
+				!reader.ReadInt( pointerOrId, "channel leadin sample" ) ||
+				!reader.ReadInt( logicalChannel[c], "channel logical channel" ) ||
+				!reader.ReadInt( pointerOrId, "channel sound shader" ) ||
+				!reader.ReadInt( pointerOrId, "channel decoder" ) ||
+				!reader.ReadFloat( diversity[c], "channel diversity" ) ||
+				!reader.Skip( DOOM3_CHANNEL_MIXER_BYTES, "channel mixer state" ) )
+			{
+				return AbortRead();
+			}
+			if( FLOAT_IS_NAN( diversity[c] ) || diversity[c] < 0.0f || diversity[c] > 1.0f )
+			{
+				diversity[c] = 0.0f;
+			}
+		}
+		int ignoredInt = 0;
+		idVec3 ignoredVec;
+		if( !reader.ReadFloat( ignoredFloat, "emitter distance" ) ||
+			!reader.ReadBool( ignoredBool, "emitter shake flag" ) ||
+			!reader.ReadInt( ignoredInt, "emitter portal area" ) ||
+			!reader.ReadFloat( ignoredFloat, "emitter max distance" ) ||
+			!reader.ReadBool( ignoredBool, "emitter playing flag" ) ||
+			!reader.ReadFloat( ignoredFloat, "emitter real distance" ) ||
+			!reader.ReadInt( ignoredInt, "emitter remove status" ) ||
+			!reader.ReadVec3( ignoredVec, "emitter spatialized origin" ) )
+		{
+			return AbortRead();
+		}
+
+		// the sounds the channels were playing, up to -1
+		for( int listed = 0; ; listed++ )
+		{
+			int c = 0;
+			if( !reader.ReadInt( c, "channel number" ) )
+			{
+				return AbortRead();
+			}
+			if( c < 0 )
+			{
+				break;
+			}
+			if( c >= DOOM3_SOUND_MAX_CHANNELS || listed >= DOOM3_SOUND_MAX_CHANNELS )
+			{
+				reader.Fail( va( "contains invalid channel %d for emitter %d", c, e ) );
+				return AbortRead();
+			}
+			if( !reader.ReadString( shaderName, "sound shader name" ) ||
+				!reader.ReadString( sampleName, "sound sample name" ) )
+			{
+				return AbortRead();
+			}
+			// channel parms are the shader's with every override applied
+			if( ( channelParms[c].soundShaderFlags & SSF_LOOPING ) != 0 )
+			{
+				emitter->StartSound( declManager->FindSound( shaderName ), static_cast<s_channelType>( logicalChannel[c] ),
+					diversity[c], channelParms[c].soundShaderFlags );
+			}
+		}
+	}
+
+	if( session != NULL && session->renderdemoVersion >= 2 )
+	{
+		bool slowmoActive = false;
+		float slowmoSpeed = 1.0f;
+		bool enviroSuit = false;
+		if( !reader.ReadBool( slowmoActive, "slowmo state" ) ||
+			!reader.ReadFloat( slowmoSpeed, "slowmo speed" ) ||
+			!reader.ReadBool( enviroSuit, "enviro suit state" ) )
+		{
+			return AbortRead();
+		}
+		SetSlowmoSpeed( slowmoActive ? slowmoSpeed : 1.0f );
+		enviroSuitActive = enviroSuit;
+	}
+	else
+	{
+		SetSlowmoSpeed( 1.0f );
+		enviroSuitActive = false;
+	}
+
+	shakeAmp = 0.0f;
+	rumbleAmp = 0.0f;
+	PlaceListener( listenerOrigin, listenerAxis, listenerId );
 	return true;
 }
 

@@ -1773,4 +1773,6 @@
 	"#str_233520"	"In hand"
 	"#str_233521"	"No ammunition"
 	"#str_233522"	"Not yet found"
+	"#str_233530"	"ESC"
+	"#str_233531"	"CLEAR"
 }

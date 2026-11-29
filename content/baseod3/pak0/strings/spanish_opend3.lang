@@ -1773,4 +1773,6 @@
 	"#str_233520"	"En la mano"
 	"#str_233521"	"Sin munición"
 	"#str_233522"	"Aún no encontrada"
+	"#str_233530"	"ESC"
+	"#str_233531"	"QUITAR"
 }

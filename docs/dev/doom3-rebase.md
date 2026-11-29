@@ -104,8 +104,12 @@ The branch history, oldest first:
   differ from openQ4's Quake 4 ones: the AAS file version (1.07), the map
   geometry CRC (Doom 3 does not hash `model` key/values), the Quake 4 game
   services BSE and the async layer would otherwise call, Quake 4-only
-  precaches, the Quake 4 language-archive check, and Doom 3's own render
-  demo layout (`OPEND3_RENDERDEMO_DOOM3_LAST_VERSION`, versions 1 and 2).
+  precaches, the Quake 4 language-archive check, Doom 3's own render
+  demo layout (`OPEND3_RENDERDEMO_DOOM3_LAST_VERSION`, versions 1 and 2),
+  the collision models a map change leaves behind (Doom 3's game frees
+  none, so `LoadMap` releases the previous map's) and sample names with a
+  dotted base (`rocket_launcher_reload.st.wav` loading the retail
+  `rocket_launcher_reload.st.ogg`).
 - **The game API is Doom 3's**, `GAME_API_VERSION` 8, defined in
   `src/game/Game.h`. The engine includes that header. Call sites pass Doom 3's
   arguments (`ServerClientConnect` with the guid, `ClientPrediction` with
@@ -830,17 +834,139 @@ release of Doom 3 (1.3.1 packs):
     always-run switch, which sets `in_alwaysRun` and so now changes only
     multiplayer.
 
+- The campaign through its level changes (roadmap PLAY-01, 2026-11-29),
+  on the staged build of its branch: OpenGL, a 1280x720 window parked
+  beyond the desktop and never activated, OpenAL's null device,
+  `ui_retained 1`, `com_maxfps 60`, a fresh profile in its own
+  `fs_savepath`. One launch of `tools/tests/campaign_runtime.py` took
+  Doom 3's 27 maps from `+map game/mars_city1` to the end of the game in
+  1,350 s and quit cleanly; no log line is an error. The chain is each
+  map's `target_endlevel` `nextMap` (`hellhole`'s has `endOfGame`), the
+  order of `docs/user/campaigns.md`. The game ran each map's config as the
+  map started or a save was restored (`opend3_mapExec`), and the configs
+  used openD3's own helper commands, `opend3_*` in `gamesys/SysCmds.cpp`
+  of both game trees (none read or copied from upstream's game). The run
+  did not walk the levels or play their scripted events between start and
+  exit, kept god mode on, and gave weapons with `give`:
+  - How each level was left. `opend3_exit` traces the map's
+    `target_endlevel` back through the entities that target it to the
+    panel or trigger that fires it, and stands the player there (in front
+    of a panel in noclip, as `nextGUI` does). On 22 maps the attack button
+    then pressed the exit panel and the level ended: `mars_city1`,
+    `mars_city2`, `admin`, `alphalabs1` to `alphalabs4`, `enpro`,
+    `commoutside`, `comm1`, `recycling1`, `recycling2`, `monorail`,
+    `delta1`, `delta2b`, `delta3`, `hell1`, `delta5`, `cpu`, `cpuboss`,
+    `site3` and `caverns1`. On three, the press did not end the level
+    within 12 s and the panel's own command (`activate`, what its button
+    sends) did: `mc_underground`, whose panel is a light that only switches
+    on after the scripted invasion; `delta2a`, whose teleporter panel then
+    ran its teleporter sequence; and `caverns2`. On `delta4` the player was
+    put in the exit trigger (`trigger_once_2`) and the level ended 10 s
+    later; in play the deaths of its two hell knights count down to that
+    trigger, but they take no damage while hidden and were left alone.
+    `hellhole` ended as the game does: the Cyberdemon's death started the
+    ending (its death, the ending camera, the credits camera), the credits
+    were skipped at game time 99.7 s, as Escape would, and the game
+    disconnected to the main menu. No level needed the fallback `map`
+    command. In an earlier run `delta2a`'s teleporter sequence outlasted a
+    15 s wait, the fallback started `delta2b` with a fresh player, and the
+    wait became 40 s.
+  - What the level changes carried. `give all` on `mars_city1` gave the
+    arsenal and armour, and both reached every level up to `delta4` with
+    the ammunition topped up (`give ammo`). `hell1`'s own
+    `target_removeweapons` left the fists, the soul cube and the PDA, as
+    the map intends; the run skips the pickups that follow, so `delta5`
+    gave the weapons back. Every level wrote its level-start autosave, and
+    at each map change the collision manager released the previous map's
+    models (see the fix below).
+  - The opening and the PDA. `mars_city1`'s intro cinematic played to its
+    end (game time 96 s) and was not skipped; later openings were skipped
+    after 4 s. The player was then moved onto the welcome video disc
+    (`item_videocd_18`, picked up by touch) and the security desk's PDA was
+    triggered (`trigger player_pda`). The PDA opened with its first-use
+    tip, and `opend3_pda` clicked its 640x480 canvas as the mouse would:
+    the tip away, VIDEO DISKS (the page opened, `PDVideo::visible` 1), the
+    first video and PLAY, which sent `updatePDA2 ; playpdavideo`. Captures
+    4 s apart show two different frames of "Welcome to Mars Research
+    Facility One" in the video window. USER EMAIL then showed the inbox and
+    Director Banks's welcome message. The PDA also held the Marine Command
+    Briefing disc the personal PDA brings.
+  - Combat. A fight ran on 25 maps (not on `mars_city1`, a no-weapons map,
+    nor on `mc_underground`, whose weapons stay disabled until its
+    invasion), and on 23 of them the log shows hits or deaths in play;
+    nothing reached the player on `caverns1` and `caverns2`.
+    `opend3_wakeHostiles` activated the four nearest hostile monsters still
+    waiting for their trigger, as that trigger would (hidden ones teleport
+    in), the engine's `spawn` put an imp and a fat zombie in front of the
+    player, and for 16 s `opend3_autoFight` turned the player to the
+    nearest hostile in sight and held attack, with the chaingun where the
+    player had one. The combat log (`opend3_logCombat`) recorded 62 moves
+    toward the player (`to_enemy`, `to_attack_position`) with each
+    monster's position as it came, 66 hits on the player (imp fireballs
+    and claws, zombie bullets and fists; damage 0 under god mode) and 60
+    deaths in play, 58 of them to the player's fire: 45 spawned monsters
+    and 13 of the maps' own. `opend3_killHostiles` then killed the rest
+    within range through the damage path, 474 in all, so their deaths ran
+    as in play, death targets included; Sabaoth died that way on `cpuboss`.
+    The Guardian (`hell1`) and the Cyberdemon (`hellhole`) take no damage
+    from the player's weapons and were killed outright (`force`): the
+    Guardian's death switched `hell1`'s teleporter panel on, and the
+    Cyberdemon's started the ending.
+  - Saves across a level change. On `mc_underground` a console save
+    (`saveGame`) was made; at the end of the next level, `mars_city2`,
+    `loadGame` restored it (position (3848 -1216 232), yaw -180, health
+    100, armour 125 and the thirteen weapons, as saved), the restored
+    level was left through its exit again, and `mars_city2` was played a
+    second time. In the same way `alphalabs1`'s level-start autosave
+    (`Autosave_game_alphalabs1`) loaded from the end of `alphalabs2`, at
+    the start position (-668 800 96) with the arsenal it was written with.
+  - Fixed on the way, each an `OPEND3` site: the collision manager kept
+    every level's models (Doom 3's game frees none at a map change, since
+    id's `LoadMap` freed the previous map's, and never gives back the
+    reference each clip model's `LoadModel` takes), so the 2,048-slot table
+    ran out on the fourth map ("LoadModel: no free slots" going from
+    `mars_city2` to `admin`); `LoadMap` of a new map now releases the
+    previous map's references and purges the unused models, and each
+    release left 0 of 570 to 803 slots in use. Sample names with a dotted
+    base lost their sound: `player_rocketlauncher_reload`'s
+    `rocket_launcher_reload.st.wav` (the retail file is `….st.ogg`) and
+    `admin`'s `arm_1.5s.wav` and two like it played the default, because
+    the loader took the dotted part for the extension; it now also tries
+    the name with `.ogg` and `.wav` appended, as Doom 3 swapped only the
+    last extension, and the warnings are gone. The chapter list named
+    `game/communications` for `game/comm1`.
+  - The warnings, 1,289 lines of 368 kinds, triaged: 291 kinds are
+    openQ4's "Loading non pre-cached … decl" (the sounds and decls Doom 3's
+    map scripts start by name at run time, which id's engine loaded on
+    demand without a word); the Quake 4 menu images (at every level load),
+    `guisounds`, `#str_107240`, `s_driver` and `r_showSkel` are open item 4;
+    the retail data's own are 35 images and 7 sounds its packs lack or
+    misname (`inner1` for `inner_1.ogg`, `soiund/xian/pulse`), a missing
+    model, two GUI keys naming entities, an unknown classname on
+    `mars_city2`, `af_pose` missing for three marines, 11 cinematic actors
+    without AAS, `map_commoutside.script` triggering an `$end_level` the
+    map lacks and `delta4` calling a `map_delta4::d4_fadesounds` no script
+    defines; the run's own are two moveables falling out of the world (drops
+    of monsters killed in their closets), monsters that could not reach their path corners and the helpers'
+    lookups of `damage_triggerhurt_1000` and `ammo_types`. The `}` image of
+    open item 13 appears once per process, at the first level change.
+  - Not covered: walking the levels, their mid-level scripts, keycards
+    and lifts, fights without god mode, mid-level cinematics played
+    through, the PDA's audio logs and objectives, quicksaves and loading
+    from the menus, Vulkan, Resurrection of Evil.
+
 That is all that has been run. In particular, nothing here is evidence for:
-playing past the first cinematic, combat, AI, the PDA beyond its email list,
-video playback, level transitions, fighting between players in multiplayer,
-Linux, macOS, Android, ARM64 or VR. The TrueType text was not compared
+playing the campaign's levels through by hand (the campaign run moved the
+player to each exit and kept god mode on), their mid-level scripted events,
+the PDA's audio logs and objectives, fighting between players in
+multiplayer, Linux, macOS, Android, ARM64 or VR. The TrueType text was not compared
 screen by screen with the bitmap path, and was not checked on Vulkan, in the
 PDA, on in-world screens or in a language other than English. The wide and
 tall layouts were not checked in a multiplayer match, with the HUD's
 objective, inventory and pickup notices showing, on the message boxes, intro
 and credits as the game raises them, or in Resurrection of Evil. Saves were
-loaded only in the states listed above: not from the menus, not an autosave or
-quicksave, not during combat or with projectiles in flight, not on Vulkan and
+loaded only in the states listed above: not from the menus, not a quicksave,
+not during combat or with projectiles in flight, not on Vulkan and
 not in Resurrection of Evil, whose module carries the same fixes but has not
 run a map.
 
@@ -932,7 +1058,11 @@ and with what counts as done.
    `guisounds` shader and string `#str_107240`, which Doom 3 does not have;
    the stock menus reference the removed `s_driver` cvar; the engine and the
    game both declare `r_showSkel`. A `mars_city1` load currently logs about 25 distinct warnings,
-   some of them the retail content's own.
+   some of them the retail content's own. The Quake 4 menu images are
+   warned about again at every level load: 62 times each in the campaign
+   run. That run's other warnings are triaged under "Verified"; most are
+   the retail data's own, and openQ4's "Loading non pre-cached … decl"
+   lists the decls Doom 3's map scripts reach at run time.
 5. **The retained interface has fifteen Doom 3 documents.** The start-up
    screen, the title, the
    single-player pause, the message box, the death screen's choices, the
@@ -1067,7 +1197,10 @@ and with what counts as done.
       play (see "Verified"). `timeDemoQuit` of a render demo that stops at
       its first frame, as the retail demo1 did before the Doom 3 reader,
       leaves the run waiting, as upstream's does. Playback's loading screen
-      warns about `guis/loading/generic.gui` and an image named `}`.
+      warns about `guis/loading/generic.gui` and an image named `}`; the
+      same `}` image is warned about once per process at the first level
+      change of a campaign, as its loading screen comes up (seen in the
+      campaign run; not traced to its material).
     - `r_renderApi best` means OpenGL on desktop, where upstream means
       Vulkan; the reason given is Prey's ARB interaction stages and a plan
       document that does not exist. Which default openD3 wants is undecided.

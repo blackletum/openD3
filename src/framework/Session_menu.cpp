@@ -7817,7 +7817,11 @@ static bool Session_CampaignNeedsReload( const char *gameDir ) {
     return idStr::Icmp( fileSystem->GetActiveGameDir(), gameDir ) ||
            idStr::Icmp( cvarSystem->GetCVarString( "fs_game" ), gameDir ) ||
            cvarSystem->GetCVarString( "fs_game_base" )[0] ||
-           idStr::Icmp( cvarSystem->GetCVarString( "com_activeGameModule" ), "game_sp" );
+           // openD3 has one module name, "game" (Common.cpp chooses game or
+           // game-d3xp from the game directory, checked above). Upstream's
+           // game_sp is never active, and testing for it reloaded on every
+           // campaignSelect, its continuation included.
+           idStr::Icmp( cvarSystem->GetCVarString( "com_activeGameModule" ), "game" );
 }
 #endif
 
@@ -7832,7 +7836,7 @@ void idSessionLocal::SelectCampaign( const char *campaign, bool start, bool chap
         cvarSystem->SetCVarString( "fs_game", gameDir );
         cvarSystem->SetCVarString( "fs_game_base", "" );
         cvarSystem->SetCVarString( "si_gameType", "singleplayer" );
-        cvarSystem->SetCVarString( "com_nextGameModule", "game_sp" );
+        cvarSystem->SetCVarString( "com_nextGameModule", "game" );
         idCmdArgs continuation;
         continuation.AppendArg( "campaignSelect" );
         continuation.AppendArg( campaign );

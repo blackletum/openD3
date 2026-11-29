@@ -1537,7 +1537,7 @@ void	idRenderWorldLocal::WriteRenderEntity( qhandle_t handle, const renderEntity
 	session->writeDemo->WriteBool( ent->noSelfShadow );
 	session->writeDemo->WriteBool( ent->noShadow );
 	session->writeDemo->WriteBool( ent->noDynamicInteractions );
-	//session->writeDemo->WriteBool( ent->weaponDepthHack );
+	session->writeDemo->WriteBool( ent->weaponDepthHack );	// OPEND3_RENDERDEMO_WEAPON_DEPTH_HACK_VERSION
 	session->writeDemo->WriteInt( ent->forceUpdate );
 
 	if ( ent->customShader ) {
@@ -1750,6 +1750,12 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 		 !R_DemoReadBool( session->readDemo, ent.noSelfShadow ) ||
 		 !R_DemoReadBool( session->readDemo, ent.noShadow ) ||
 		 !R_DemoReadBool( session->readDemo, ent.noDynamicInteractions ) ) {
+		return false;
+	}
+	// Doom 3's view weapon sets weaponDepthHack rather than a view ID; demos
+	// before this version did not keep it, and play with the weapon unsquashed.
+	if ( session->renderdemoVersion >= OPEND3_RENDERDEMO_WEAPON_DEPTH_HACK_VERSION &&
+		 !R_DemoReadBool( session->readDemo, ent.weaponDepthHack ) ) {
 		return false;
 	}
 	{

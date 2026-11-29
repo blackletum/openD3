@@ -426,12 +426,14 @@ static bool Sys_TryTranslateopenD3ProtocolCommandLine( const char *rawCmdLine, i
 		return false;
 	}
 
-	if ( idStr::Icmpn( args.Argv( 0 ), "opend3://", 11 ) != 0 ) {
+	static const char protocolPrefix[] = "opend3://";
+	static const int protocolPrefixLength = sizeof( protocolPrefix ) - 1;
+	if ( idStr::Icmpn( args.Argv( 0 ), protocolPrefix, protocolPrefixLength ) != 0 ) {
 		return false;
 	}
 
 	uriPayload = args.Argv( 0 );
-	uriPayload = uriPayload.Mid( 11, uriPayload.Length() - 11 );
+	uriPayload = uriPayload.Mid( protocolPrefixLength, uriPayload.Length() - protocolPrefixLength );
 	uriPayload.StripLeading( '/' );
 
 	if ( uriPayload.Length() == 0 ) {

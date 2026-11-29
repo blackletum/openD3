@@ -108,9 +108,10 @@ The branch history, oldest first:
   arguments (`ServerClientConnect` with the guid, `ClientPrediction` with
   `lastPredictFrame`). `src/framework/Doom3GameCompat.h` answers the Quake 4
   game services upstream's retained screens and ban list ask for.
-- **Gate D9.** Bots, multi-view demos and the repeater need game API calls
-  Doom 3 does not have. Their entry points are compiled but inert and carry
-  `OPEND3-GATED(D9)` markers. Re-enabling one is game API design work.
+- **Gate D9.** Bots, multi-view and network demos, voice chat, the rcon admin
+  page and the repeater need game API calls Doom 3 does not have. Their entry
+  points are compiled but inert and carry `OPEND3-GATED(D9)` markers (upstream's
+  repeater is itself only stubs). Re-enabling one is game API design work.
 - **Collision handles.** Doom 3 game code uses integer collision handles (0 is
   the world). `idCollisionModelManager` provides them as inline overloads over
   the engine's pointer interface, so the vtable matches upstream.
@@ -534,6 +535,33 @@ release of Doom 3 (1.3.1 packs):
   listen-server warning (`#str_100625`, now in all twelve string tables),
   Team DM, Tourney and Last Man with many players, and anything in
   Resurrection of Evil.
+- Fixes from the comparison with upstream (2026-11-29, staged build, OpenGL,
+  windowed, one profile per run under `.tmp/`):
+  - `+set fs_game_base nosuchbase` logs "Ignoring fs_game_base 'nosuchbase':
+    missing mod.json", and the profile writes to `baseod3`. `fs_game_base` is
+    held to `fs_game`'s check again; the check was lost when The Awakening's
+    `7926e2a42`, which had moved it, was reversed.
+  - `campaignSelect doom3` selects the campaign without reloading the engine
+    (`CAMPAIGN_SELECTED id=doom3 gameDir=baseod3 module=game`). It compared
+    the active module with upstream's `game_sp`, which openD3 never loads, so
+    every call reloaded, its own continuation included.
+  - Render demos are version 15: an entity record keeps Doom 3's
+    `weaponDepthHack`, which the writer had commented out, so a played demo's
+    view weapon keeps its squashed depth range. A 400-frame demo recorded on
+    `game/alphalabs1` read back as v15, and `timeDemoQuit` rendered all 400
+    frames. The weapon itself was not looked at. Version 14 and earlier read
+    as before, without the flag.
+  - Stepping back in a paused render demo seeks to the previous frame's own
+    time, upstream's general half of `e20144d74`, lost when that retail-demo
+    commit was reversed. `demoStep -1` logged a seek that reached frame 198;
+    the frame it stepped from is not logged.
+  - Checked by reading the code only: the server relays other players'
+    commands by reading `clientInPVS` as the bytes Doom 3's game writes. Read
+    as 32-bit words, players in slots 8 to 15 were never relayed, so other
+    clients predicted them from stale commands; no game with more than eight
+    players has been run since. `opend3://` links compared 11 characters
+    (openPREY's `openprey://`) with the 9 of `opend3://`, so every link was
+    refused; no link has been opened since.
 
 That is all that has been run. In particular, nothing here is evidence for:
 playing past the first cinematic, combat, AI, the PDA beyond its first page,
@@ -737,6 +765,47 @@ Listed roughly by how much they block a player.
     has it. That server answers: an internet server started from the menu
     on 2026-11-14 sent it a heartbeat and answered its info request. Which
     master openD3 should announce to and browse is undecided.
+13. **Gaps left by the comparison with upstream** (2026-11-29, against
+    `6247f644c`, read from the code; the fixes it led to are under
+    "Verified").
+    - Not merged: six upstream commits after `85c34e0c5`. Only `5ebe09835`
+      reaches the engine: an Experimental tab for the renderer's SSR, SSGI,
+      froxel volumetrics, dynamic resolution and GPU skinning previews.
+      openD3's SYSTEM page has no such tab.
+    - Inert without game support, beyond gate D9: controller aim assist (the
+      engine reads `in_aimAssistSlow`, `in_aimAssistYaw` and
+      `in_aimAssistPitch`, which only upstream's game sets); VR hands, weapon
+      and body; engine-side bans (the ban list is always empty); and
+      `InCinematic`, which always answers no, so the background-save and
+      retained-save guards never refuse during a cinematic, and Android's
+      touch controls stay up.
+    - Settings with no menu: no controller setting, video capture, HDR
+      output, stereo 3D, VR, touch or experimental preview appears on
+      openD3's pages, so each is reachable only as a CVar.
+    - Demos: there are no network or multi-view demo commands (gate D9), and
+      no demo library or playback GUI in `baseod3`. The old-format reader
+      expects Quake 4's layout, so the retail `demos/demo1.demo` is expected
+      to fail (not run). `timeDemo` of an `.mvd` fails without a message,
+      and `timeDemoQuit` then does not quit. Playback's loading screen warns
+      about `guis/loading/generic.gui` and an image named `}`.
+    - openPREY rules on Doom 3 paths, none looked at on screen:
+      - choice values follow their `textalign`, where Doom 3 forces them
+        left (`ChoiceWindow.cpp`);
+      - hovered text takes `hoverColor` (`Window.cpp`);
+      - `DECAL_MACRO` is Prey's, with translucent coverage;
+      - `r_renderApi best` means OpenGL, justified by Prey's ARB stages;
+      - the server-rate presets are 12000 to 32000, where Doom 3 used 8000
+        to 10500.
+    - There is no start-up splash: the Windows resource has no logo bitmap,
+      and Meson stages no splash on other platforms.
+    - Smaller items:
+      - the fallback screen draws the stock splash instead of the retained
+        start-up screen;
+      - `reloadModels` and `reloadGuis` can miss a changed pack member;
+      - `ArenaCampaign.cpp` still tests upstream's `game_sp` and `game_mp`
+        (the Arena ladder loads only with a campaign file);
+      - about 22 gate comments and two multi-view demo messages say "Prey's
+        v7" for Doom 3's game API version 8.
 
 ## Naming
 
@@ -913,6 +982,14 @@ at a zero extent was recorded as a failed one, which
 `R_RendererDeviceAwaitsRestart` reads as a lost device. Upstream has the
 same code. `VK_Device_RecreateSwapchain` now checks the extent before it
 opens the presentation change scope; this belongs upstream too.
+
+Reversing a Quake 4 commit whole can drop a general fix it carried. The
+`fs_game_base` check, which The Awakening's `7926e2a42` had moved, and the
+render-demo step back of `e20144d74` were lost that way; both were restored
+on 2026-11-29. Read a reversed commit's hunks before dropping all of them.
+openD3 numbers its render-demo versions on from upstream's 14: version 15
+keeps `weaponDepthHack`. A merge that brings upstream's own version 15 must
+renumber one side.
 
 `rebrand_upstream.py` has no `--help`: any argument other than `--check`
 runs it for real. Besides the files below, it renames openD3's own

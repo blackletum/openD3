@@ -6825,6 +6825,16 @@ void idFileSystemLocal::Startup( void ) {
 		fs_game.SetString( OPEND3_GAMEDIR );
 	}
 
+	// fs_game_base is held to the same check: a typo or a directory without a
+	// valid mod.json is not mounted, and cannot become the write directory.
+	// Resurrection of Evil (d3xp) is an official game directory and passes.
+	if ( fs_game_base.GetString()[ 0 ] &&
+		 idStr::Icmp( fs_game_base.GetString(), BASE_GAMEDIR ) &&
+		 !ValidateConfiguredGameDir( fs_game_base.GetString(), &invalidReason ) ) {
+		common->Warning( "Ignoring fs_game_base '%s': %s", fs_game_base.GetString(), invalidReason.c_str() );
+		fs_game_base.SetString( "" );
+	}
+
 	// File writes should use the selected game directory even while search paths
 	// are still being populated. Pak-load diagnostics can open logFile as soon
 	// as soon as the first retail base search path exists.

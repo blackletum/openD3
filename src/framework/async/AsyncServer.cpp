@@ -1935,8 +1935,10 @@ bool idAsyncServer::SendSnapshotToClient( int clientNum ) {
 			continue;
 		}
 
-		// if the client is not in the PVS
-		if ( !( clientInPVS[i >> 5] & ( 1 << ( i & 31 ) ) ) ) {
+		// if the client is not in the PVS. Doom 3's game fills clientInPVS
+		// byte by byte (idGameLocal::ServerWriteSnapshot copies its bit field),
+		// so it is read as bytes: as 32-bit words, slots 8 and up never relay.
+		if ( !( clientInPVS[i >> 3] & ( 1 << ( i & 7 ) ) ) ) {
 			continue;
 		}
 

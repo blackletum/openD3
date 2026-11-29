@@ -46,7 +46,7 @@ typedef struct {
 } logStats_t;
 
 static const int	MAX_LOGGED_STATS = 60 * 120;		// log every half second 
-static const int	OPEND3_RENDERDEMO_CURRENT_VERSION = 14;
+static const int	OPEND3_RENDERDEMO_CURRENT_VERSION = 15;
 static const int	OPEND3_RENDERDEMO_ENTITY_EXTRAS_VERSION = 3;
 static const int	OPEND3_RENDERDEMO_LIGHT_EXTRAS_VERSION = 4;
 static const int	OPEND3_RENDERDEMO_RENDER_VIEW_DECLS_VERSION = 5;
@@ -71,6 +71,11 @@ static const int	OPEND3_RENDERDEMO_FRAME_TIME_VERSION = 13;
 // hash-string table instead of ending the one before, so playback can open
 // the file at the block any level begins with.
 static const int	OPEND3_RENDERDEMO_BLOCK_VERSION = 14;
+// openD3: an entity record keeps Doom 3's weaponDepthHack, after
+// noDynamicInteractions where Doom 3's own render demos had it, so a played
+// demo's view weapon keeps its squashed depth range and stays out of walls.
+// openD3 numbers its demo versions on from upstream's 14.
+static const int	OPEND3_RENDERDEMO_WEAPON_DEPTH_HACK_VERSION = 15;
 
 typedef enum {
 	MSG_OK,

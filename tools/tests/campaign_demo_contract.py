@@ -65,7 +65,8 @@ def require_order(text: str, needles: tuple[str, ...], context: str) -> None:
 
 def validate_format() -> None:
     session_h = read("src/framework/Session.h")
-    require(session_h, "OPEND3_RENDERDEMO_CURRENT_VERSION = 14;", "current render-demo version")
+    require(session_h, "OPEND3_RENDERDEMO_CURRENT_VERSION = 15;", "current render-demo version")
+    require(session_h, "OPEND3_RENDERDEMO_WEAPON_DEPTH_HACK_VERSION = 15;", "weapon depth-hack version")
     require(session_h, "OPEND3_RENDERDEMO_BLOCK_VERSION = 14;", "block-container version")
     require(session_h, "OPEND3_RENDERDEMO_SESSION_VERSION = 11;", "session-record version")
     require(session_h, "OPEND3_RENDERDEMO_JOINT_PREDICTION_VERSION = 12;", "joint-prediction version")

@@ -82,8 +82,8 @@ def main():
     source = (ROOT/'src/framework/DeclManager.cpp').read_text(encoding='utf-8')
     guard = re.search(r'\tconst bool generatedRetainedResource = [\s\S]*?;',source)
     assert guard
-    # A campaign remount parses decls again with the engine up; it warns of none.
-    branch = function_body(source,'if ( common->IsInitialized() && !declManagerLocal.GetInsideLoad() && !declManagerLocal.IsRemounting() &&\n\t\t\t!openD3_IsAnyToolActive() && !generatedRetainedResource )')
+    # openD3 has no campaign remount (upstream's IsRemounting term), so the guard has three terms.
+    branch = function_body(source,'if ( common->IsInitialized() && !declManagerLocal.GetInsideLoad() && !openD3_IsAnyToolActive() && !generatedRetainedResource )')
     fonts = (ROOT/'src/renderer/tr_fontTTF.cpp').read_text(encoding='utf-8')
     for prefix in ('_ttfatlas_','_ttfatlasx_'):
         assert f'va( "{prefix}%s_%i"' in fonts

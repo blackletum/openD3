@@ -7,7 +7,10 @@ bytes of UDP payload), and idConnectRoster::EncodeWithin trims the connect
 roster to what is left. tools/tests/native/OutOfBandReplyFixture.cpp checks
 both against a server-info dictionary built from every CVAR_SERVERINFO
 declaration in the source, at its defaults, with a long server name, 0 to 32
-players, names up to the longest allowed and 40 further mod keys. This driver
+players, names up to the longest allowed and 40 further mod keys. The
+declarations are the engine's and both Doom 3 game trees' (src/game and
+src/d3xp, Resurrection of Evil's adding its CTF keys): Doom 3's server info is
+about twenty keys, where upstream's Quake 4 game declared over forty. This driver
 generates that dictionary, builds the cases with ConnectRoster.cpp and also
 builds them against single-reversal copies of the sources, each of which must
 fail. Production wiring (that AsyncServer writes both replies this way and the
@@ -48,11 +51,11 @@ CONTROLS = (
 
 def server_info() -> list[tuple[str, str]]:
     found: dict[str, str] = {}
-    for folder in ("src/framework", "src/game", "src/sys"):
+    for folder in ("src/framework", "src/game", "src/d3xp", "src/sys"):
         for path in sorted((ROOT / folder).rglob("*.cpp")):
             for match in CVAR.finditer(path.read_text(encoding="utf-8", errors="replace")):
                 found.setdefault(match[1], match[2] if match[2] is not None else "default")
-    if len(found) < 40 or any(key not in found for key in ("si_name", "si_map", "si_gameType", "fs_game",
+    if len(found) < 20 or any(key not in found for key in ("si_name", "si_map", "si_gameType", "fs_game",
                                                             "net_serverDedicated")):
         raise SystemExit(f"oob_reply_budget_state: found only {len(found)} server-info CVars")
     return sorted(found.items())

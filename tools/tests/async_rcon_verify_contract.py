@@ -8,6 +8,13 @@ a player typed, then waits for the game to hear the answer
 the bad-password reply, to the game when it comes from the server asked, and
 answers false itself when the check is refused before sending or times out; it
 also hands the server's remote console output to the game, as Quake 4 did.
+
+openD3 builds every target with OPEND3 defined, and Doom 3's v8 idGame has no
+Admin page: ProcessRconReturn and ReceiveRemoteConsoleOutput sit behind
+OPEND3-GATED(D9) in AsyncClient.cpp. The fixture is compiled with OPEND3, as
+openD3 builds it, so it checks that the game is never called and that the check
+still resolves (its pending state clears) exactly where Quake 4's game would
+have heard the answer; whether that answer was true or false is not observable.
 --mutations reverts each rule and requires the harness to catch it.
 """
 from __future__ import annotations
@@ -176,6 +183,11 @@ static idBitMsg Print( int opcode, const char *text, int gameOpcode = ALLOW_YES 
 	return msg;
 }
 static const char *const PASSWORD = "correct horse battery staple";
+// Under OPEND3 the check resolves without a game call: an answer shows only as
+// the pending state clearing, and the game hears neither it nor console output.
+static bool Answered( const idAsyncClient &client ) { return !client.rconVerifyPending && gameValue.answers.empty(); }
+static bool Unanswered( const idAsyncClient &client ) { return client.rconVerifyPending && gameValue.answers.empty(); }
+static bool GameHeardNoOutput() { return gameValue.output.empty(); }
 struct Fixture {
 	idAsyncClient client;
 	netadr_t server{ 1, 28004 };
@@ -219,22 +231,22 @@ int main() {
 		CHECK( f.client.challenges == 1, "client-check-sent" );
 		f.client.realTime += 100;
 		f.client.UpdateRemoteConsoleRequest();
-		CHECK( gameValue.answers.empty(), "client-waits-for-answer" );
+		CHECK( Unanswered( f.client ), "client-waits-for-answer" );
 		f.client.ProcessPrintMessage( f.server, Print( SERVER_PRINT_RCON, "#str_107250" ) );
-		CHECK( gameValue.answers == std::vector<int>{ 1 }, "client-verified-answers-true" );
-		CHECK( gameValue.output.size() == 1 && gameValue.output[0] == "rcon verified\n", "client-forwards-rcon-output" );
+		CHECK( Answered( f.client ), "client-verified-answers" );
+		CHECK( GameHeardNoOutput(), "client-game-hears-no-rcon-output" );
 		CHECK( guiValue.status.empty(), "client-answer-not-status" );
 		f.client.ProcessPrintMessage( f.server, Print( SERVER_PRINT_RCON, "#str_107250" ) );
 		f.client.realTime += 2 * RCON2_CLIENT_TIMEOUT_MSEC;
 		f.client.UpdateRemoteConsoleRequest();
-		CHECK( gameValue.answers.size() == 1, "client-answers-once" );
+		CHECK( Answered( f.client ), "client-answers-once" );
 		CHECK( guiValue.status == "rcon verified\n", "client-unasked-print-is-status" );
 	}
 	for ( const char *reply : { "#str_04847", "#str_104847" } ) {	// openD3's bad password id, then retail's
 		Fixture f;
 		f.client.RemoteConsole( "verifyRconPass" );
 		f.client.ProcessPrintMessage( f.server, Print( SERVER_PRINT_MISC, reply ) );
-		CHECK( gameValue.answers == std::vector<int>{ 0 },
+		CHECK( Answered( f.client ) && guiValue.status.empty(),
 			strcmp( reply, "#str_04847" ) == 0 ? "client-bad-password-opend3" : "client-bad-password-retail" );
 		CHECK( gameValue.output.empty(), "client-misc-not-console-output" );
 	}
@@ -248,13 +260,13 @@ int main() {
 		CHECK( gameValue.answers.empty() && f.client.rconVerifyPending, "client-older-server-waits" );
 		f.client.realTime += RCON2_CLIENT_TIMEOUT_MSEC;
 		f.client.UpdateRemoteConsoleRequest();
-		CHECK( gameValue.answers.empty(), "client-waits-until-timeout" );
+		CHECK( Unanswered( f.client ), "client-waits-until-timeout" );
 		f.client.realTime += 1;
 		f.client.UpdateRemoteConsoleRequest();
-		CHECK( gameValue.answers == std::vector<int>{ 0 }, "client-timeout-answers-false" );
+		CHECK( Answered( f.client ), "client-timeout-answers" );
 		f.client.realTime += 1;
 		f.client.UpdateRemoteConsoleRequest();
-		CHECK( gameValue.answers.size() == 1, "client-timeout-answers-once" );
+		CHECK( Answered( f.client ), "client-timeout-answers-once" );
 	}
 	struct Refusal { const char *name; bool legacy; const char *password; bool port; bool random; bool active; const char *address; };
 	for ( const Refusal &r : {
@@ -271,16 +283,16 @@ int main() {
 		idAsyncNetwork::clientRemoteConsoleAddress.value = r.address;
 		f.client.RemoteConsole( "verifyRconPass" );
 		CHECK( f.client.challenges == 0 && f.client.clientPort.sent == 0 && f.client.rconVerifyPending, r.name );
-		CHECK( gameValue.answers.empty(), "client-refusal-answered-next-frame" );
+		CHECK( Unanswered( f.client ), "client-refusal-answered-next-frame" );
 		f.client.UpdateRemoteConsoleRequest();
-		CHECK( gameValue.answers == std::vector<int>{ 0 }, "client-refused-answers-false" );
+		CHECK( Answered( f.client ), "client-refused-answers" );
 	}
 	{	// the legacy plaintext request is checked the same way
 		Fixture f( true, "pw" );
 		f.client.RemoteConsole( "verifyRconPass" );
 		CHECK( f.client.clientPort.sent == 1 && f.client.rconVerifyPending && !f.client.rconVerifyRefused, "client-legacy-check-sent" );
 		f.client.ProcessPrintMessage( f.server, Print( SERVER_PRINT_MISC, "#str_04847" ) );
-		CHECK( gameValue.answers == std::vector<int>{ 0 }, "client-legacy-bad-password" );
+		CHECK( Answered( f.client ), "client-legacy-bad-password" );
 	}
 	{	// other commands are not checks, and their replies answer nothing
 		Fixture f;
@@ -288,14 +300,14 @@ int main() {
 		CHECK( !f.client.rconVerifyPending, "client-command-not-check" );
 		f.client.ProcessPrintMessage( f.server, Print( SERVER_PRINT_RCON, "#str_107250" ) );
 		f.client.UpdateRemoteConsoleRequest();
-		CHECK( gameValue.answers.empty(), "client-unasked-never-answered" );
-		CHECK( gameValue.output.size() == 1, "client-command-output-forwarded" );
+		CHECK( gameValue.answers.empty() && guiValue.status == "rcon verified\n", "client-unasked-never-answered" );
+		CHECK( GameHeardNoOutput(), "client-command-output-not-to-game" );
 	}
 	{	// a connection refusal never answers the check
 		Fixture f;
 		f.client.RemoteConsole( "verifyRconPass" );
 		f.client.ProcessPrintMessage( f.server, Print( SERVER_PRINT_GAMEDENY, "#str_107250", ALLOW_YES ) );
-		CHECK( gameValue.answers.empty() && f.client.rconVerifyPending, "client-gamedeny-ignored" );
+		CHECK( Unanswered( f.client ), "client-gamedeny-ignored" );
 	}
 	{
 		Fixture f;
@@ -314,13 +326,21 @@ MUTATIONS = {
                            "server-answers-check"),
     "client-any-endpoint": ("AsyncClient_SameEndpoint( from, rconVerifyAddress )", "true", "client-other-endpoint-ignored"),
     "client-no-timeout": ("rconVerifyRefused ||\n\t\tAsyncClient_Elapsed( realTime, rconVerifyTime ) > RCON2_CLIENT_TIMEOUT_MSEC )",
-                          "rconVerifyRefused )", "client-timeout-answers-false"),
-    "client-refusal-unanswered": ("\t\trconVerifyRefused = true;", "\t\trconVerifyRefused = false;", "client-refused-answers-false"),
+                          "rconVerifyRefused )", "client-timeout-answers"),
+    "client-refusal-unanswered": ("\t\trconVerifyRefused = true;", "\t\trconVerifyRefused = false;", "client-refused-answers"),
     "client-opend3-bad-password-ignored": ('idStr::Cmp( raw, "#str_04847" ) == 0 || ', "", "client-bad-password-opend3"),
-    "client-no-console-output": ("\t\tgame->ReceiveRemoteConsoleOutput( string );", "", "client-forwards-rcon-output"),
+    # the D9 gates: Doom 3's v8 idGame has neither Quake 4 Admin page callback
+    "client-ungated-console-output": ("#if !defined( OPEND3 )\n\t// OPEND3-GATED(D9): Doom 3's v8 idGame has no rcon admin page callback.\n"
+                                      "\tif ( opcode == SERVER_PRINT_RCON && game != NULL ) {",
+                                      "#if 1\n\tif ( opcode == SERVER_PRINT_RCON && game != NULL ) {",
+                                      "client-game-hears-no-rcon-output"),
+    "client-ungated-answer": ("#if !defined( OPEND3 )\n\t// OPEND3-GATED(D9): Doom 3's v8 idGame has no rcon admin page callback.\n"
+                              "\tif ( game != NULL ) {\n\t\tgame->ProcessRconReturn( success );",
+                              "#if 1\n\tif ( game != NULL ) {\n\t\tgame->ProcessRconReturn( success );",
+                              "client-verified-answers"),
     "client-gamedeny-classified": ("opcode != SERVER_PRINT_GAMEDENY && rconVerifyPending", "rconVerifyPending", "client-gamedeny-ignored"),
-    "client-answers-twice": ("void idAsyncClient::AnswerRconVerify( bool success ) {\n\trconVerifyPending = false;",
-                             "void idAsyncClient::AnswerRconVerify( bool success ) {", "client-answers-once"),
+    "client-answer-keeps-pending": ("void idAsyncClient::AnswerRconVerify( bool success ) {\n\trconVerifyPending = false;",
+                                    "void idAsyncClient::AnswerRconVerify( bool success ) {", "client-verified-answers"),
 }
 
 
@@ -362,7 +382,8 @@ def build_source() -> str:
 def compile_and_run(compiler: str, text: str, directory: Path, name: str) -> subprocess.CompletedProcess:
     source, binary = directory / f"{name}.cpp", directory / f"{name}.exe"
     source.write_text(text, encoding="utf-8")
-    flags = ["-std=c++17", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare"]
+    # openD3 builds every target with OPEND3 defined
+    flags = ["-std=c++17", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-sign-compare", "-DOPEND3"]
     subprocess.run([compiler, *flags, str(source), "-o", str(binary)], check=True)
     return subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
 

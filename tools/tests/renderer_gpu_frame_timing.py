@@ -245,7 +245,7 @@ def main() -> int:
         require(public_header, token, "public renderer module ABI")
 
     module_api = read(RENDERER / "RenderModuleAPI.h")
-    require(module_api, "#define RENDER_API_VERSION\t\t\t39", "renderer module ABI v39")
+    require(module_api, "#define RENDER_API_VERSION\t\t\t41", "renderer module ABI v41")
 
     core = read(RENDERER / "GpuFrameTimingCore.h")
     require(core, "elapsedMicroseconds == 0", "zero-duration rejection")
@@ -289,21 +289,8 @@ def main() -> int:
     require(backend, "case RC_RESOLVE_TEMPORAL_PRESENTATION:", "OpenGL temporal dispatch")
     require(backend, "executionCommand.captureFrame = true;", "late capture temporal bypass")
 
-    game_render_path = GAME_ROOT / "src" / "game" / "Game_render.cpp"
-    if not game_render_path.is_file():
-        raise AssertionError(f"missing companion game render integration: {game_render_path}")
-    game_render = read(game_render_path)
-    for token in (
-        "_temporalHistoryAlbedo%d",
-        "presentation.outputWidth",
-        "presentation.outputHeight",
-        "!presentation.temporalAARequested",
-        "blurEnabled || presentation.temporalAARequested",
-        "openD3_ResolveTemporalPresentation(",
-        "gameRender.postProcessRT[1]",
-        "gameRender.forwardRenderPassResolvedRT",
-    ):
-        require(game_render, token, "game temporal presentation integration")
+    # upstream's Quake 4 game library resolves temporal presentation in
+    # Game_render.cpp; Doom 3's game library has no gameRender path to check
     begin_frame = function_body(render_system, "void idRenderSystemLocal::BeginFrame(")
     capture_depth = function_body(
         render_system, "void idRenderSystemLocal::CaptureDepthRenderToImage("

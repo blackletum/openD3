@@ -25,11 +25,20 @@ ROOT = Path(__file__).resolve().parents[2]
 # Terms whose value can change after the material is parsed. Each clears the flag.
 PREDEFINED_TERMS = {
     "time": "EXP_REG_TIME",
-    **{f"parm{i}": f"EXP_REG_PARM{i}" for i in range(12)},
+    # openD3's engine layer came from openPREY: parm12 and its alias distance
+    **{f"parm{i}": f"EXP_REG_PARM{i}" for i in range(13)},
+    "distance": "EXP_REG_PARM12",
     "DecalLife": "EXP_REG_PARM4",
     "DecalSpawn": "EXP_REG_PARM5",
     "VertexRandomizer": "EXP_REG_VERTEX_RANDOM",
     **{f"global{i}": f"EXP_REG_GLOBAL{i}" for i in range(8)},
+    # the view registers, set per view, and fragmentPrograms, which this engine
+    # reads from a register each evaluation where openQ4 folds it to a literal
+    # while parsing
+    "fragmentPrograms": "EXP_REG_FRAGMENT_PROGRAMS",
+    "scopeView": "EXP_REG_SCOPE_VIEW",
+    "spiritWalk": "EXP_REG_SPIRIT_WALK",
+    "shuttleView": "EXP_REG_SHUTTLE_VIEW",
 }
 RUNTIME_OP_TERMS = {
     "sound": "OP_TYPE_SOUND",
@@ -41,7 +50,7 @@ VARYING_TERMS = set(PREDEFINED_TERMS) | set(RUNTIME_OP_TERMS)
 # copies the same literal, so the constant block is exactly as fresh as an
 # evaluation; a video mode or session change reaches neither without a reparse.
 PARSE_TIME_TERMS = {
-    "fragmentPrograms", "POTCorrectionX", "POTCorrectionY",
+    "POTCorrectionX", "POTCorrectionY",
     "VideoWidth", "VideoHeight", "IsMultiplayer",
 }
 
@@ -168,7 +177,13 @@ def validate_initialisation(material: str) -> None:
 
 def validate_terms(material: str, header: str) -> None:
     body = function_body(material, "int idMaterial::ParseTerm( idLexer &src )", "Material.cpp")
-    blocks = re.findall(r'if \( !token\.Icmp\( "(\w+)" \) \) \{(.*?)\n\t\}', body, re.S)
+    # a term may name aliases in one condition ("parm12" || "distance")
+    blocks = [
+        (name, block)
+        for condition, block in re.findall(
+            r'if \( (!token\.Icmp\( "\w+" \)(?: \|\| !token\.Icmp\( "\w+" \))*) \) \{(.*?)\n\t\}', body, re.S)
+        for name in re.findall(r'"(\w+)"', condition)
+    ]
     names = [name for name, _ in blocks]
     if len(names) != len(set(names)):
         raise AssertionError("ParseTerm names a term twice")
@@ -238,7 +253,26 @@ def validate_terms(material: str, header: str) -> None:
     ):
         remainder = remainder.replace(function_body(material, signature, "Material.cpp"), "")
     remainder = remainder.replace(colored.group(1), "")
-    stray = sorted(set(re.findall(r"\bEXP_REG_(?!NUM_PREDEFINED\b)\w+", remainder)))
+
+    # the view stage keywords read the view registers without an expression,
+    # as "colored" reads the entity colour, and clear the flag too
+    view = re.search(
+        r'if \( !token\.Icmp\( "scopeView" \) \|\| !token\.Icmp\( "notScopeView" \) \|\|(.*?)\n\t\t\}', stage, re.S)
+    if view is None:
+        raise AssertionError("missing the view stage keywords")
+    require_order(
+        view.group(1),
+        (
+            "viewRegister = EXP_REG_SCOPE_VIEW;",
+            "viewRegister = EXP_REG_SPIRIT_WALK;",
+            "viewRegister = EXP_REG_SHUTTLE_VIEW;",
+            "pd->registersAreConstant = false;",
+            "ss->conditionRegister = EmitOp( ss->conditionRegister, viewRegister, OP_TYPE_AND );",
+        ),
+        "a view stage keyword clears the flag before it conditions the stage",
+    )
+    remainder = remainder.replace(view.group(1), "")
+    stray =sorted(set(re.findall(r"\bEXP_REG_(?!NUM_PREDEFINED\b)\w+", remainder)))
     if stray:
         raise AssertionError(f"predefined registers used outside the classified terms: {stray}")
 
@@ -273,11 +307,17 @@ def validate_operations(material: str, header: str) -> None:
         else:
             raise AssertionError(f"unclassified operation {op} in EvaluateRegisters")
     # the view and the entity reach the registers only through the predefined ones
+    continuing = False
     for line in cases[0].splitlines():
-        if ("view->" in line or "shaderParms[" in line) and not re.match(r"\s*registers\[EXP_REG_\w+\] = ", line):
+        # a predefined register's statement may continue onto the next line (EXP_REG_SPIRIT_WALK)
+        in_register = continuing or bool(re.match(r"\s*registers\[EXP_REG_\w+\] = ", line))
+        if ("view->" in line or "shaderParms[" in line) and not in_register:
             raise AssertionError(f"EvaluateRegisters reads the view or the entity outside a predefined register: {line.strip()}")
-    if evaluate.count("view->") != 9 or len(re.findall(r"= shaderParms\[", evaluate)) != 13:
-        raise AssertionError("EvaluateRegisters seeds the time, eight globals, twelve parms and the vertex randomizer")
+        continuing = in_register and not line.rstrip().endswith(";")
+    # thirteen parms (parm12 included); the view registers come from the render
+    # system, not from the view
+    if evaluate.count("view->") != 9 or len(re.findall(r"= shaderParms\[", evaluate)) != 14:
+        raise AssertionError("EvaluateRegisters seeds the time, eight globals, thirteen parms and the vertex randomizer")
 
 
 def validate_switch_and_consumers(material: str) -> None:
@@ -337,14 +377,21 @@ def validate_switch_and_consumers(material: str) -> None:
 
 def validate_runtime_self_test(material: str) -> None:
     body = function_body(material, "static bool R_MaterialConstantRegistersSelfTest( void )", "Material.cpp")
-    for term in sorted(VARYING_TERMS):
-        if f'"rgb {term}"' not in body:
-            raise AssertionError(f"the runtime self-test does not parse a material that reads {term!r}")
-    if '"colored"' not in body:
+    # each term has to sit in the list that matches how ParseTerm classifies
+    # it: a varying term in the constant list fails the self-test at run time
+    varying = re.search(r"varyingStages\[\] = \{(.*?)\};", body, re.S)
+    constant = re.search(r"constantStages\[\] = \{(.*?)\};", body, re.S)
+    if varying is None or constant is None:
+        raise AssertionError("the runtime self-test has no varying and constant stage lists")
+    unlisted_varying = [term for term in sorted(VARYING_TERMS) if f'"rgb {term}"' not in varying.group(1)]
+    unlisted_constant = [term for term in sorted(PARSE_TIME_TERMS) if f'"rgb {term}"' not in constant.group(1)]
+    if unlisted_varying or unlisted_constant:
+        raise AssertionError(
+            "the runtime self-test does not parse each term in the list ParseTerm puts it in: "
+            f"missing from varyingStages {unlisted_varying}, missing from constantStages {unlisted_constant}"
+        )
+    if '"colored"' not in varying.group(1):
         raise AssertionError("the runtime self-test does not parse the colored shorthand")
-    for term in sorted(PARSE_TIME_TERMS):
-        if f'"rgb {term}"' not in body:
-            raise AssertionError(f"the runtime self-test does not parse a material that reads {term!r}")
     require_order(
         body,
         (
@@ -375,8 +422,8 @@ def main() -> None:
     validate_switch_and_consumers(material)
     validate_runtime_self_test(material)
 
-    for registry in ("tools/validation/opend3_validate.py", ".github/workflows/commit-validation.yml",
-                     ".github/workflows/push-verification.yml"):
+    # openD3 has no GitHub workflows; the validation runner is the registry
+    for registry in ("tools/validation/opend3_validate.py",):
         if "material_constant_registers_contract.py" not in read(registry):
             raise AssertionError(f"{registry} does not run the constant-register contract")
 

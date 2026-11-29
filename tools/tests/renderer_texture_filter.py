@@ -21,7 +21,8 @@ def main() -> None:
     manager = read("src/renderer/ImageManager.cpp")
     gl_image = read("src/renderer/OpenGL/gl_Image.cpp")
     vk_image = read("src/renderer/Vulkan/vk_Image.cpp")
-    docs = read("docs/user/display-settings.md")
+    # openD3 has no display guide yet (upstream's docs/user/display-settings.md
+    # was removed), so the documentation checks are gone; the source checks stay.
     validator = read("tools/validation/opend3_validate.py")
 
     filter_values = (
@@ -48,7 +49,6 @@ def main() -> None:
 
     for value in filter_values:
         require(header, f"IMAGE_FILTER_{value.removeprefix('GL_')}", "backend-neutral filter modes")
-        require(docs, f"`{value}`", "texture-filter documentation")
 
     require(header, "imageFilterState_t R_GetDefaultImageFilterState();", "shared filter resolver")
     require(gl_image, "defaultFilter.usesMipmaps", "OpenGL mip selection")
@@ -73,10 +73,6 @@ def main() -> None:
     require(vk_image, "vkSamplerKeys[ i ].lodBiasStep == lodBiasStep", "Vulkan LOD bias cache key")
     require(vk_image, "vkSamplerKeys[ i ].driverBiasMillis == driverBiasMillis", "Vulkan correction cache key")
     require(vk_image, "VK_DRIVER_ID_NVIDIA_PROPRIETARY", "correction limited to the measured driver")
-    require(docs, "`image_lodbias`", "LOD bias documentation")
-    require(docs, "`r_vkAnisotropicLodBias 0`", "Vulkan correction documentation")
-
-    require(docs, "seta image_filter GL_NEAREST_MIPMAP_NEAREST", "pixelated-texture example")
     require(
         validator,
         'root / "tools" / "tests" / "renderer_texture_filter.py"',

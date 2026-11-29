@@ -36,6 +36,8 @@ int Session_FindPresentationCap(){return 60;}
 void openD3_BeginPacedPresentationFrame(){++clockMsec;}
 struct {int GetPresentationTime(){return clockMsec;}} commonValue,*common=&commonValue;
 struct {int GetReadCount(){return 40;}} filesystemValue,*fileSystem=&filesystemValue;
+// The loading-music service runs from each pacifier update (Session.cpp); inert here.
+void Session_ServiceLoadingSound(){}
 struct GUI {
     float shown=0.0f;
     GUI &State(){return *this;}
@@ -58,6 +60,7 @@ struct idSessionLocal {
     float loadingAssetQueueStartPct=0.1f;
     GUI gui,*guiLoading=&gui;
     void UpdateScreen(){++redraws;NestedOffer(0);}
+    void SetPlayingSoundWorld(){}
     void PublishRetainedLoadingCount(){}
     void PublishRetainedLoadingTip(bool){}
     void PacifierUpdate();

@@ -4,21 +4,21 @@
 Binding names are carried through GUI strings as compact ``^ikHH`` tokens,
 where ``HH`` is an id key number.  The device context measures and draws those
 tokens procedurally so stock menus and HUDs need no replacement materials.
-This check keeps formatting, rendering, wrapping, and the two principal
-consumers (bindDef rows and spectator hints) on the same contract.
+This check keeps formatting, rendering, wrapping, and the bindDef row consumer
+on the same contract.
+
+openD3 ships none of Quake 4's controls page, multiplayer HUD, string tables or
+default.cfg, and its Doom 3 game library formats no spectator or readiness key
+prompts, so only the engine side is checked here.
 """
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(
-    os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)
-).resolve()
 
 
 def read(path: Path) -> str:
@@ -563,97 +563,8 @@ def validate_bind_widget_fit_and_capture() -> None:
         require(draw, token, "bounded menu-binding row fitting")
     require(draw, "!waitingOnKey", "capture prompt remains at authored text scale")
 
-    controls = read(
-        ROOT / "content" / "baseod3" / "pak0" / "guis" / "menu" / "settings" / "controls.gui"
-    )
-    bind_defs = list(re.finditer(r"\bbindDef\s+([A-Za-z0-9_]+)", controls))
-    # The rows are the stock ones plus openD3's additions (quick chat, last
-    # weapon, the Classic ruleset hook, Record Video, ...). The session's
-    # RETAINED_CONTROLS_BINDINGS lists every row's binding in the stock page's
-    # order, so it sets how many rows the page must have and what each binds; a
-    # new key added to both passes, a row lost or added on one side fails.
-    session_menu = read(ROOT / "src" / "framework" / "Session_menu.cpp")
-    table = re.search(r"\bRETAINED_CONTROLS_BINDINGS\[\]\s*=\s*\{([^}]*)\};", session_menu)
-    if table is None:
-        raise AssertionError("Missing RETAINED_CONTROLS_BINDINGS in Session_menu.cpp")
-    expected_bindings = re.findall(r'"([^"]+)"', table.group(1))
-    bind_pattern = re.compile(r'\bbind\s+("[^"]+"|\S+)')
-    page_bindings = []
-    for bind_def in bind_defs:
-        block = body_of(controls, bind_def.group(0), f"controls.gui bindDef {bind_def.group(1)}")
-        binding = bind_pattern.search(block)
-        if binding is None:
-            raise AssertionError(f"Missing bind in controls bindDef {bind_def.group(1)}")
-        page_bindings.append(binding.group(1).strip('"'))
-    if page_bindings != expected_bindings:
-        raise AssertionError(
-            f"controls.gui binds {len(page_bindings)} rows that differ from the session's "
-            f"{len(expected_bindings)} RETAINED_CONTROLS_BINDINGS rows"
-        )
 
-    number = r"(?:\d+(?:\.\d*)?|\.\d+)"
-    rect_pattern = re.compile(
-        rf"\brect\s+(-?{number}),\s*(-?{number}),\s*(-?{number}),\s*(-?{number})"
-    )
-    scale_pattern = re.compile(rf"\btextscale\s+({number})")
-    for bind_def in bind_defs:
-        name = bind_def.group(1)
-        block = body_of(controls, bind_def.group(0), f"controls.gui bindDef {name}")
-        rect = rect_pattern.search(block)
-        scale = scale_pattern.search(block)
-        if rect is None or scale is None:
-            raise AssertionError(f"Missing rect/textscale in controls bindDef {name}")
-        width = float(rect.group(3))
-        height = float(rect.group(4))
-        text_scale = float(scale.group(1))
-        if width != 149.0 or height not in (17.0, 18.0) or text_scale != 0.24:
-            raise AssertionError(
-                f"controls bindDef {name} must retain a fitted 149x17/18 row at textscale 0.24"
-            )
-
-
-def validate_localized_controls_hint() -> None:
-    controls = read(
-        ROOT / "content" / "baseod3" / "pak0" / "guis" / "menu" / "settings" / "controls.gui"
-    )
-    require(controls, 'text\t"#str_200930"', "localized controls hint consumer")
-
-    strings_root = ROOT / "content" / "baseod3" / "pak0" / "strings"
-    languages = ("english", "french", "italian", "spanish")
-    expected_pairs = (
-        ("^ik0d", "^ikc7"),
-        ("^ik90", "^ikca"),
-        ("^ik1b", "^ikcc"),
-    )
-    entry_pattern = re.compile(r'^\s*"#str_200930"\s*"([^"\r\n]*)"\s*$', re.MULTILINE)
-    back_entry_pattern = re.compile(r'^\s*"#str_200018"\s*"([^"\r\n]+)"\s*$', re.MULTILINE)
-    token_pattern = re.compile(r"\^ik[0-9a-fA-F]{2}")
-
-    for language in languages:
-        path = strings_root / f"{language}_guis.lang"
-        matches = entry_pattern.findall(read(path))
-        if len(matches) != 1:
-            raise AssertionError(f"Expected one #str_200930 entry in {path}")
-        lines = matches[0].split(r"\n")
-        if len(lines) != 3:
-            raise AssertionError(f"#str_200930 in {path} must have three explicit GUI lines")
-        for line_number, (line, expected) in enumerate(zip(lines, expected_pairs), start=1):
-            tokens = tuple(token.lower() for token in token_pattern.findall(line))
-            if tokens != expected:
-                raise AssertionError(
-                    f"#str_200930 line {line_number} in {path} must use {expected}, found {tokens}"
-                )
-            if line.count("/") != 1:
-                raise AssertionError(f"#str_200930 line {line_number} in {path} needs one input separator")
-            label = token_pattern.sub("", line).replace("/", "").strip()
-            if not label:
-                raise AssertionError(f"#str_200930 line {line_number} in {path} needs a localized action label")
-        back_matches = back_entry_pattern.findall(read(path))
-        if len(back_matches) != 1 or not back_matches[0].strip():
-            raise AssertionError(f"Expected one localized controller Back label in {path}")
-
-
-def validate_bind_menu_and_spectator_consumers() -> None:
+def validate_bind_menu_consumers() -> None:
     user_interface = read(ROOT / "src" / "ui" / "UserInterface.cpp")
     recurse = body_of(
         user_interface,
@@ -673,154 +584,6 @@ def validate_bind_menu_and_spectator_consumers() -> None:
     require(bind_draw, "bindName.c_str()", "bindDef graphical value selection")
     require(bind_draw, "dc->DrawText", "bindDef graphical value rendering")
 
-    mphud = read(ROOT / "content" / "baseod3" / "pak0" / "guis" / "mphud.gui")
-    require(mphud, '"gui::spectatetext1"', "multiplayer spectator HUD binding prompt")
-    ready_prompt_window = body_of(mphud, "windowDef Spectate1", "mphud.gui Spectate1")
-    # Classic keeps the stock place; the stock interface's Remastered layout
-    # (oq4_hudRemastered) adds its own offset to the same 640x40 window.
-    if re.search(r"\brect\s+0\s*,\s*141\b[^,\n]*,\s*640\s*,\s*40\b", ready_prompt_window) is None:
-        raise AssertionError("The stock non-tourney readiness prompt must retain its 640x40 HUD window")
-    require(ready_prompt_window, "textscale\t0.31", "stock readiness prompt text scale")
-
-    code_strings = read(
-        ROOT / "content" / "baseod3" / "pak0" / "strings" / "english_code.lang"
-    )
-    for localized_string in ("#str_107710", "#str_107711"):
-        if re.search(
-            rf'^\s*"{localized_string}"\s*"[^"\r\n]*\\nPress %s to [^"\r\n]+"\s*$',
-            code_strings,
-            re.MULTILINE,
-        ) is None:
-            raise AssertionError(f"{localized_string} must retain its explicit two-line readiness layout")
-
-    checked_tree = False
-    for tree in ("game", "game"):
-        multiplayer = GAME_LIBS_ROOT / "src" / tree / "MultiplayerGame.cpp"
-        if not multiplayer.is_file():
-            continue
-        checked_tree = True
-        multiplayer_source = read(multiplayer)
-        update_hud = body_of(multiplayer_source, "void idMultiplayerGame::UpdateHud(", str(multiplayer))
-        require(update_hud, 'KeysFromBindingForPrompt( "_attack" )', f"{tree} emphasized spectator attack binding")
-        require(update_hud, 'KeysFromBindingForPrompt( "_moveup" )', f"{tree} emphasized spectator exit-follow binding")
-        require(update_hud, 'KeysFromBindingForPrompt( "_impulse14" )', f"{tree} emphasized previous-player binding")
-        require(update_hud, 'KeysFromBindingForPrompt( "_impulse15" )', f"{tree} emphasized next-player binding")
-        require(update_hud, 'SetStateString( "spectatetext1"', f"{tree} spectator HUD publication")
-        reject(update_hud, 'KeysFromBinding( "_attack" )', f"{tree} non-emphasized spectator attack binding")
-
-        all_ready = body_of(multiplayer_source, "bool idMultiplayerGame::AllPlayersReady(", str(multiplayer))
-        for localized_string in ("#str_110017", "#str_110018"):
-            require(
-                all_ready,
-                f'GetLocalizedString( "{localized_string}" ), common->KeysFromBindingForPrompt( "_impulse17" )',
-                f"{tree} emphasized single-line tourney readiness prompt",
-            )
-        for localized_string in ("#str_107710", "#str_107711"):
-            require(
-                all_ready,
-                f'GetLocalizedString( "{localized_string}" ), common->KeysFromBinding( "_impulse17" )',
-                f"{tree} inline two-line readiness prompt",
-            )
-        require(
-            all_ready,
-            "stock non-tourney HUD fits two normal-height lines",
-            f"{tree} stock readiness prompt height rationale",
-        )
-        start_vote = body_of(multiplayer_source, "void idMultiplayerGame::ClientStartPackedVote(", str(multiplayer))
-        require(start_vote, 'KeysFromBindingForPrompt("_impulse28")', f"{tree} emphasized vote-yes prompt")
-        require(start_vote, 'KeysFromBindingForPrompt("_impulse29")', f"{tree} emphasized vote-no prompt")
-
-    if not checked_tree:
-        raise AssertionError(f"No companion game-library source trees found below {GAME_LIBS_ROOT}")
-
-
-def validate_ready_binding_contract() -> None:
-    default_cfg = read(ROOT / "content" / "baseod3" / "pak0" / "default.cfg")
-    controls = read(
-        ROOT
-        / "content"
-        / "baseod3"
-        / "pak0"
-        / "guis"
-        / "menu"
-        / "settings"
-        / "controls.gui"
-    )
-    if re.search(r"(?m)^\s*bind\s+F3\s+_impulse17(?:\s+//.*)?$", default_cfg) is None:
-        raise AssertionError("The shipped F3 ready default must use stock _impulse17")
-    for key, impulse in (("F1", "_impulse28"), ("F2", "_impulse29"), ("F6", "_impulse20"), ("F7", "_impulse22")):
-        if re.search(rf"(?m)^\s*bind\s+{key}\s+{impulse}(?:\s+//.*)?$", default_cfg) is None:
-            raise AssertionError(f"The shipped {key} default must use stock {impulse}")
-    if re.search(
-        r"bindDef\s+set_ctrls_other_ready_key\s*\{.*?\bbind\s+_impulse17\b",
-        controls,
-        re.DOTALL,
-    ) is None:
-        raise AssertionError("The controls-menu ready row must edit stock _impulse17")
-    for widget, impulse in (("voteyes", "_impulse28"), ("voteno", "_impulse29")):
-        if re.search(
-            rf"bindDef\s+set_ctrls_other_{widget}_key\s*\{{.*?\bbind\s+{impulse}\b",
-            controls,
-            re.DOTALL,
-        ) is None:
-            raise AssertionError(f"The controls-menu {widget} row must edit stock {impulse}")
-
-    multiplayer_path = GAME_LIBS_ROOT / "src" / "game" / "MultiplayerGame.cpp"
-    multiplayer = read(multiplayer_path)
-    toggle_ready = body_of(
-        multiplayer,
-        "void idMultiplayerGame::ToggleReady(",
-        str(multiplayer_path),
-    )
-    require(toggle_ready, "SendReady( !ready );", "reliable impulse-17 ready toggle")
-    reject(toggle_ready, "SetCVarString", "userinfo-only impulse-17 ready toggle")
-
-    send_ready = body_of(multiplayer, "void idMultiplayerGame::SendReady(", str(multiplayer_path))
-    require(
-        send_ready,
-        "GAME_RELIABLE_MESSAGE_READY",
-        "casual client ready reliable message",
-    )
-    require(
-        send_ready,
-        "ServerSetPlayerReady",
-        "listen-server authoritative ready path",
-    )
-    ready_command = body_of(
-        multiplayer,
-        "void idMultiplayerGame::Ready_f(",
-        str(multiplayer_path),
-    )
-    require(ready_command, "SendReady( true );", "idempotent ready command")
-
-    # Since CORE-07 one game module serves both modes, and Reset runs the
-    # network-play half of a map reset, the function-key migration included,
-    # only in multiplayer mode (docs/dev/unified-game-module.md).
-    map_reset = body_of(multiplayer, "void idMultiplayerGame::Reset(", str(multiplayer_path))
-    require(map_reset, "const bool matchSession = gameLocal.IsMultiplayerMode();", "multiplayer-mode map reset")
-    if re.search(r"if \( matchSession \) \{\s*ResetMatchSession\(\);\s*\}", map_reset) is None:
-        raise AssertionError("Reset must run ResetMatchSession, and the key migration, for network play")
-    reset = body_of(multiplayer, "void idMultiplayerGame::ResetMatchSession(", str(multiplayer_path))
-    require(
-        reset,
-        'common->BindingFromKey( "F3" )',
-        "exact legacy F3 ready migration lookup",
-    )
-    require(
-        reset,
-        '"bind F3 _impulse17\\n"',
-        "exact legacy F3 ready migration update",
-    )
-    for key, legacy, impulse in (
-        ("F1", "voteyes", "_impulse28"),
-        ("F2", "voteno", "_impulse29"),
-        ("F6", "toggleteam", "_impulse20"),
-        ("F7", "spectate", "_impulse22"),
-    ):
-        require(reset, f'common->BindingFromKey( "{key}" )', f"exact legacy {key} migration lookup")
-        require(reset, f'"{legacy}"', f"exact legacy {key} binding match")
-        require(reset, f'"bind {key} {impulse}\\n"', f"exact legacy {key} migration update")
-
 
 def main() -> int:
     try:
@@ -829,9 +592,7 @@ def main() -> int:
         validate_procedural_device_presentation()
         validate_draw_and_measure_pipeline()
         validate_bind_widget_fit_and_capture()
-        validate_localized_controls_hint()
-        validate_bind_menu_and_spectator_consumers()
-        validate_ready_binding_contract()
+        validate_bind_menu_consumers()
     except AssertionError as error:
         print(f"key_bind_presentation: FAILED - {error}")
         return 1

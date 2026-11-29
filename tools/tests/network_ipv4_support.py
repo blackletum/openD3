@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Static regression contract for cross-platform IPv4 networking safety."""
+"""Static regression contract for cross-platform IPv4 networking safety.
+
+openD3 keeps upstream's engine networking whole; what this checks of upstream's
+Quake 4 setting is gone: openQ4's GitHub workflow wiring, the idPort mirror in
+the historical game-library repository and its game API revision 66 (openD3's
+game API is Doom 3's, version 8, and its game is in this tree), the split
+game_sp/game_mp module routing of multiplayer game types (openD3 loads one
+unified game module), the renderer benchmark's Quake 4 mp/q4dm1 post-init
+connect case, and upstream's IPv4 release notes, SOCKS notes and self-test
+build guidance, which openD3's documentation does not carry.
+"""
 
 from __future__ import annotations
 
 import ast
-import os
 import re
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)).resolve()
 
 
 def read(relative_path: str) -> str:
@@ -150,23 +158,6 @@ def validate_network_contract_wiring() -> None:
         "tools/tests/posix_network_resolution.py",
         "tools/tests/game_type_module_selection.py",
     )
-    for relative_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(relative_path)
-        for test_path in test_paths:
-            require(
-                workflow,
-                f"{test_path} \\",
-                f"{relative_path} focused regression syntax-check wiring",
-            )
-            require(
-                workflow,
-                f"python {test_path}",
-                f"{relative_path} focused regression execution wiring",
-            )
-
     validator = read("tools/validation/opend3_validate.py")
     for test_path in test_paths:
         filename = Path(test_path).name
@@ -299,23 +290,6 @@ def validate_idport_platform_data_mirror() -> None:
     engine_port = function_body(engine_header, "class idPort", "engine idPort layout")
     require(engine_port, "void *\t\tplatformData;\t\t// OS specific per-socket state", "engine idPort private state")
     require_before(engine_port, "idSocketHandle_t\tnetSocket6;", "void *\t\tplatformData;", "engine idPort private layout")
-
-    companion_header_path = GAME_LIBS_ROOT / "src" / "sys" / "sys_public.h"
-    if not companion_header_path.is_file():
-        print(f"network_ipv4_support: skipped idPort mirror check (no GameLibs header at {companion_header_path})")
-        return
-    companion_header = companion_header_path.read_text(encoding="utf-8", errors="strict")
-    companion_port = function_body(companion_header, "class idPort", "GameLibs idPort layout")
-    if re.sub(r"\s+", " ", engine_port).strip() != re.sub(r"\s+", " ", companion_port).strip():
-        raise AssertionError("Engine and GameLibs idPort layouts are not synchronized")
-
-    game_api = GAME_LIBS_ROOT / "src" / "game" / "Game.h"
-    if game_api.is_file():
-        require(
-            game_api.read_text(encoding="utf-8", errors="strict"),
-            "const int GAME_API_VERSION\t\t= 66;",
-            "idPort-layout game API revision",
-        )
 
 
 def validate_windows_networking() -> None:
@@ -1008,110 +982,6 @@ def validate_async_ipv4_protocol() -> None:
     require(info_response, ".adr.port == server.adr.port", "server-address port comparison")
     reject(info_response, "memcmp(", "server-address semantic comparison")
 
-    for signature, context in (
-        ("void idAsyncNetwork::Connect_f", "direct IPv4 connect setup"),
-        ("void idAsyncNetwork::Reconnect_f", "direct IPv4 reconnect setup"),
-    ):
-        connect = function_body(network, signature, context)
-        require(connect, 'GetCVarString( "si_gameType" )', context)
-        require(connect, '"singleplayer"', context)
-        require(connect, 'SetCVarString( "si_gameType", "DM" )', context)
-        if connect.index('SetCVarString( "si_gameType", "DM" )') > connect.index(
-            'GetCVarString( "com_activeGameModule" )'
-        ):
-            raise AssertionError(f"{context} must normalize multiplayer state before module routing")
-
-    module_load = function_body(common, "void idCommonLocal::LoadGameDLL", "multiplayer module load")
-    require(
-        module_load,
-        "openD3_NormalizeGameTypeForModule( gameModuleBaseName );",
-        "pre-load direct-connect game type normalization",
-    )
-    if module_load.index("openD3_NormalizeGameTypeForModule") > module_load.index("sys->DLL_Load"):
-        raise AssertionError("Direct-connect game type must be normalized before loading game_mp")
-
-    game_init = function_body(common, "void idCommonLocal::InitGame", "game initialization")
-    for token in (
-        "const idStr pendingGameModule = openD3_SelectGameModuleBaseName();",
-        "openD3_NormalizeGameTypeForModule( pendingGameModule.c_str() );",
-    ):
-        require(game_init, token, "pre-declaration direct-connect game type normalization")
-    if not (
-        game_init.index("const idStr pendingGameModule")
-        < game_init.index("openD3_NormalizeGameTypeForModule( pendingGameModule.c_str() );")
-        < game_init.index("declManager->Init")
-    ):
-        raise AssertionError("Direct-connect game type must be normalized before declaration initialization")
-
-    reject(common, "openD3_StartupRequiresMultiplayerModule", "startup command preselection")
-    common_init = function_body(common, "void idCommonLocal::Init( int argc", "common startup")
-    for token in (
-        'SetCVarString( "com_nextGameModule", "game_mp" )',
-        'openD3_NormalizeGameTypeForModule( "game_mp" );',
-    ):
-        reject(common_init, token, "startup command preselection")
-
-    normalize = function_body(
-        common,
-        "static void openD3_NormalizeGameTypeForModule",
-        "cross-build multiplayer game type normalization",
-    )
-    canonicalize = function_body(
-        common,
-        "static const char *openD3_CanonicalMultiplayerGameType",
-        "canonical multiplayer game type lookup",
-    )
-    require(
-        canonicalize,
-        "return route.name;",
-        "canonical multiplayer game type table value",
-    )
-    for token in (
-        "const bool selectableOnly",
-        "( !selectableOnly || route.selectable )",
-    ):
-        require(canonicalize, token, "reserved multiplayer game type routing")
-    route_probe = function_body(
-        common,
-        "static bool openD3_IsMultiplayerGameType",
-        "multiplayer game module routing",
-    )
-    require(
-        route_probe,
-        "openD3_CanonicalMultiplayerGameType( gameType, false )",
-        "reserved multiplayer game module routing",
-    )
-    require(
-        normalize,
-        "openD3_CanonicalMultiplayerGameType( currentGameType, true )",
-        "reserved multiplayer game type normalization",
-    )
-    case_compare = normalize.index("idStr::Cmp( currentGameType, canonicalGameType )")
-    trampoline = normalize.index('SetCVarString( "si_gameType", "singleplayer" )')
-    canonical_write = normalize.index('SetCVarString( "si_gameType", canonicalGameType )')
-    if not case_compare < trampoline < canonical_write:
-        raise AssertionError("Case-only multiplayer modes must cross a distinct value before canonicalization")
-    for token in (
-        "unsupported si_gameType '%s'",
-        "using DM for multiplayer module initialization",
-        "currentGameType",
-    ):
-        require(normalize, token, "unsupported multiplayer game type fallback")
-    reject(normalize, "until serverInfo", "generic multiplayer game type fallback")
-
-    for token, context in (
-        ("static const char *openD3_CanonicalMultiplayerGameType", "canonical gametype helper"),
-        ("static void openD3_NormalizeGameTypeForModule", "gametype normalization helper"),
-        (
-            "openD3_NormalizeGameTypeForModule( pendingGameModule.c_str() );",
-            "pre-declaration normalization call",
-        ),
-        ("openD3_NormalizeGameTypeForModule( gameModuleBaseName );", "pre-DLL normalization call"),
-    ):
-        position = common.index(token)
-        if any("ID_DEDICATED" in directive for directive in preprocessor_stack_at(common, position)):
-            raise AssertionError(f"{context} must compile for dedicated and client builds")
-
 
 def validate_legacy_ipv4_wire_format() -> None:
     source = read("src/idlib/BitMsg.cpp")
@@ -1457,178 +1327,6 @@ def validate_runtime_ipv4_selftest() -> None:
     )
 
 
-def validate_postinit_connect_runtime_lane() -> None:
-    source = read("tools/tests/renderer_gameplay_benchmark.py")
-
-    for token in (
-        "POSTINIT_CONNECT_WAIT_FRAMES = 30",
-        "POSTINIT_RECONNECT_WAIT_FRAMES = 30",
-        "MP_SERVER_CLIENT_GRACE_MSEC = 90000",
-    ):
-        require(source, token, "post-init IPv4 benchmark delay")
-    scene_start = source.index('"mp-q4dm1-postinit-connect": {')
-    scene_end = source.index("\n    },", scene_start)
-    scene = source[scene_start:scene_end]
-    for token in (
-        '"mode": "MP"',
-        '"map": "mp/q4dm1"',
-        '"path": "postinit-connect"',
-    ):
-        require(scene, token, "post-init IPv4 benchmark case")
-    require(
-        source,
-        '"mp-postinit-connect": {\n        "cases": ("mp-q4dm1-postinit-connect",)',
-        "post-init IPv4 benchmark profile",
-    )
-
-    writer = python_function_body(
-        source,
-        "write_postinit_connect_cfg",
-        "post-init IPv4 connect configuration",
-    )
-    require(
-        writer,
-        'payload = f"wait {POSTINIT_CONNECT_WAIT_FRAMES}\\nconnect 127.0.0.1:{port}\\n"',
-        "post-init IPv4 connect commands",
-    )
-    require(writer, 'for game_dir in ("baseod3", "q4base"):', "post-init IPv4 game directories")
-    require(writer, "cfg_path.write_text(payload", "post-init IPv4 connect configuration")
-
-    reconnect_writer = python_function_body(
-        source,
-        "write_postinit_reconnect_cfg",
-        "post-init IPv4 reconnect configuration",
-    )
-    for token in (
-        'f"wait {POSTINIT_RECONNECT_WAIT_FRAMES}\\n"',
-        'f\'set g_autoExecAfterMapLoad "{capture_cfg}"\\n\'',
-        'f"set g_autoExecAfterMapLoadDelayMs {max(0, autoexec_delay_ms)}\\n"',
-        '"reconnect\\n"',
-        'for game_dir in ("baseod3", "q4base"):',
-    ):
-        require(reconnect_writer, token, "post-init IPv4 reconnect configuration")
-
-    runner = python_function_body(source, "run_mp_spec", "MP gameplay benchmark runner")
-    condition = 'if spec.path_name == "postinit-connect":'
-    condition_start = runner.index(condition)
-    branch_start = condition_start + len(condition)
-    else_marker = "\n    else:"
-    else_start = runner.index(else_marker, branch_start)
-    delayed_branch = runner[branch_start:else_start]
-    for token in (
-        'append_set(client_args, "si_gameType", "singleplayer")',
-        "write_postinit_connect_cfg(client_savepath, port)",
-        'append_command(client_args, "exec", client_postinit_connect_cfg)',
-    ):
-        require(delayed_branch, token, "post-init IPv4 delayed-connect branch")
-    reject(
-        delayed_branch,
-        'append_command(client_args, "connect"',
-        "post-init IPv4 delayed-connect branch",
-    )
-    require_before(
-        delayed_branch,
-        "write_postinit_connect_cfg(client_savepath, port)",
-        'append_command(client_args, "exec", client_postinit_connect_cfg)',
-        "post-init IPv4 delayed-connect branch",
-    )
-
-    normal_end = runner.index("\n\n    if args.dry_run:", else_start)
-    normal_branch = runner[else_start:normal_end]
-    require(
-        normal_branch,
-        'append_command(client_args, "connect", f"127.0.0.1:{port}")',
-        "normal MP benchmark connect branch",
-    )
-    require(
-        runner,
-        '"clientPostInitConnectCfg": client_postinit_connect_cfg',
-        "post-init IPv4 dry-run evidence",
-    )
-    for token in (
-        'f"waitMsec {MP_SERVER_CLIENT_GRACE_MSEC}",',
-        'client_capture_index = 1 if spec.path_name == "postinit-connect" else 0',
-        "write_postinit_reconnect_cfg(",
-        "client_initial_autoexec_cfg = client_reconnect_cfg",
-        '"clientInitialAutoexecCfg": client_initial_autoexec_cfg',
-        '"clientReconnectCfg": client_reconnect_cfg',
-        "server_log_text = read_text(find_log(server_savepath, server_log))",
-        "client_log_text = read_text(find_log(client_savepath, client_log))",
-        'server_text = server_log_text or "\\n".join(',
-        'client_text = client_log_text or "\\n".join(',
-        'server_text.count("sending connect response to ")',
-        'client_text.count("received connect response from ")',
-        'client_text.count("TTF font: console sheet rebuilt at ")',
-        "if server_response_count < 2:",
-        "if client_response_count < 2:",
-        "if client_ttf_rebuild_count < 1:",
-        '"postInitConnectResponses": postinit_connect_responses',
-        '"postInitTTFRebuilds": postinit_ttf_rebuilds',
-    ):
-        require(runner, token, "post-init IPv4 connect/reconnect evidence")
-    require_before(
-        runner,
-        'f"waitMsec {MP_SERVER_CLIENT_GRACE_MSEC}",',
-        "server_autoexec_cfg, server_screenshot = write_autoexec_cfg(",
-        "post-init IPv4 server grace",
-    )
-    server_writer_call_start = runner.index("server_autoexec_cfg, server_screenshot = write_autoexec_cfg(")
-    server_writer_call_end = runner.index("\n    )", server_writer_call_start)
-    server_writer_call = runner[server_writer_call_start:server_writer_call_end]
-    require(server_writer_call, "server_exec_commands", "post-init IPv4 server grace")
-    reject(server_writer_call, "args.exec_commands", "post-init IPv4 server grace")
-    client_writer_call_start = runner.index("client_autoexec_cfg, client_screenshot = write_autoexec_cfg(")
-    client_writer_call_end = runner.index("\n    )", client_writer_call_start)
-    client_writer_call = runner[client_writer_call_start:client_writer_call_end]
-    require(client_writer_call, "args.exec_commands", "post-init IPv4 client commands")
-    reject(client_writer_call, "server_exec_commands", "post-init IPv4 client commands")
-    reject(
-        runner,
-        "for path in (find_log(server_savepath, server_log), server_stdout, server_stderr)",
-        "deduplicated server connect-response evidence",
-    )
-    reject(
-        runner,
-        "for path in (find_log(client_savepath, client_log), client_stdout, client_stderr)",
-        "deduplicated client connect-response evidence",
-    )
-
-
-def validate_ipv4_delivery_docs() -> None:
-    release_notes = read("docs/dev/releases/v0.10.000.md")
-    for token in (
-        "Hosting and joining IPv4 games is now more dependable",
-        "the full\n  port range through `65535` works end to end",
-        "normal menu or single-player startup no longer fail with a false\n  data/decl mismatch",
-        "`netIPv4SelfTest` for a headless loopback health check",
-        "Legacy `net_socks*` settings remain visible\n  for configuration compatibility",
-        "do not enable a supported SOCKS\n  UDP relay",
-    ):
-        require(release_notes, token, "curated IPv4 release note")
-
-    server_guide = read("docs/user/server-setup.md")
-    for token in (
-        "use direct IPv4 UDP",
-        "legacy `net_socks*` CVars remain visible for configuration",
-        "does not enable or support SOCKS UDP relay",
-        "does not route multiplayer traffic through a SOCKS proxy",
-    ):
-        require(server_guide, token, "server SOCKS compatibility note")
-
-    building = read("BUILDING.md")
-    for token in (
-        "strict numeric IPv4 parsing, DNS-enabled\n`localhost`, invalid ports",
-        "explicit `127.0.0.1` high port plus an ephemeral sender",
-        "bidirectional payloads",
-        "rejects\nan oversized datagram without losing the following marker",
-        "socket\nclose/reopen",
-        "does not prove public\nreachability",
-        "external DNS records",
-    ):
-        require(building, token, "IPv4 self-test build guidance")
-    reject(building, "does not prove public reachability, router NAT or firewall configuration, DNS behavior", "stale IPv4 self-test DNS guidance")
-
-
 def validate_generated_font_decl_checksum_stability() -> None:
     source = read("src/renderer/tr_fontTTF.cpp")
 
@@ -1848,8 +1546,6 @@ def main() -> None:
     validate_async_ipv4_protocol()
     validate_legacy_ipv4_wire_format()
     validate_runtime_ipv4_selftest()
-    validate_postinit_connect_runtime_lane()
-    validate_ipv4_delivery_docs()
     validate_generated_font_decl_checksum_stability()
     validate_critical_mutation_sensitivity()
     print("network_ipv4_support: ok")

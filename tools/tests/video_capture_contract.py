@@ -6,7 +6,7 @@ at the swap, beside the save preview, on OpenGL and Vulkan; the session asks
 for a frame before each in-sequence screen update and collects finished reads
 after it; a fixed-rate recording sets the game's tics a frame and pins the
 presentation fraction; sound comes from the OpenAL loopback mixer the demo
-export uses. These checks pin that wiring and the documented defaults.
+export uses. These checks pin that wiring and the defaults.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def validate_renderer() -> None:
     require(api, "virtual bool RequestVideoFrame( long long tag ) { (void)tag; return false; }", "the appended readback slots")
     require_order(api, ("virtual bool UploadImageRegion(", "virtual bool RequestVideoFrame(", "virtual int PollVideoFrame(",
                         "virtual void ReleaseVideoFrame()", "virtual void EndVideoCapture()"), "render API 37 slot order")
-    require(read("src/renderer/RenderModuleAPI.h"), "#define RENDER_API_VERSION\t\t\t39", "render API version")
+    require(read("src/renderer/RenderModuleAPI.h"), "#define RENDER_API_VERSION\t\t\t41", "render API version")
 
     backend = read("src/renderer/tr_backend.cpp")
     require_order(backend, ("RB_QueueSavePreview();", "RB_QueueVideoFrame();", "R_SwapBuffersWithInputTiming();"),
@@ -90,11 +90,10 @@ def validate_session() -> None:
     require(session, "VideoCapture_Shutdown();", "a recording finishes at shutdown")
     require(session, "!VideoCapture_Active() && !Sound_CaptureActive() && Session_ShouldSilenceAudioWhenUnfocused()",
             "a recording keeps its sound without focus")
-
-    game = read("src/game/Game_local.cpp")
-    fraction = between(game, "float idGameLocal::GetPresentationTicFraction( void ) const {", "idGameLocal::GetPresentationTimeMsec",
-                       "presentation fraction")
-    require(fraction, 'cvarSystem->GetCVarBool( "com_videoFixedStep" )', "fixed-rate frames draw their tic's pose")
+    # Upstream's game pins its presentation fraction under com_videoFixedStep
+    # (its SDK idGameLocal::GetPresentationTicFraction). openD3's Doom 3 game
+    # does not interpolate presentation frames yet (roadmap GAME-01), so there
+    # is no game-side check here.
 
 
 def validate_capture() -> None:
@@ -105,13 +104,12 @@ def validate_capture() -> None:
         "com_videoAudioBitrate": '"192"', "com_videoTiming": '"auto"', "com_videoHardware": '"1"',
         "com_videoPreset": '"auto"', "com_videoFFmpeg": '""', "com_videoFolder": '"videos"',
     }
-    guide = read("docs/user/video-capture.md")
+    # openD3 has no video-capture guide yet (upstream's docs/user/video-capture.md
+    # was removed), so only the defaults and commands themselves are checked.
     for name, value in defaults.items():
         require(capture, f'idCVar {name}( "{name}", {value},', f"{name} default")
-        require(guide, f"`{name}`", f"{name} documented")
     for command in ("recordVideo", "stopVideo", "toggleVideo", "videoEncoders"):
         require(capture, f'cmdSystem->AddCommand( "{command}"', f"{command} command")
-        require(guide, command, f"{command} documented")
     require(capture, "idAsyncNetwork::IsActive()", "online recordings follow the clock")
     require(capture, "Sound_SetVideoLoopback( true, VIDEO_AUDIO_RATE )", "sound from the loopback mixer")
     loopback = read("src/sound/SoundLoopback.cpp")

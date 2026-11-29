@@ -3,16 +3,12 @@
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(
-    os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)
-).resolve()
 MAX_COMMAND_ARGS = 64
 MAX_COMMAND_STRING = 2 * 4096
 
@@ -85,26 +81,6 @@ def validate_tree(root: Path, context: str) -> None:
         raise AssertionError(f"{context}: guards must precede argv installation")
 
 
-def validate_auto_exec_capture_boundary() -> None:
-    for relative_path in ("src/game/Game_local.cpp", "src/game/Game_local.cpp"):
-        source = (GAME_LIBS_ROOT / relative_path).read_text(encoding="utf-8")
-        body = function_body(
-            source,
-            "void idGameLocal::CheckAutoExecAfterMapLoad",
-            relative_path,
-        )
-        safe_dispatch = "BufferCommandArgs( CMD_EXEC_APPEND, execArgs )"
-        unsafe_dispatch = "BufferCommandArgs( CMD_EXEC_NOW, execArgs )"
-        if safe_dispatch not in body:
-            raise AssertionError(
-                f"{relative_path}: post-map cfg must be queued outside the active draw"
-            )
-        if unsafe_dispatch in body:
-            raise AssertionError(
-                f"{relative_path}: post-map cfg still executes synchronously during Draw"
-            )
-
-
 def generate_native(output: Path) -> None:
     """Compile the real argument ownership methods with the real list container."""
     implementation = ROOT / "src/idlib/CmdArgs.cpp"
@@ -126,9 +102,10 @@ def generate_native(output: Path) -> None:
 
 
 def main() -> None:
+    # The game library is in-tree and shares src/idlib. Upstream's post-map cfg
+    # check (idGameLocal::CheckAutoExecAfterMapLoad, g_autoExecAfterMapLoad)
+    # belongs to its Quake 4 game; openD3's Doom 3 game has no such service.
     validate_tree(ROOT, "engine idCmdArgs")
-    validate_tree(GAME_LIBS_ROOT, "GameLibs idCmdArgs")
-    validate_auto_exec_capture_boundary()
 
     argc = 0
     for _ in range(MAX_COMMAND_ARGS):

@@ -23,49 +23,29 @@ def reject(text: str, token: str, label: str) -> None:
         raise AssertionError(f"{label} still contains {token!r}")
 
 
+# Upstream's name, spelled so that tools/build/rebrand_upstream.py leaves it
+# alone: the rejected strings are the upstream wording these sites replaced.
+UPSTREAM = "open" + "Q4"
+UPSTREAM_LOWER = UPSTREAM.lower()
+UPSTREAM_GAMEDIR = "base" + "oq4"
+# Other games' identities that must not survive in openD3's helpers.
+FOREIGN_TOKENS = ("q4base", "Quake 4", "quake4", "Prey", "prey", "dmroadhouse")
+
+
 def validate_common_runtime_copy() -> None:
     common = read("src/framework/Common.cpp")
     require(common, 'fileName = "logs/opend3_%Y%m%d_%H%M%S.log";', "automatic log naming")
     require(common, '"openD3 Warning"', "runtime warning title")
     require(common, '"applies the selected openD3 performance preset"', "console help")
-    reject(common, '"logs/opend3_%Y%m%d_%H%M%S.log"', "automatic log naming")
-    reject(common, '"openD3 Warning"', "runtime warning title")
-    reject(common, '"applies the selected openD3 performance preset"', "console help")
-
-
-def validate_discord_release_copy() -> None:
-    announcer = read(".github/scripts/announce-release-discord.mjs")
-    workflow = read(".github/workflows/discord-release.yml")
-
-    for token in (
-        'return unbrandedName ? `openD3 ${unbrandedName}` : "openD3";',
-        "The new openD3 ${mode} is ready",
-        "original Prey (2006) assets",
-        'username: "openD3 Releases"',
-        'footer: { text: "openD3 - open-source engine and game code for Prey (2006)" }',
-        "themuffinator/openD3/main/assets/img/avatar.png",
-    ):
-        require(announcer, token, "Discord release announcer")
-
-    for token in (
-        "The new openD3",
-        "original Quake 4 assets",
-        'username: "openD3 Releases"',
-        "open-source Quake 4 engine and game code",
-        "themuffinator/openD3/main/assets/img/avatar.png",
-    ):
-        reject(announcer, token, "Discord release announcer")
-
-    require(workflow, "vars.DISCORD_RELEASE_MENTIONS || ''", "Discord release workflow")
-    require(workflow, "the openD3 community channels", "Discord release workflow")
-    reject(workflow, "1425985498693898260", "Discord release workflow")
-    reject(workflow, "1509926146018513077", "Discord release workflow")
+    reject(common, f'"logs/{UPSTREAM_LOWER}_%Y%m%d_%H%M%S.log"', "automatic log naming")
+    reject(common, f'"{UPSTREAM} Warning"', "runtime warning title")
+    reject(common, f'"applies the selected {UPSTREAM} performance preset"', "console help")
 
 
 def validate_listen_server_helper() -> None:
     helper = read("tools/debug/start_listen_server_client.ps1")
     for token in (
-        '[string]$Map = "game/dmroadhouse"',
+        '[string]$Map = "game/mp/',  # a Doom 3 multiplayer map
         '[string]$BasePath = ""',
         "function New-openD3CommonArgs",
         '"openD3-client_x64.exe"',
@@ -76,7 +56,7 @@ def validate_listen_server_helper() -> None:
     ):
         require(helper, token, "listen-server helper")
 
-    for token in ("openD3-client", "baseod3", "q4base", "Steam\\steamapps", "[switch]$Fullscreen"):
+    for token in (f"{UPSTREAM}-client", UPSTREAM_GAMEDIR, "Steam\\steamapps", "[switch]$Fullscreen", *FOREIGN_TOKENS):
         reject(helper, token, "listen-server helper")
 
 
@@ -93,37 +73,38 @@ def validate_renderdoc_helper() -> None:
     ):
         require(helper, token, "RenderDoc helper")
 
-    for token in ("openD3-client", "baseod3", "q4base", "logs/opend3.log", "Steam\\steamapps"):
+    for token in (f"{UPSTREAM}-client", UPSTREAM_GAMEDIR, f"logs/{UPSTREAM_LOWER}.log", "Steam\\steamapps", *FOREIGN_TOKENS):
         reject(helper, token, "RenderDoc helper")
 
 
 def validate_linux_desktop_helper() -> None:
     helper = read("tools/linux/install_desktop_launcher.sh")
     for token in (
-        'OPEND3_INSTALL_ROOT:-${OPEND3_INSTALL_ROOT:-',
-        'OPEND3_BASEPATH:-${OPEND3_BASEPATH:-',
+        'OPEND3_INSTALL_ROOT:-',
+        'OPEND3_BASEPATH:-',
         "openD3-client_${arch}",
         "opend3.svg",
         "assets/icons/doom3.svg",
         "Name=openD3",
-        "Prey (2006)",
-        "Keywords=prey;idtech;fps;multiplayer;",
+        "Doom 3",
     ):
         require(helper, token, "Linux desktop helper")
 
     for token in (
-        "openD3-client_",
-        "Name=openD3",
+        f"{UPSTREAM}-client_",
+        f"Name={UPSTREAM}",
         "replacement for Quake 4",
         "q4base/",
         "assets/icons/quake4",
+        "Prey (2006)",
+        "Keywords=prey;",
+        "Prey basepath",
     ):
         reject(helper, token, "Linux desktop helper")
 
 
 def main() -> None:
     validate_common_runtime_copy()
-    validate_discord_release_copy()
     validate_listen_server_helper()
     validate_renderdoc_helper()
     validate_linux_desktop_helper()

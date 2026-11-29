@@ -44,6 +44,9 @@ public:
     bool original = false, streamed = false;
     bool IsStreamed() const { return streamed; }
     unsigned openalBuffer = 42;
+    // The factor the uploaded buffer repeats a short sample by (AL_SoundSample.h);
+    // RestartAt scales its sample offset by it.
+    int openalRepeat = 1;
     int playBegin = 0, playLength = 16, totalBufferSize = 32;
     List<Buffer> buffers;
     const char *name = "sample";

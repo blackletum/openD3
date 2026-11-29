@@ -360,6 +360,7 @@ public:
     void FixupParms(idWindow *) {}
 };
 void Script_Set(idWindow *, idList<idGSWinVar> *) {}
+void Script_Inc(idWindow *, idList<idGSWinVar> *) {}  // FixupParms treats "inc" as it does "set"
 void Script_SetLightColor(idWindow *, idList<idGSWinVar> *) {}
 '''
 

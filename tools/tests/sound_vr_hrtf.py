@@ -106,32 +106,18 @@ def main() -> int:
     require('s_openALHRTF.GetInteger()' not in hardware and 's_openALHRTF.GetInteger()' not in settings,
             'a reader bypasses Sound_RequestedHrtfMode')
     require(settings.count('Sound_RequestedHrtfMode()') == 5, 'the settings transaction lost a requested-mode read')
-    # the one-time move of an archived Auto
-    require('static const int OPEND3_AUDIO_DEFAULTS_MIGRATION_STEPS = 3;' in common, 'the audio migration has no HRTF step')
-    require(re.search(r'applied < 3 && cvarSystem->GetCVarInteger\( "s_openALHRTF" \) == 0 \) \{\s*common->Printf\( "Migrating legacy audio config: '
+    # the one-time move of an archived Auto: openD3's fourth step (its third restores
+    # Doom 3's full volume, Common_MigrateLegacyVolumePair)
+    require('static const int OPEND3_AUDIO_DEFAULTS_MIGRATION_STEPS = 4;' in common, 'the audio migration has no HRTF step')
+    require(re.search(r'applied < 4 && cvarSystem->GetCVarInteger\( "s_openALHRTF" \) == 0 \) \{\s*common->Printf\( "Migrating legacy audio config: '
                       r's_openALHRTF 0 -> 1[^\n]*\n\s*cvarSystem->SetCVarInteger\( "s_openALHRTF", 1, CVAR_ARCHIVE \);', common) is not None,
             'an archived automatic HRTF is not moved to off')
 
-    # the player's switch: Headset 3D Audio on the Virtual Reality tab, retained and stock, in every language
-    require('toggle("game_vrhrtf", "#str_233570", "vr_hrtf"),' in read('tools/ui/retained_game.py'), 'the Virtual Reality tab has no Headset 3D Audio row')
-    require('"game_vrhrtf": "#str_233571",' in read('tools/ui/retained_tooltips.py'), 'the Headset 3D Audio row has no tooltip')
-    require('{"vr_hrtf",{1}}' in read('src/ui/UserInterfaceRetained.cpp'), 'the Headset 3D Audio row may not set vr_hrtf')
-    stock = read('content/baseod3/pak0/guis/menu/settings/game.gui')
-    require(re.search(r'choiceDef set_game_vr_hrtf_value\s*\{[^}]*cvar\tvr_hrtf\b[^}]*choices\t"#str_200246"[^}]*values\t"0;1"', stock) is not None,
-            'the stock Game Options page has no Headset 3D Audio row')
-    for document in ('game.rui', 'game_awakening.rui'):
-        pak = 'pak3' if document.endswith('_awakening.rui') else 'pak0'   # pak3: the Awakening's pack
-        page = read(f'content/baseod3/{pak}/guis/menu/settings/{document}')
-        require('"game_vrhrtf"' in page and 'vr_hrtf' in page and '#str_233571' in page, f'{document} was not regenerated with the row')
-    for language in ('brazilian', 'czech', 'english', 'french', 'german', 'hungarian', 'italian', 'polish', 'russian', 'spanish',
-                     'turkish', 'ukrainian'):
-        table = read(f'content/baseod3/pak0/strings/{language}_opend3.lang')
-        for key in ('#str_233570', '#str_233571'):
-            found = re.search(r'^\t"%s"\t"([^"\n]+)"$' % key, table, re.M)
-            require(found is not None and len(found.group(1).strip()) > 3, f'{language} lacks {key}')
-        label = re.search(r'^\t"#str_233570"\t"([^"\n]+)"$', table, re.M)
-        # the page generator wraps labels only at spaces
-        require(label is not None and ' ' in label.group(1), f'{language}: the row label needs a space to wrap at')
+    # The retained interface may set vr_hrtf. Upstream's Headset 3D Audio row (its
+    # Virtual Reality tab, its stock Quake 4 game.gui, the Awakening's game_awakening.rui
+    # and their strings) is not in openD3: openD3's Game Options document is Doom 3's
+    # and has no VR rows, as no VR setting has a menu row (doom3-rebase.md open item 13).
+    require('{"vr_hrtf",{1}}' in read('src/ui/UserInterfaceRetained.cpp'), 'the retained interface may not set vr_hrtf')
 
     for failure in failures:
         print('FAILED:', failure)

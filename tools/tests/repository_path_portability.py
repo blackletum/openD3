@@ -14,15 +14,6 @@ PORTABLE_COMPONENT = re.compile(r"[A-Za-z0-9._+-]+")
 WINDOWS_RESERVED_STEMS = {"con", "prn", "aux", "nul"} | {f"com{n}" for n in range(1, 10)} | {f"lpt{n}" for n in range(1, 10)}
 
 
-def read(relative_path: str) -> str:
-    return (ROOT / relative_path).read_text(encoding="utf-8")
-
-
-def require(haystack: str, needle: str, context: str) -> None:
-    if needle not in haystack:
-        raise AssertionError(f"Missing {needle!r} in {context}")
-
-
 def tracked_paths() -> list[str]:
     output = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "-z"],
@@ -95,26 +86,12 @@ def validate_source_root_directories(paths: list[str]) -> None:
         raise AssertionError("Source directories must be lowercase words without separators: " + ", ".join(outliers))
 
 
-def validate_validation_coverage() -> None:
-    validator = read("tools/validation/opend3_validate.py")
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
-
-    for haystack, context in (
-        (validator, "validation runner"),
-        (push, "push verification workflow"),
-        (commit, "commit validation workflow"),
-    ):
-        require(haystack, "repository_path_portability.py", context)
-
-
 def main() -> None:
     paths = tracked_paths()
     validate_no_case_collisions(paths)
     validate_portable_components(paths)
     validate_lowercase_extensions(paths)
     validate_source_root_directories(paths)
-    validate_validation_coverage()
     print(f"repository_path_portability: ok ({len(paths)} tracked paths)")
 
 

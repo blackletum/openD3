@@ -158,63 +158,6 @@ def validate_environment_safety_policy() -> None:
         require(helper, token, "AppImage environment/path safety policy")
 
 
-def validate_release_workflow_policy() -> None:
-    workflow = read(".github/workflows/manual-release.yml")
-    for token in (
-        "Build and validate Linux AppImage",
-        "Validate Linux AppImage under Wayland and X11",
-        "Upload Linux AppImage",
-        "tools/build/package_linux_appimage.py",
-        "APPIMAGE_EXTRACT_AND_RUN=1",
-        "SOURCE_DATE_EPOCH",
-        "desktop-file-utils",
-        "https://github.com/AppImage/appimagetool/releases/download/1.9.1/",
-        "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/",
-        "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
-        "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158",
-        "c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d",
-        "620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff",
-        "opend3-${{ needs.metadata.outputs.version_tag }}-x86_64.AppImage",
-        "opend3-${{ needs.metadata.outputs.version_tag }}-preview-aarch64.AppImage",
-        "opend3-${{ needs.metadata.outputs.version_tag }}-aarch64.AppImage",
-        "--executable \"${{ steps.appimage.outputs.appimage_path }}\"",
-    ):
-        require(workflow, token, "manual release AppImage policy")
-
-    build_offset = workflow.index("- name: Build and validate Linux AppImage")
-    smoke_offset = workflow.index("- name: Validate Linux AppImage under Wayland and X11")
-    upload_offset = workflow.index("- name: Upload Linux AppImage")
-    release_offset = workflow.index("  release:")
-    if not build_offset < smoke_offset < upload_offset < release_offset:
-        raise AssertionError("AppImage must be built, runtime-tested, and uploaded before publication")
-
-    build_step = workflow[build_offset:smoke_offset]
-    for token in (
-        "sha256sum --check",
-        'runtime_offset="$("${appimagetool}" --appimage-offset)"',
-        "--runtime-file",
-        "--symbols-dir",
-        "--source-date-epoch",
-        "inputs.generate_linux_arm64_evidence_candidate == false",
-    ):
-        require(build_step, token, "AppImage build step")
-    if 'APPIMAGE_EXTRACT_AND_RUN=1 "${appimagetool}" --appimage-offset' in build_step:
-        raise AssertionError("runtime extraction must query the outer AppImage runtime")
-
-
-def validate_user_documentation() -> None:
-    for relative, tokens in {
-        "README.md": ("AppImage", "x86_64", "aarch64"),
-        "BUILDING.md": ("AppImage", "package_linux_appimage.py", "APPIMAGE_EXTRACT_AND_RUN=1"),
-        "docs/user/getting-started.md": (".AppImage", "chmod +x", "Prey (2006) assets"),
-        "assets/release/README.html": ("AppImage", "chmod +x", "Prey (2006) assets"),
-        "docs/dev/release-completion.md": ("AppImage", "Wayland", "X11"),
-    }.items():
-        text = read(relative)
-        for token in tokens:
-            require(text, token, f"AppImage documentation in {relative}")
-
-
 def validate_game_layer_runtime_paths() -> None:
     """User content or obsolete expansion modules never add an AppImage runtime dependency."""
     work = ROOT / ".tmp" / "opend3-appimage-policy" / "layer-paths"
@@ -236,8 +179,10 @@ def main() -> None:
         validate_tree_safety()
         validate_game_layer_runtime_paths()
         validate_environment_safety_policy()
-        validate_release_workflow_policy()
-        validate_user_documentation()
+        # Upstream also checked its manual-release workflow's AppImage lane and
+        # the AppImage user documentation. openD3 has neither: openQ4's GitHub
+        # workflows were removed (roadmap QA-01) and no Linux package has been
+        # released or documented (PLAT-01, PLAT-04).
     finally:
         shutil.rmtree(ROOT / ".tmp" / "opend3-appimage-policy", ignore_errors=True)
     print("linux_appimage_packaging: ok")

@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Execute production subtitle selection and bounded font-measured pagination."""
+"""Execute the engine's production subtitle cue selection and dialogue diagnostics.
+
+The engine collects caption cues (snd_emitter.cpp, GetSubtitles). Drawing and
+paginating them is game-side work: upstream's SubtitlePagingTest exercises
+src/game/gamesys/SubtitlePaging.h from its SDK-licensed game, which openD3's
+Doom 3 game does not have (roadmap GAME-09), so it is not built here.
+"""
 from pathlib import Path
 import os
 import subprocess
@@ -21,7 +27,7 @@ def main():
         'void idSoundWorldLocal::RememberSubtitleTail(', 'void idSoundWorldLocal::ForgetSubtitleTails(',
         'int idSoundWorldLocal::GetSubtitles(', 'void SoundDialogueVoices_f(')))
     compiler = os.environ.get('CXX', 'clang++')
-    for name in ('SoundSubtitlesTest', 'SubtitlePagingTest'):
+    for name in ('SoundSubtitlesTest',):
         exe = target / (name + ('.exe' if os.name == 'nt' else ''))
         subprocess.run([compiler, '-std=c++17', '-O2', '-I', str(ROOT), '-I', str(target),
                         str(ROOT / 'tools/tests/native' / (name + '.cpp')), '-o', str(exe)], check=True, cwd=ROOT)

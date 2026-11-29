@@ -110,11 +110,14 @@ struct Context {
     uint64_t uploadBatchSerial=1,uploadBatchCompletedSerial=0;
     int frameSlot=0,recordingSlot=0,swapInterval=1;
     bool strictSwapInterval=false; int strictSwapIntervalValue=0,strictSwapIntervalCvar=0;
+    // HDR display output (VK-08) stays off in these doubles: frames compose
+    // straight into the presented image
+    bool hdrOutput=false; VkImage compositionImages[2]{}; VkImageView compositionViews[2]{};
 } vkCtx;
 struct vkRing_t { void* mapped=nullptr; int cursor=0; VmaAllocation allocation=nullptr; bool overflowWarned=false; };
 struct Pipeline { VkPipeline pipeline{}; };
 struct Executor {
-    bool frameOpen=false,acquireWaitPending=false,displayColorMapped=false;
+    bool frameOpen=false,acquireWaitPending=false,displayColorMapped=false,frameHDROutput=false;
     bool acquireTimedOut=false; int acquireTimeoutFrame=0;
     int frameSlot=0; uint32_t swapImageIndex=0; VkCommandBuffer cmd=handle<VkCommandBuffer>(4);
     VkImage frameImage{}; VkImageView frameImageView{}; bool framePresentable=false,windowless=false;
@@ -145,6 +148,12 @@ static void RB_QueueVideoFrame(){}
 static void VK_StaticGeo_BeginFrame(int){}
 static bool VK_StaticGeo_Flush(){return true;}
 static void RB_QueueSavePreview(){}
+// HDR display output is not this double's business: the display state never
+// changes, no output pipeline is retired and no SDR frame is encoded
+static bool VK_Device_HDROutputChanged(){return false;}
+static bool VK_HDROutput_RetirePipeline(){return true;}
+static VkImage VK_HDROutput_Encode(){assert(!"the SDR doubles never encode HDR output");return vkExec.frameImage;}
+static void VK_HDROutput_FinishCapture(int){}
 bool VK_Device_RecoverSurface();
 static bool CreateVulkanSurface(void*,unsigned long long* surface){
     assert(!onRenderThread);calls.emplace_back("recover-surface");++recoverCalls;*surface=31;return recoverOkay;
@@ -523,7 +532,9 @@ def main():
         text = path.read_text(encoding="utf-8", errors="replace")
         for call in text.split("vkAcquireNextImageKHR(")[1:]:
             assert "UINT64_MAX" not in call.split(";", 1)[0], f"unbounded swapchain acquisition in {path.name}"
-    create = method(device, "static bool VK_Device_CreateSwapchain( void )")
+    # VK_Device_CreateSwapchain retries an HDR swapchain the device refuses
+    # as SDR; one attempt, with the interval policy, is CreateSwapchainOnce
+    create = method(device, "static bool VK_Device_CreateSwapchainOnce( void )")
     assert create.index("VK_Device_RequestedSwapInterval()") < create.index("VK_Device_SelectPresentMode(")
     assert "R_IsRecoverableRendererRestart() || vkCtx.strictSwapInterval" in create
     # The double above mirrors this fallback; keep them in step.

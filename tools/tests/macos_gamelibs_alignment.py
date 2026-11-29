@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Static checks for Phase 8 macOS GameLibs alignment."""
+"""Static checks for the in-tree game modules' macOS and engine-interface alignment.
+
+Upstream's Phase 8 test also pinned the companion GameLibs pins in its GitHub
+workflows, its macOS sign-off provenance tooling and fixture, its plans and
+release notes. openD3's game library is in-tree (src/game and src/d3xp) and it
+has neither the workflows (roadmap QA-01) nor the macOS sign-off lane
+(PLAT-02), so those checks are not kept.
+"""
 
 from __future__ import annotations
 
-import hashlib
-import os
-import re
-import subprocess
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)).resolve()
 
 # Engine-interface headers that openD3-game carries as copies. The engine is
 # authoritative: any content drift changes the effective virtual layouts the
@@ -59,13 +61,6 @@ def read(relative_path: str) -> str:
     return (ROOT / relative_path).read_text(encoding="utf-8")
 
 
-def read_game_libs(relative_path: str) -> str:
-    path = GAME_LIBS_ROOT / relative_path
-    if not path.is_file():
-        raise AssertionError(f"openD3-game file not found: {path}")
-    return path.read_text(encoding="utf-8")
-
-
 def require(haystack: str, needle: str, context: str) -> None:
     if needle not in haystack:
         raise AssertionError(f"Missing {needle!r} in {context}")
@@ -76,18 +71,11 @@ def reject(haystack: str, needle: str, context: str) -> None:
         raise AssertionError(f"Unexpected {needle!r} in {context}")
 
 
-def normalized_content_hash(path: Path) -> str:
-    # Normalize line endings so checkout-time autocrlf differences between the
-    # two repositories do not mask or fake drift; everything else must match.
-    data = path.read_bytes().replace(b"\r\n", b"\n")
-    return hashlib.sha256(data).hexdigest()
-
-
 def validate_engine_interface_header_parity() -> None:
     # There is one engine interface. Games must never acquire stale copies.
     for relative_path in ENGINE_INTERFACE_HEADERS:
         assert (ROOT / relative_path).is_file(), relative_path
-    for tree in ('game',):
+    for tree in ('game', 'd3xp'):
         assert not (ROOT / 'src' / tree / 'framework').exists()
     meson=read('meson.build')
     require(meson,"src_include_dir = include_directories('src')",'shared canonical engine interface')
@@ -96,19 +84,9 @@ def validate_engine_interface_header_parity() -> None:
     reject(meson,'game_idlib_mp_include_dirs','retired MP interface includes')
 
 
-def validate_companion_ci_revision() -> None:
-    for name in ('commit-validation.yml','push-verification.yml','linux-arm64-cross.yml',
-                 'macos-debug.yml','macos-sanitizer.yml','manual-release.yml','macos-universal2-candidate.yml'):
-        source=read(f'.github/workflows/{name}')
-        reject(source,'OPEND3_GAMELIBS_SHA','retired companion pin')
-        reject(source,'openD3-game.git','retired companion fetch')
-        assert not re.search(r'^      opend3_game_ref:\s*$',source,re.MULTILINE), 'retired companion revision input'
-        require(source,'actions/checkout@','canonical source checkout')
-
-
 def validate_companion_boundary() -> None:
     meson=read('meson.build')
-    for tree in ('game',):
+    for tree in ('game', 'd3xp'):
         assert (ROOT / 'src' / tree / 'Game_local.h').is_file()
     require(meson,'game_libs_repo_root = meson.project_source_root()','in-tree source ownership')
     reject(meson,'stage_gamelibs.py','direct compiler inputs')
@@ -127,8 +105,6 @@ def validate_companion_macos_contract() -> None:
     for token in ("name_suffix: 'dylib'",
                   "'-Wl,-install_name,@loader_path/' + game_binary_name + '.dylib'"):
         require(modules,token,'in-tree macOS module install name')
-    require(read('.github/workflows/commit-validation.yml'),'macos-15','in-tree macOS CI coverage')
-    require(read('.github/workflows/push-verification.yml'),'macos-15-intel','in-tree macOS Intel CI coverage')
     validator=read('tools/validation/opend3_validate.py')
     require(validator,'lipo','staged Mach-O architecture validation')
     require(read('tools/build/package_nightly.py'),'macos_otool_install_name','packaged Mach-O install name validation')
@@ -167,9 +143,13 @@ def validate_game_module_symbol_discipline() -> None:
         reject(engine_meson, token, "retired multiplayer-flavoured game idlib")
 
     reject(module_meson, "game_idlib_library_mp", "retired multiplayer-flavoured game idlib")
+    # openD3 has two game modules, game and game-d3xp; each links its own game
+    # idlib archive, built with its tree's defines.
     if module_meson.count("link_with: game_idlib_library,") != 3:
         raise AssertionError("every game module target (Windows, darwin, other) must link the game idlib archive")
-    if module_meson.count("gnu_symbol_visibility: 'hidden',") != 2:
+    if module_meson.count("link_with: game_idlib_library_d3xp,") != 3:
+        raise AssertionError("every game-d3xp module target (Windows, darwin, other) must link the d3xp game idlib archive")
+    if module_meson.count("gnu_symbol_visibility: 'hidden',") != 4:
         raise AssertionError("darwin and linux game modules must both hide non-exported symbols")
 
     # The engine and the game module share compiler flags and support code.
@@ -198,134 +178,17 @@ def validate_build_string_contract() -> None:
         require(sys_public, token, "macOS architecture-specific build string contract")
 
 
-def validate_metadata_contract() -> None:
-    packager = read("tools/build/package_nightly.py")
-    collector = read("tools/macos/collect_macos_support_info.sh")
-    signoff = read("tools/macos/guest/opend3-macos-sync-build-test.sh")
-    validator = read("tools/macos/validate_signoff_archive.py")
-    signoff_fixture = read("tools/tests/macos_signoff_archive.py")
-
-    for token in (
-        "VERSION_REPOSITORY_METADATA_KEYS",
-        "GAMELIBS_STAGE_MANIFEST_NAME",
-        "collect_package_repository_metadata",
-        "read_staged_repository_metadata",
-        "opend3_commit",
-        "opend3_dirty",
-        "opend3_game_commit",
-        "opend3_game_dirty",
-        "repository_metadata=repository_metadata",
-    ):
-        require(packager, token, "macOS package VERSION metadata contract")
-
-    for token in (
-        "package/build-metadata.txt",
-        "package/app-VERSION.txt",
-        "opend3_commit",
-        "opend3_game_commit",
-        "game_*.dylib",
-    ):
-        require(collector, token, "macOS support collector build metadata contract")
-
-    for token in (
-        "git_commit_or_unavailable",
-        "git_dirty_or_unavailable",
-        "- openD3 commit:",
-        "- openD3 dirty:",
-        "- \\`openD3-game\\` commit:",
-        "- \\`openD3-game\\` dirty:",
-    ):
-        require(signoff, token, "macOS signoff provenance contract")
-
-    for token in (
-        "- openD3 commit:",
-        "- openD3 dirty:",
-        "- `openD3-game` commit:",
-        "- `openD3-game` dirty:",
-    ):
-        require(validator, token, "macOS signoff archive provenance validator")
-        require(signoff_fixture, token, "macOS signoff archive test fixture")
-
-
-def validate_phase8_docs() -> None:
-    plan = read("docs/dev/archive/2026-10-18/plans/2026-06-30-apple-support-no-macos-access.md")
-    compatibility_plan = read("docs/dev/archive/2026-10-18/plan/2026-06-30-macos-compatibility-support.md")
-    release_completion = read("docs/dev/release-completion.md")
-    release_notes = read("docs/dev/releases/v0.6.5.md")
-    support_data = read("docs/user/macos-support-data.md")
-    signoff_evidence = read("docs/dev/macos-signoff-evidence.md")
-
-    for token in (
-        "## Phase 8: Align `openD3-game`",
-        "Phase 8 implementation status",
-        "[x] Keep `openD3-game` Darwin/Clang support",
-        "[x] Add or keep static tests for `.dylib` names",
-        "[x] Add or keep static tests for `@loader_path/<module>.dylib` install names",
-        "[x] Make build strings report the actual macOS architecture",
-        "[x] Add ABI/static checks for ARM64-sensitive game allocations",
-        "[x] Record both openD3 and `openD3-game` commits",
-    ):
-        require(plan, token, "Phase 8 plan checklist")
-
-    for token in (
-        "Experimental macOS GameLibs alignment",
-        "openD3 and `openD3-game` commits",
-        "ARM64-sensitive allocation",
-    ):
-        require(release_completion, token, "release completion notes")
-        require(release_notes, token, "curated release notes")
-
-    for token in (
-        "package/build-metadata.txt",
-        "opend3_commit",
-        "opend3_game_commit",
-    ):
-        require(support_data, token, "macOS support data guide")
-
-    require(signoff_evidence, "openD3 commit and game-source inventory", "macOS signoff evidence index")
-    require(signoff_evidence, "both commit fields to the same openD3 SHA", "macOS signoff evidence index")
-
-    for token in (
-        "[x] Keep openD3 staged builds as the release source of truth for game-module validation.",
-        "[x] Add a cross-repo validation note to the macOS evidence index",
-        "[x] Verify `@loader_path/game-*.dylib` install names in release validation",
-        "[x] Add `../openD3-game` macOS x86_64 CI for the experimental Intel corridor.",
-        "[x] Keep `openD3-game` README support claims aligned with openD3 platform support docs.",
-        "[x] Add a small scripted check in openD3",
-    ):
-        require(compatibility_plan, token, "MAC-007 compatibility-plan status")
-
-
 def validate_wiring() -> None:
     validator = read("tools/validation/opend3_validate.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
-    macos_debug = read(".github/workflows/macos-debug.yml")
-    companion_workflow = read_game_libs(".github/workflows/commit-validation.yml")
-
     require(validator, "macos_gamelibs_alignment.py", "local openD3 validation wiring")
-
-    for workflow, context in (
-        (commit, "openD3 commit validation workflow"),
-        (push, "openD3 push verification workflow"),
-    ):
-        require(workflow, "tools/tests/macos_gamelibs_alignment.py", context)
-        if workflow.count("tools/tests/macos_gamelibs_alignment.py") < 2:
-            raise AssertionError(f"{context} should compile and run macos_gamelibs_alignment.py")
-
-    require(macos_debug, "python tools/tests/macos_gamelibs_alignment.py", "macOS debug static guards")
-    require(companion_workflow, "tools/tests/game_class_allocator_alignment.py", "in-tree game ABI workflow wiring")
 
 
 def main() -> None:
     validate_engine_interface_header_parity()
-    validate_companion_ci_revision()
     validate_companion_boundary()
     validate_companion_macos_contract()
     validate_game_module_symbol_discipline()
     validate_build_string_contract()
-    validate_metadata_contract()
-    validate_phase8_docs()
     validate_wiring()
     print("macos_gamelibs_alignment: ok")
 

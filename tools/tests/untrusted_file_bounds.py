@@ -3,8 +3,13 @@
 
 Each check names the property a loader or handler has to keep: a count,
 index or size taken from a file is held to the table it is used with before
-anything is written through it. The properties were found missing in the
+anything is written through it. The properties were found missing in upstream's
 audit of 10 November 2026; the comment beside each says what went wrong.
+
+These are the engine's loaders. Upstream's audit also fixed its own game library
+(the md5anim frame table, script error formats, float modulo, frame commands,
+actor save order, the restored local client); Doom 3's game trees are id's
+code and are not checked here.
 """
 
 from __future__ import annotations
@@ -75,17 +80,7 @@ def function_body(source: str, signature: str, context: str) -> str:
     raise AssertionError(f"Unbalanced body for {signature!r} in {context}")
 
 
-def validate_animation_and_models() -> None:
-    for tree in ("src/game",):
-        # numAnimatedComponents * numFrames was taken in int and sized the frame table.
-        anim = function_body(read(f"{tree}/anim/Anim.cpp"), "bool idMD5Anim::LoadAnim(", f"{tree} md5anim loader")
-        require_before(
-            anim,
-            "static_cast<long long>( numAnimatedComponents ) * numFrames > 0x7fffffff",
-            "componentFrames.SetNum( numAnimatedComponents * numFrames )",
-            f"{tree} md5anim frame table size",
-        )
-
+def validate_models() -> None:
     md5 = read("src/renderer/Model_md5.cpp")
     # Vertices share weights, so their total is not bounded by the weight count.
     mesh = function_body(md5, "void idMD5Mesh::ParseMesh(", "md5mesh parser")
@@ -138,7 +133,11 @@ def validate_images() -> None:
     assert body.count("if (pic && *pic) {") == 5 and "if (pic) {" not in body, "image operations skip a failed inner program"
 
     # A NaN index failed both range tests of a clamped table.
-    table = function_body(read("src/framework/DeclTable.cpp"), "float idDeclTable::TableLookup(", "table lookup")
+    # TableLookup forwards to the inline lookup in declTable.h.
+    require(function_body(read("src/framework/DeclTable.cpp"), "float idDeclTable::TableLookup(", "table lookup"),
+            "return TableLookupInline( index );", "table lookup")
+    table = function_body(read("src/framework/declTable.h"), "ID_INLINE float idDeclTable::TableLookupInline(",
+                          "inline table lookup")
     require(table, "} else if ( !( index > 0 ) ) {", "clamped table lookup with a NaN index")
 
 
@@ -165,56 +164,10 @@ def validate_maps() -> None:
                    "map patch size")
 
 
-def validate_scripts_and_saves() -> None:
-    for tree in ("src/game",):
-        thread = read(f"{tree}/script/Script_Thread.cpp")
-        # A "ss" event passes C strings; this took idStr references.
-        require(thread, "void idThread::Event_StrFind( const char *sourceStr, const char *subStr ) {", f"{tree} strFind signature")
-        require(read(f"{tree}/script/Script_Thread.h"), "Event_StrFind( const char *sourceStr, const char *subStr );",
-                f"{tree} strFind declaration")
-        # Already formatted text was passed on as a format.
-        require(thread, 'interpreter.Error( "%s", text );', f"{tree} script error text")
-        require(thread, 'interpreter.Warning( "%s", text );', f"{tree} script warning text")
-        reject(thread, "interpreter.Error( text );", f"{tree} script error as a format")
-
-        # The float was tested for zero, the truncated integer divided.
-        interpreter = read(f"{tree}/script/Script_Interpreter.cpp")
-        for opcode, operand in (("case OP_MOD_F:", "*var_b.floatPtr"), ("case OP_UMOD_F:", "*var_a.floatPtr")):
-            block = interpreter[interpreter.index(opcode) :]
-            block = block[: block.index("break;")]
-            require(block, f"const int divisor = static_cast<int>( {operand} );", f"{tree} {opcode} integer divisor")
-            require(block, "if ( divisor == 0 ) {", f"{tree} {opcode} zero divisor")
-            require(block, "} else if ( divisor == -1 ) {", f"{tree} {opcode} minus one divisor")
-
-        blend = read(f"{tree}/anim/Anim_Blend.cpp")
-        # Four frame commands parsed without their argument and played through NULL.
-        commands = blend[blend.index('} else if ( token == "speak" )  {') : blend.index("// RAVEN END", blend.index('token == "attachment_show"'))]
-        assert commands.count('return "Unexpected end of line";') == 4, f"{tree} frame commands require their argument"
-        # Raven's joint helpers took INVALID_JOINT.
-        for signature in (
-            "void idAnimator::AimJointAt (",
-            "void idAnimator::SetJointAngularVelocity (",
-            "idAngles idAnimator::GetJointAngularVelocity (",
-            "void idAnimator::ClearJointAngularVelocity (",
-        ):
-            helper = function_body(blend, signature, f"{tree} {signature}")
-            require_before(helper, "( jointnum < 0 ) || ( jointnum >= numJoints )", "FindJointMod ( jointnum )",
-                           f"{tree} {signature} joint range")
-
-        # Save and Restore disagreed on the order of two fields.
-        actor = read(f"{tree}/Actor.cpp")
-        require_before(actor, "savefile->WriteInt( lightningNextTime );", "savefile->WriteInt( lightningEffects );", f"{tree} actor save order")
-        require_before(actor, "savefile->ReadInt( lightningNextTime );", "savefile->ReadInt( lightningEffects );", f"{tree} actor restore order")
-
-        local = read(f"{tree}/Game_local.cpp")
-        require(local, "if ( localClientNum < -1 || localClientNum >= MAX_CLIENTS ) {", f"{tree} restored local client range")
-
-
 def main() -> None:
-    validate_animation_and_models()
+    validate_models()
     validate_images()
     validate_maps()
-    validate_scripts_and_saves()
     print("untrusted_file_bounds: ok")
 
 

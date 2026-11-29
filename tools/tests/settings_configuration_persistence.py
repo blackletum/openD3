@@ -151,6 +151,7 @@ struct Session {int cdWrites=0;void WriteCDKey(){++cdWrites;}} sessionObject,*se
 struct Arena {bool pending=false;bool NeedsCleanup()const{return pending;}} arenaCampaign;
 static bool com_fullyInitialized=true;
 #define CONFIG_FILE "openD3Config.cfg"
+#define OPEND3_GAMEDIR "baseod3"  // licensee.h: the configuration directory under the save root
 class idCommonLocal {
 public:
     int messages=0;

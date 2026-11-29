@@ -420,7 +420,6 @@ def validate_vulkan_consumer() -> None:
 def validate_control_and_evidence() -> None:
     init = read("src/renderer/RenderSystem_init.cpp")
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
-    benchmark = read("tools/tests/renderer_gameplay_benchmark.py")
     baseline = read("tools/validation/stock_asset_baseline.py")
     baseline_contract = read("tools/tests/stock_asset_baseline.py")
     validation_matrix = read("tools/tests/renderer_validation_matrix.py")
@@ -440,12 +439,7 @@ def validate_control_and_evidence() -> None:
         '{ "r_rendererSharedInWorldGui", &r_rendererSharedInWorldGui, 0 }',
         "in-world GUI rollback report",
     )
-    require(benchmark, 'append_set(args, "r_rendererSharedGui", "0")', "benchmark isolation")
-    require(
-        benchmark,
-        'append_set(args, "r_rendererSharedInWorldGui", "0")',
-        "in-world GUI benchmark isolation",
-    )
+    # the gameplay benchmark runs Prey maps and is retired: no isolation check
     require(baseline, 'add_set(args, "r_rendererSharedGui", 0)', "stock baseline isolation")
     require(
         baseline,
@@ -466,17 +460,9 @@ def validate_control_and_evidence() -> None:
 
 def validate_ci_registration() -> None:
     validator = read("tools/validation/opend3_validate.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
     if validator.count("renderer_classic_gui_domain.py") != 1:
         raise AssertionError("Local validation must register this test exactly once")
-    for workflow, context in (
-        (commit, "commit validation workflow"),
-        (push, "push verification workflow"),
-    ):
-        if workflow.count(TEST_PATH) != 2:
-            raise AssertionError(f"{context} must compile and directly run {TEST_PATH}")
-        require(workflow, f"python {TEST_PATH}", context)
+    # openD3 has no GitHub workflows; the validation runner is the registry
 
 
 def main() -> None:

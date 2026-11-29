@@ -99,14 +99,9 @@ def main() -> None:
     vk_shadow = read("src/renderer/Vulkan/vk_ShadowMap.cpp")
     vk_shadow_h = read("src/renderer/Vulkan/vk_ShadowMap.h")
     vk_executor = read("src/renderer/Vulkan/vk_GuiExecutor.cpp")
-    benchmark = read("tools/tests/renderer_gameplay_benchmark.py")
     baseline = read("tools/validation/stock_asset_baseline.py")
     matrix = read("tools/tests/renderer_validation_matrix.py")
     validation = read("tools/validation/opend3_validate.py")
-    commit_ci = read(".github/workflows/commit-validation.yml")
-    push_ci = read(".github/workflows/push-verification.yml")
-    roadmap = read("docs/dev/archive/2026-10-18/idtech5-modernization-roadmap.md")
-    domain_doc = read("docs/dev/classic-interaction-domain-modernization.md")
 
     for symbol in (
         "classicInteractionDomainView_t",
@@ -1776,109 +1771,20 @@ def main() -> None:
         "Vulkan checkpointed receiver geometry preparation",
     )
 
-    require(benchmark, 'append_set(args, "r_rendererSharedWorldInteraction", "0")', "benchmark launch isolation")
-    require(benchmark, '"r_rendererSharedWorldInteraction 0"', "benchmark script isolation")
-    require(benchmark, '"interaction": {', "controlled interaction runtime profile")
-    require(benchmark, '"setviewpos 0 -192 96 20 90 0"', "controlled interaction camera")
-    require(
-        benchmark,
-        '"testModel models/mapobjects/strogg/crates/crate1_small.lwo"',
-        "controlled stock interaction caster",
-    )
-    require(
-        benchmark,
-        "spawn func_static model models/mapobjects/strogg/crates/crate1_medium.lwo origin \"-90 -70 -5.7\"",
-        "controlled stock interaction shadow receiver",
-    )
-    require(
-        benchmark,
-        "testPointLight 300 origin \"96 -128 0\"",
-        "controlled side point shadow light",
-    )
-    require(benchmark, '"testLight"', "controlled stock projected shadow light")
-    for preset in (
-        '"unshadowed": {',
-        '"stencil": {',
-        '"mapped": {',
-        '"csm": {',
-        '"mixed": {',
-        '"map-budget-fallback": {',
-    ):
-        require(benchmark, preset, "controlled interaction shadow preset")
-    for runtime_target in (
-        '"interaction-shadow-stock": {',
-        '"interactionShadowTarget": "dynamic"',
-        '"interactionShadowTarget": "perforated"',
-        '"interactionShadowTarget": "hybrid"',
-        '"interactionShadowTarget": "fallback"',
-        '"sharedInteractionMaps"',
-        'def shared_interaction_map_records(',
-        '"shared interaction per-map reconciliation="',
-        '"shared interaction dynamic caster feature missing="',
-        '"shared interaction perforated caster feature missing="',
-        '"shared interaction same-light hybrid="',
-        "atomic fallback=",
-    ):
-        require(benchmark, runtime_target, "complete interaction-shadow runtime gate")
-    require(
-        benchmark,
-        "def compare_screenshot_difference_if_requested(",
-        "visible shadow image-difference gate",
-    )
-    require(
-        benchmark,
-        '"--difference-reference-dir"',
-        "shadow-off engine-TGA reference option",
-    )
-    require(benchmark, '"sharedInteraction": extract_last_line', "runtime ownership diagnostics")
+    # the gameplay benchmark runs Prey maps and is retired, and its interaction
+    # profile placed Quake 4's strogg crates on maps/tools/mv2: its checks are gone
     require(
         init,
         "features=%d+%d+%d+%d",
         "per-map static/dynamic/alpha/translucent diagnostics",
     )
-    require(benchmark, "def interaction_expectation(", "runtime ownership expectation")
-    require(benchmark, "def evaluate_shared_interaction_evidence(", "runtime ownership evidence gate")
-    require(
-        benchmark,
-        'match = re.match(r"^\\s*([+-]?\\d+)", value)',
-        "engine-compatible boolean expectation parsing",
-    )
-    require(
-        benchmark,
-        'for backend_name in ("GL", "VK"):',
-        "disabled runtime zero-coverage gate",
-    )
-    require(
-        benchmark,
-        '"shared interaction primitive reconciliation="',
-        "owned runtime primitive reconciliation gate",
-    )
-    require(
-        benchmark,
-        '"shared interaction rollback {name}="',
-        "fallback runtime zero-draw gate",
-    )
-    require(
-        benchmark,
-        '"shared interaction complete-view fallback="',
-        "fallback runtime complete-view coverage gate",
-    )
     require(baseline, 'add_set(args, "r_rendererSharedWorldInteraction", 0)', "stock baseline isolation")
     require(matrix, "+rendererClassicInteractionDomainSelfTest", "safe startup self-test")
-    require(matrix, '"id": "sp-mv2-interaction"', "safe/manual interaction case")
+    # the matrix's sp-mv2-interaction case ran Quake 4's maps/tools/mv2
 
     test_path = "tools/tests/renderer_classic_interaction_domain.py"
     require(validation, '"renderer_classic_interaction_domain.py"', "local validation registration")
-    require(commit_ci, test_path, "commit CI registration")
-    require(push_ci, test_path, "push CI registration")
-    require(roadmap, "Milestone D scoped implementation is complete.", "roadmap delivery status")
-    require(roadmap, "Milestone E temporal", "roadmap implemented successor")
-    require(roadmap, "Milestone F now has a guarded", "roadmap next target")
-    require(domain_doc, "shadow-coupled interaction ownership", "completed shadow domain")
-    require(domain_doc, "translucent moment-map casters", "intentional shadow fallback")
-    require(domain_doc, "features=static+dynamic+alpha+translucent", "mapped feature diagnostics")
-    require(domain_doc, "whole-view fallback", "domain documentation")
-    require(domain_doc, "original openD3 work", "source provenance statement")
+    # openD3 has no GitHub workflows, nor upstream's roadmap and domain document
 
     print("renderer_classic_interaction_domain: ok")
 

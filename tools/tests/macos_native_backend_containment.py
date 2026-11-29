@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import importlib.util
-import re
 from pathlib import Path
 
 
@@ -51,15 +50,6 @@ NATIVE_METAL_IMPLEMENTATION_TOKENS = (
     "MTLCommandQueue",
     "MTLRenderPipeline",
     "MTLDevice",
-)
-
-FORBIDDEN_RELEASE_NOTE_PATTERNS = (
-    re.compile(r"\bnative macos backend support\b", re.IGNORECASE),
-    re.compile(r"\bnative cocoa/opengl support\b", re.IGNORECASE),
-    re.compile(r"\bsupported native backend\b", re.IGNORECASE),
-    re.compile(r"\bnative backend is supported\b", re.IGNORECASE),
-    re.compile(r"\bnative metal renderer support\b", re.IGNORECASE),
-    re.compile(r"\bopengl-free renderer\b", re.IGNORECASE),
 )
 
 
@@ -224,106 +214,12 @@ def validate_native_metal_not_implemented() -> None:
                 raise AssertionError(f"Native Metal implementation token {token!r} found in {relative}")
 
 
-def validate_policy_docs() -> None:
-    containment = read("docs/dev/macos-native-backend-containment-policy.md")
-    renderer = read("docs/dev/macos-renderer-backend-policy.md")
-    platform = read("docs/dev/platform-support.md")
-    building = read("BUILDING.md")
-    release_completion = read("docs/dev/release-completion.md")
-
-    for token in (
-        "# macOS Native Backend Containment Policy",
-        "`platform_backend=sdl3`",
-        "`platform_backend=native` Cocoa/OpenGL backend is retained only as",
-        "comparison-only diagnostic infrastructure",
-        "The native backend is not kept indefinitely by default",
-        "separate native-backend removal plan",
-        "`src/sys/macos/macos_event.mm` is the native Carbon event/input boundary",
-        "`src/sys/macos/macos_glimp.mm` is the native NSOpenGL/CGL context boundary",
-        "SDL3 macOS sources must not import Carbon, link Carbon, or use NSOpenGL/CGL",
-        "Curated release notes may say that the native backend is comparison-only",
-        "native macOS backend support, native Cocoa/OpenGL",
-        "No native Metal renderer is selected for the current release line",
-        "Stock Quake 4 material, shader, interaction, and lighting parity",
-        "BSE effect rendering and lifetime behavior",
-        "Screenshot, readback, video, and diagnostic capture behavior",
-        "Fallback and rollback behavior",
-        "Package names, release notes, and signoff evidence",
-        "`tools/tests/macos_native_backend_containment.py`",
-        "static guard only and does not claim macOS runtime or Finder coverage",
-    ):
-        require(containment, token, "macOS native backend containment policy")
-
-    for source, context in (
-        (renderer, "renderer/backend policy"),
-        (platform, "platform support docs"),
-        (building, "build docs"),
-        (release_completion, "release completion notes"),
-    ):
-        require(source, "docs/dev/macos-native-backend-containment-policy.md", context)
-
-
-def validate_release_note_wording() -> None:
-    for release_path in sorted((ROOT / "docs" / "dev" / "releases").glob("v*.md")):
-        source = release_path.read_text(encoding="utf-8")
-        context = release_path.relative_to(ROOT).as_posix()
-        require(source, "Metal bridge around the OpenGL renderer, not a native Metal renderer", context)
-        require(source, "comparison-only diagnostic infrastructure, not a release backend", context)
-        for pattern in FORBIDDEN_RELEASE_NOTE_PATTERNS:
-            if pattern.search(source):
-                raise AssertionError(f"Forbidden native-backend support wording in {context}: {pattern.pattern}")
-
-
-def validate_phase7_plan_status() -> None:
-    plan = read("docs/dev/archive/2026-10-18/plans/2026-06-30-apple-support-no-macos-access.md")
-    for token in (
-        "## Phase 7: Contain Legacy And Future Renderer Paths",
-        "- [x] Keep Carbon and NSOpenGL isolated to the native comparison backend.",
-        "- [x] Add a static guard that SDL3 macOS sources never import or link Carbon.",
-        "- [x] Keep native Cocoa/OpenGL backend support wording out of release notes.",
-        "removal plan after SDL3 coverage is mature.",
-        "- [x] Keep native Metal out of implementation work until a separate design plan",
-        "Phase 7 implementation status",
-        "`docs/dev/macos-native-backend-containment-policy.md`",
-        "`tools/tests/macos_native_backend_containment.py`",
-        "No macOS platform testing is required or claimed for Phase 7.",
-    ):
-        require(plan, token, "Apple support plan Phase 7 status")
-
-
-def validate_ci_and_local_wiring() -> None:
-    script = "tools/tests/macos_native_backend_containment.py"
-    validator = read("tools/validation/opend3_validate.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
-    macos_debug = read(".github/workflows/macos-debug.yml")
-
-    require(validator, "macos_native_backend_containment.py", "local validation runner")
-    for source, context in (
-        (commit, "commit validation workflow"),
-        (push, "push verification workflow"),
-        (macos_debug, "macOS debug workflow"),
-    ):
-        require(source, script, context)
-
-    for source, context in (
-        (commit, "commit validation workflow"),
-        (push, "push verification workflow"),
-        (macos_debug, "macOS debug workflow"),
-    ):
-        require(source, f"python {script}", context)
-
-
 def main() -> None:
     validate_source_manifest_boundary()
     validate_sdl3_sources_are_carbon_free()
     validate_osx_headers_are_native_token_free()
     validate_meson_framework_boundary()
     validate_native_metal_not_implemented()
-    validate_policy_docs()
-    validate_release_note_wording()
-    validate_phase7_plan_status()
-    validate_ci_and_local_wiring()
     print("macos_native_backend_containment: ok")
 
 

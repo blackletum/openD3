@@ -140,11 +140,10 @@ def validate_controls_and_evidence() -> None:
     local = read("src/renderer/tr_local.h")
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
     matrix = read("tools/tests/renderer_validation_matrix.py")
-    benchmark = read("tools/tests/renderer_gameplay_benchmark.py")
     baseline = read("tools/validation/stock_asset_baseline.py")
     registry = read("tools/validation/opend3_validate.py")
-    roadmap = read("docs/dev/archive/2026-10-18/idtech5-modernization-roadmap.md")
-    domain_doc = read("docs/dev/classic-special-frame-domain-modernization.md")
+    # openD3 does not carry upstream's modernization roadmap or the domain
+    # document, and the gameplay benchmark (Prey maps) is retired
 
     require(init, 'r_rendererSharedSpecialFrame( "r_rendererSharedSpecialFrame", "0"', "default-off cvar")
     require(init, 'cmdSystem->AddCommand( "rendererClassicSpecialFrameDomainSelfTest"', "native self-test")
@@ -153,24 +152,11 @@ def validate_controls_and_evidence() -> None:
     require(bootstrap, '{ "r_rendererSharedSpecialFrame", &r_rendererSharedSpecialFrame, 0 }', "default safety")
     for source, context in (
         (matrix, "safe renderer matrix"),
-        (benchmark, "benchmark isolation"),
         (baseline, "stock-baseline isolation"),
     ):
         require(source, "r_rendererSharedSpecialFrame", context)
     require(matrix, "+rendererClassicSpecialFrameDomainSelfTest", "safe native self-test")
     require(registry, '"renderer_classic_special_frame_domain.py"', "validation registry")
-    require(roadmap, "Milestone D scoped implementation is complete.", "advanced roadmap status")
-    require(roadmap, "Milestone E temporal", "advanced roadmap status")
-    require(roadmap, "Milestone F now has a guarded", "advanced roadmap target")
-    for token in (
-        "session stream",
-        "portal-sky",
-        "RC_DRAW_SPECIAL_EFFECTS",
-        "r_rendererSharedSpecialFrame 1",
-        "classic fallback",
-        "engine-written",
-    ):
-        require(domain_doc, token, "domain documentation")
 
 
 def main() -> int:

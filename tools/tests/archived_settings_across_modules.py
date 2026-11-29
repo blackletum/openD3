@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Pin how saved settings survive the game module that is not loaded (REL-01, 23 November 2026).
 
-openD3 loads one game module at a time. A config's settings for the other one
-(multiplayer HUD options, field of view, bot and server settings while game_sp
-runs) exist only as console cvars created by the config's ``seta`` lines until
-that module registers them. The 0.16.0 candidate's clean-install and upgrade
-runs (release_profile_runtime.py) showed three defects, also in 0.15.0:
+The engine loads one game module at a time (openD3: game or game-d3xp), and the
+configs run before it loads. A config's settings that no loaded module has
+declared yet exist only as console cvars created by the config's ``seta`` lines
+until a module registers them. Upstream's 0.16.0 candidate's clean-install and
+upgrade runs showed three defects, also in 0.15.0 (the third is checked here on
+the engine's main menu only; Doom 3's game has no menu model resolver of its own):
 
 * ``seta`` never archived such a cvar (id's "enable this for ship" FIXME), so
   the next config write dropped every one of them.
@@ -77,7 +78,8 @@ def main() -> int:
         else code(common)
     declare = init.find("Session_DeclareMultiplayerMenuGameCVars();")
     exec_default = init.find('"exec default.cfg\\n"')
-    exec_config = init.find('"exec " CONFIG_FILE "\\n"')
+    # openD3 runs the saved config only when the save path holds its exact name.
+    exec_config = init.find("openD3_ExecConfigFromSavePath( CONFIG_FILE )")
     require(declare >= 0 and exec_default > declare and exec_config > declare,
             "the multiplayer menu settings are declared before default.cfg and the config run")
     guard = init[max(0, declare - 200):declare]
@@ -93,11 +95,11 @@ def main() -> int:
     require("Session_DeclareMultiplayerMenuGameCVars();" in code(body(session, "void idSessionLocal::Init()")),
             "Session::Init still declares them")
 
+    # The engine's main menu resolves the stored model. Upstream's game-side
+    # copies (ResolveAndApplyMPMenuModelSelection) are not in Doom 3's game.
     menus = (
         ("src/framework/Session_menu.cpp", "static void SetMainMenuMPModelVars( idUserInterface *gui )",
          "MainMenuFirstModelFromList("),
-        ("src/game/MultiplayerGame.cpp", "static void ResolveAndApplyMPMenuModelSelection(", "FirstMPMenuModelFromList("),
-        ("src/game/MultiplayerGame.cpp", "static void ResolveAndApplyMPMenuModelSelection(", "FirstMPMenuModelFromList("),
     )
     for path, signature, first in menus:
         resolve = code(body(read(path), signature))

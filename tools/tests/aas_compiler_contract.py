@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Guard the in-engine Quake 4 AAS navigation compiler and its dmap wiring."""
+"""Guard the in-engine AAS navigation compiler and its dmap wiring.
+
+openD3 writes Doom 3's AAS 1.07 (AAS_FILEVERSION under OPEND3) and keeps the
+Quake 4 1.08 tactical-feature passes for custom content.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TEST_PATH = "tools/tests/aas_compiler_contract.py"
 
 COMPILER_SOURCES = (
     "src/tools/compilers/aas/AASBuild.cpp",
@@ -40,14 +43,35 @@ def function_body(source: str, signature: str, context: str) -> str:
     if opening < 0:
         raise AssertionError(f"Missing body for {signature!r} in {context}")
 
+    # Braces inside string literals and comments do not nest: the AAS writer's
+    # format strings open "{" in both branches of its OPEND3 area record.
     depth = 0
-    for index in range(opening, len(source)):
-        if source[index] == "{":
+    quote = ""
+    index = opening
+    while index < len(source):
+        char = source[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif source.startswith("//", index):
+            index = source.find("\n", index)
+            if index < 0:
+                break
+        elif source.startswith("/*", index):
+            index = source.find("*/", index) + 1
+            if index <= 0:
+                break
+        elif char in "\"'":
+            quote = char
+        elif char == "{":
             depth += 1
-        elif source[index] == "}":
+        elif char == "}":
             depth -= 1
             if depth == 0:
                 return source[opening + 1 : index]
+        index += 1
     raise AssertionError(f"Unterminated body for {signature!r} in {context}")
 
 
@@ -254,13 +278,14 @@ def validate_collision_contents_names() -> None:
         raise AssertionError(f"Retail .cm contents pairing changed: {pairs}")
 
     files = read("src/cm/CollisionModel_files.cpp")
-    require(files, '#define CM_FILEVERSION\t\t"4"', "collision file version")
+    # openD3 writes Doom 3's (and Prey's) "1.00", which names contents by flag.
+    require(files, '#define CM_FILEVERSION\t\t"1.00"', "collision file version")
     loader = function_body(
         files,
         "bool idCollisionModelManagerLocal::LoadCollisionModelFile( const char *name, unsigned int mapFileCRC )",
         "collision file loader",
     )
-    # Quake 4's own versions ("2", "3") use the shifted pairing; openD3's "4" does not.
+    # Quake 4's own versions ("2", "3") use the shifted pairing; openD3's "1.00" does not.
     require(loader, "const bool retailContentsNames = ( token != CM_FILEVERSION );", "collision file loader")
     require(files, "b->contents = ContentsFromString( token, retailContentsNames );", "collision brush parser")
     # Caches decoded the old way must not be reused.
@@ -268,18 +293,11 @@ def validate_collision_contents_names() -> None:
 
 
 def validate_ci_wiring() -> None:
+    # openD3 has no CI workflows yet (openQ4's were removed); local validation
+    # is the registration that remains.
     validator = read("tools/validation/opend3_validate.py")
     if validator.count("aas_compiler_contract.py") != 1:
         raise AssertionError("Local validation must register the AAS compiler contract exactly once")
-
-    for workflow_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(workflow_path)
-        if workflow.count(TEST_PATH) != 2:
-            raise AssertionError(f"{workflow_path} must compile and run {TEST_PATH}")
-        require(workflow, f"python {TEST_PATH}", workflow_path)
 
 
 def main() -> None:

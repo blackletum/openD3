@@ -101,6 +101,7 @@ struct idSessionLocal {
 };
 static void PumpControllerMenuNavigation(idSessionLocal*) {}
 static void PumpControllerDetailStick(idSessionLocal*) {}
+static void Session_UpdateVR() {}  // the VR question and notices (Session_vr.cpp); no headset here
 static void SyncMainMenuSettingsScrollPages(idUserInterface* gui) {
     if(gui)assert(uiManagerLocal.allocations.Find(static_cast<idUserInterfaceManaged*>(gui)));
 }

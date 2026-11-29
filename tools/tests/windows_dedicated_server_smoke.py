@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run a deterministic, asset-free Windows dedicated-server startup smoke."""
+"""Run the staged Windows dedicated server on a stock Doom 3 multiplayer map.
+
+The server starts headless from the retail Doom 3 install (read only), loads
+the map, reports it ready and quits. All writable data stays under .tmp.
+"""
 
 from __future__ import annotations
 
@@ -13,26 +17,34 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 from pathlib import Path
+
+from doom3_install import find_basepath
 
 
 ROOT = Path(__file__).resolve().parents[2]
 READY_MARKER = "OPEND3_WINDOWS_DEDICATED_SMOKE_READY"
 IPV4_SELF_TEST_MARKER = "IPv4 network self-test: passed"
-CANONICAL_GAMETYPE_MARKER = '"si_gameType" is:"DM"'
+GAMETYPE_MARKER = '"si_gameType" is:"deathmatch"'
 LOG_FILE_NAME = "windows-dedicated-smoke.log"
-REQUIRED_MARKERS = (
-    "Selected game module: logical='game_mp'",
-    "------------- Initializing Game -------------",
-    "game initialized.",
-    IPV4_SELF_TEST_MARKER,
-    CANONICAL_GAMETYPE_MARKER,
-    READY_MARKER,
-    "--- Common Initialization Complete ---",
-    "Type 'help' for dedicated server info.",
-    "--------------- Game Shutdown ---------------",
-)
+DEFAULT_MAP = "game/mp/d3dm1"
+
+
+def required_markers(map_name: str) -> tuple[str, ...]:
+    return (
+        "Selected game module: logical='game'",
+        "Initializing Game",
+        "game initialized.",
+        IPV4_SELF_TEST_MARKER,
+        GAMETYPE_MARKER,
+        "--- Common Initialization Complete ---",
+        f"Map: {map_name}",
+        "entities spawned",
+        f"Dedicated map ready: {map_name}",
+        READY_MARKER,
+        "Game Shutdown",
+    )
+
 FATAL_MARKERS = (
     "ERROR:",
     # common->FatalError logs this prefix before Sys_Error parks the server.
@@ -149,18 +161,6 @@ def describe_exit_code(exit_code: int | None) -> str:
     return f"0x{status:08X}" + (f" ({name})" if name else "")
 
 
-def create_minimal_base(base_path: Path) -> Path:
-    q4base = base_path / "q4base"
-    q4base.mkdir(parents=True, exist_ok=False)
-    pak_path = q4base / "pak001.pk4"
-    with zipfile.ZipFile(pak_path, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.writestr(
-            "opend3-windows-dedicated-smoke.txt",
-            "Generated test-only media marker; contains no proprietary Quake 4 data.\n",
-        )
-    return pak_path
-
-
 def read_text(path: Path | None) -> str:
     if path is None:
         return ""
@@ -251,7 +251,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Architecture of the staged binaries (default: the host's native architecture).",
     )
-    parser.add_argument("--timeout", type=float, default=60.0, help="Maximum runtime in seconds.")
+    parser.add_argument(
+        "--basepath",
+        type=Path,
+        default=None,
+        help="Doom 3 install (default: $OPEND3_DOOM3_BASEPATH, then the Steam libraries).",
+    )
+    parser.add_argument("--map", default=DEFAULT_MAP, help="Multiplayer map to load (default: game/mp/d3dm1).")
+    parser.add_argument("--timeout", type=float, default=90.0, help="Maximum runtime in seconds.")
     return parser.parse_args(argv)
 
 
@@ -288,18 +295,16 @@ def main(argv: list[str]) -> int:
         "openal": require_pe_arch(openal_runtime, arch, "OpenAL runtime"),
     }
 
-    packaged_q4base = install_root / "q4base"
-    if packaged_q4base.is_dir() and any(path.is_file() for path in packaged_q4base.rglob("*")):
-        raise RuntimeError(
-            f"refusing assetless smoke because the staged package contains q4base files: {packaged_q4base}"
-        )
+    base_path = find_basepath(args.basepath)
+    if base_path is None:
+        raise RuntimeError("no Doom 3 install found (base/pak000.pk4 to pak004.pk4); "
+                           "pass --basepath or set OPEND3_DOOM3_BASEPATH")
 
     args.output_root.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix=f"{arch}-", dir=args.output_root.resolve()))
-    base_path = run_dir / "minimal-base"
     home_path = run_dir / "home"
     home_path.mkdir()
-    minimal_pak = create_minimal_base(base_path)
+    markers = required_markers(args.map)
     stdout_path = run_dir / "stdout.txt"
     stderr_path = run_dir / "stderr.txt"
     report_path = run_dir / "report.json"
@@ -310,19 +315,21 @@ def main(argv: list[str]) -> int:
         "+set", "fs_basepath", str(base_path),
         "+set", "fs_homepath", str(home_path),
         "+set", "fs_savepath", str(home_path),
-        "+set", "fs_devpath", str(install_root),
-        "+set", "fs_game", "baseod3",
-        "+set", "fs_validateOfficialPaks", "0",
-        "+set", "g_allowAssetlessStartup", "1",
-        "+set", "si_gameType", "dm",
         "+set", "s_noSound", "1",
         "+set", "net_serverDedicated", "1",
+        # Loopback only, so a new executable path raises no firewall prompt,
+        # and no heartbeat to the master server.
+        "+set", "net_ip", "127.0.0.1",
+        "+set", "net_LANServer", "1",
+        "+set", "si_gameType", "deathmatch",
+        "+set", "si_map", args.map,
         "+set", "logFile", "2",
         "+set", "logFileName", f"logs/{LOG_FILE_NAME}",
         "+netIPv4SelfTest",
         "+si_gameType",
+        "+spawnServer",
+        "+wait", "30",
         "+echo", READY_MARKER,
-        "+com_activeGameModule",
         "+wait", "1",
         "+quit",
     ]
@@ -367,7 +374,7 @@ def main(argv: list[str]) -> int:
     log_path = find_log(home_path)
     log_text = read_text(log_path)
     diagnostic_text = "\n".join(part for part in (stdout, stderr, log_text) if part)
-    missing = [marker for marker in REQUIRED_MARKERS if marker not in diagnostic_text]
+    missing = [marker for marker in markers if marker not in diagnostic_text]
     fatal = [marker for marker in FATAL_MARKERS if marker in diagnostic_text]
     passed = (
         exit_code == 0
@@ -389,7 +396,8 @@ def main(argv: list[str]) -> int:
         "executable": str(executable),
         "gameModule": str(game_module),
         "openalRuntime": str(openal_runtime),
-        "minimalPak": str(minimal_pak),
+        "basePath": str(base_path),
+        "map": args.map,
         "log": str(log_path) if log_path else "",
         "stdout": str(stdout_path),
         "stderr": str(stderr_path),

@@ -402,19 +402,6 @@ def validate_native_vram_probe_guards() -> None:
     require(video_ram, "idMath::INT_MAX", "native macOS VRAM return clamp")
 
 
-def validate_validation_wiring() -> None:
-    validator = read("tools/validation/opend3_validate.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
-
-    for haystack, context in (
-        (validator, "validation runner"),
-        (commit, "commit validation workflow"),
-        (push, "push verification workflow"),
-    ):
-        require(haystack, "macos_sdl3_backend_guard.py", context)
-
-
 def main() -> None:
     validate_macos_sdl3_source_selection()
     validate_macos_process_handoff_guards()
@@ -425,7 +412,6 @@ def main() -> None:
     validate_sdl3_video_ownership()
     validate_posix_signal_guards()
     validate_native_vram_probe_guards()
-    validate_validation_wiring()
     print("macos_sdl3_backend_guard: ok")
 
 

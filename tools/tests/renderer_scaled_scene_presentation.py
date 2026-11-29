@@ -245,34 +245,10 @@ int main(){
 }
 '''
 
-GAME_SUPPORT = r'''
-struct renderPresentationState_t {int outputWidth=1280,outputHeight=720,sceneWidth=640,sceneHeight=360;};
-struct idRenderTexture {};
-static int modeCvar=2,presentCalls=0;static bool rendererAccepts=true;
-static struct {int GetCVarInteger(const char* name){CHECK(std::string(name)=="r_resolutionScaleMode");return modeCvar;}} cvarObject,*cvarSystem=&cvarObject;
-static struct {bool PresentScaledScene(idRenderTexture*){++presentCalls;return rendererAccepts;}} renderObject,*renderSystem=&renderObject;
-'''
-
-GAME_MAIN = r'''
-int main(){
- idRenderTexture target;renderPresentationState_t below;
- for(int mode:{2,3,9}){modeCvar=mode;presentCalls=0;rendererAccepts=true;
-  CHECK(openD3_ScaledScenePresentationRequested(below));CHECK(openD3_PresentScaledScene(below,&target));CHECK(presentCalls==1);}
- modeCvar=3;presentCalls=0;rendererAccepts=false;CHECK(!openD3_PresentScaledScene(below,&target));CHECK(presentCalls==1);
- rendererAccepts=true;
- for(int mode:{0,1,-1}){modeCvar=mode;presentCalls=0;
-  CHECK(!openD3_ScaledScenePresentationRequested(below));CHECK(!openD3_PresentScaledScene(below,&target));CHECK(presentCalls==0);}
- modeCvar=2;presentCalls=0;
- renderPresentationState_t native;native.sceneWidth=1280;native.sceneHeight=720;
- CHECK(!openD3_PresentScaledScene(native,&target));
- renderPresentationState_t super;super.sceneWidth=2560;super.sceneHeight=1440;
- CHECK(!openD3_PresentScaledScene(super,&target));
- CHECK(!openD3_PresentScaledScene(below,nullptr));CHECK(presentCalls==0);
- renderPresentationState_t narrow;narrow.sceneWidth=1280;narrow.sceneHeight=700;
- CHECK(openD3_PresentScaledScene(narrow,&target));CHECK(presentCalls==1);
- std::cout<<"PASS game "<<checks<<" checks\n";
-}
-'''
+# The game half targeted upstream's Quake 4 game library
+# (src/game/Game_render.cpp: idGameLocal::RenderScene and its scaled-present
+# helpers). Doom 3's game library never calls PresentScaledScene, so only the
+# renderer half is checked.
 
 
 def assemble_front(render_system: str, tr_local: str) -> str:
@@ -294,28 +270,8 @@ def assemble_gl(draw: str, tr_local: str) -> str:
             + "".join(function_body(draw, s) for s in signatures) + GL_MAIN)
 
 
-def assemble_game(game: str) -> str:
-    signatures = (
-        "static bool openD3_ScaledScenePresentationRequested( const renderPresentationState_t &presentation )",
-        "static bool openD3_PresentScaledScene( const renderPresentationState_t &presentation,",
-    )
-    return COMMON + GAME_SUPPORT + "".join(function_body(game, s) for s in signatures) + GAME_MAIN
-
-
-def check_sources(game: str, render_h: str, render_system: str, tr_backend: str, gles: str,
+def check_sources(render_h: str, render_system: str, tr_backend: str, gles: str,
                   vk_backend: str, vk_exec: str, draw: str) -> None:
-    scene = function_body(game, "void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWorld,")
-    fast = scene[scene.index("if ( canUseFastNoPost ) {"):scene.index("// Render the scene to the forward render pass rendertexture.")]
-    require(fast, "if ( !openD3_PresentScaledScene( presentation, gameRender.forwardRenderPassResolvedRT ) ) {\n"
-            "\t\t\topenD3_DrawFullScreenMaterial( gameRender.resolvePostProcessMaterial );", "fast no-post presentation")
-    final = scene[scene.rindex("idRenderTexture *scaledSceneSource"):]
-    require(final, "finalMaterial == gameRender.noPostProcessMaterial\n\t\t? gameRender.postProcessRT[0] : gameRender.postProcessRT[1];",
-            "the no-post copy presents _postProcessAlbedo0 directly")
-    require(final, "renderSystem->BindRenderTexture( scaledSceneSource, NULL );", "blur and CAS run at the scene extent first")
-    if not (final.index("openD3_ScaledScenePresentationRequested( presentation )")
-            < final.index("renderSystem->ClearRenderTarget( false, true, 1.0f, 0.0f, 0.0f, 0.0f );")
-            < final.index("if ( !openD3_PresentScaledScene( presentation, scaledSceneSource ) ) {\n\t\topenD3_DrawFullScreenMaterial( finalMaterial );")):
-        raise AssertionError("final presentation: scene-extent pass, back-buffer depth clear, then the scaled present or the material")
     tail = render_h[render_h.index("virtual void\t\t\tGetVRFrameResult("):render_h.index("extern idRenderSystem *")]
     require(tail, "virtual bool\t\t\tPresentScaledScene( idRenderTexture *sceneColorTarget ) = 0;",
             "PresentScaledScene keeps its existing idRenderSystem slot")
@@ -353,7 +309,6 @@ def compile_and_run(compiler: str, output: Path, name: str, source: str, env: di
 
 
 def main() -> None:
-    game = read("src/game/Game_render.cpp")
     render_h = read("src/renderer/RenderSystem.h")
     render_system = read("src/renderer/RenderSystem.cpp")
     tr_local = read("src/renderer/tr_local.h")
@@ -362,11 +317,10 @@ def main() -> None:
     vk_backend = read("src/renderer/Vulkan/vk_Backend.cpp")
     vk_exec = read("src/renderer/Vulkan/vk_GuiExecutor.cpp")
     draw = read("src/renderer/draw_common.cpp")
-    check_sources(game, render_h, render_system, tr_backend, gles, vk_backend, vk_exec, draw)
+    check_sources(render_h, render_system, tr_backend, gles, vk_backend, vk_exec, draw)
 
     front = assemble_front(render_system, tr_local)
     gl = assemble_gl(draw, tr_local)
-    game_code = assemble_game(game)
     variants = {
         "front-production": front,
         "front-mutant-bilinear-modes": replace_once(front, "|| ( mode != 2 && mode != 3 )", "|| false"),
@@ -378,8 +332,6 @@ def main() -> None:
         "gl-mutant-keep-nearest": replace_once(gl, "\tif ( nearest ) {\n\t\tRB_EndNearestUpscale( nearestRestore );\n\t}\n", ""),
         "gl-mutant-live-sharpness": replace_once(gl, "textureWidth, textureHeight, command.sharpness );", "textureWidth, textureHeight, 0.4f );"),
         "gl-mutant-msaa": replace_once(gl, "|| sceneImage->GetOpts().numMSAASamples > 1\n", "\n"),
-        "game-production": game_code,
-        "game-mutant-any-mode": replace_once(game_code, "return mode == 2 || mode == 3;", "return true;"),
     }
     if len(set(variants.values())) != len(variants):
         raise AssertionError("ineffective production mutation")

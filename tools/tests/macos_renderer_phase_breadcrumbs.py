@@ -7,7 +7,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PLAN_PATH = "docs/dev/archive/2026-10-18/plans/2026-06-30-apple-support-no-macos-access.md"
 
 
 def read(relative_path: str) -> str:
@@ -398,35 +397,6 @@ def validate_startup_mutation_sensitivity() -> None:
     raise AssertionError("Premature renderer-ready phase escaped detection")
 
 
-def validate_phase2_plan_status() -> None:
-    plan = read(PLAN_PATH)
-
-    for token in (
-        "## Phase 2: Add Crash-Useful Renderer Breadcrumbs",
-        '- [x] Add a tiny crash-safe "last renderer phase" string or enum updated before',
-        "- [x] Teach the POSIX signal handler to print the last renderer phase using only",
-        "- [x] Print the same phase state in normal logs before and after renderer",
-        "- [x] Add static validation that every renderer startup phase marker is present",
-        "- [x] Add a specific issue #73 breadcrumb around interaction program selection:",
-        "- [x] Add a specific issue #73 breadcrumb when Apple GL 2.1 bypasses",
-        "Phase 2 implementation status",
-        "src/renderer/RendererStartupDiagnostics.h",
-        "src/renderer/RendererStartupDiagnostics.cpp",
-        "src/sys/posix/posix_signal.cpp",
-        "tools/tests/macos_renderer_phase_breadcrumbs.py",
-    ):
-        require(plan, token, "Phase 2 Apple support plan")
-
-
-def validate_docs_and_release_notes() -> None:
-    platform_support = read("docs/dev/platform-support.md")
-    status_ledger = read("docs/dev/prey-rebase/status-ledger.md")
-
-    require(platform_support, "Prey runtime and package evidence pending", "macOS platform boundary")
-    require(platform_support, "OpenGL is the first compatibility target", "macOS renderer direction")
-    require(status_ledger, "TODO-RELEASE-LANES", "macOS release-lane deferral")
-
-
 def validate_ci_and_local_wiring() -> None:
     local_runner = read("tools/validation/opend3_validate.py")
     require(local_runner, "macos_renderer_phase_breadcrumbs.py", "local validation runner")
@@ -438,8 +408,6 @@ def main() -> None:
     validate_game_module_phase_breadcrumbs()
     validate_renderer_startup_order()
     validate_startup_mutation_sensitivity()
-    validate_phase2_plan_status()
-    validate_docs_and_release_notes()
     validate_ci_and_local_wiring()
     print("macos_renderer_phase_breadcrumbs: ok")
 

@@ -36,7 +36,6 @@ VK_INTERACTIONS = (
     "interaction_shadow",
     "interaction_shadow_point",
 )
-GAME_COPIES = ("game",)
 
 SWEEP_STRENGTH = 0.30
 SWEEP_CYCLES_PER_SECOND = 0.28
@@ -571,7 +570,7 @@ def test_render_entity_render_demo_and_module_abi_are_versioned():
     require(gate, "ent.flatDiffuseFlags", "version 10 demos must restore flat flags")
 
     api = read(RENDERER / "RenderModuleAPI.h")
-    require(api, "#define RENDER_API_VERSION\t\t\t39", "the current renderer ABI must be version 39")
+    require(api, "#define RENDER_API_VERSION\t\t\t41", "the current renderer ABI must be version 41")
 
     loader = read(RENDERER / "RendererModule.cpp")
     require(
@@ -604,234 +603,10 @@ def test_render_entity_render_demo_and_module_abi_are_versioned():
     )
 
 
-def cvar_call(source: str, name: str) -> str:
-    return delimited_body(source, f"idCVar {name}", "(", ")")
-
-
-def test_both_game_copies_keep_styles_zero_one_and_add_two_three():
-    assert_true(
-        GAME_LIBS_ROOT.is_dir(),
-        f"companion game-library repo is required (set OPEND3_GAMELIBS_REPO): {GAME_LIBS_ROOT}",
-    )
-
-    for copy in GAME_COPIES:
-        source_root = GAME_LIBS_ROOT / "src" / copy
-        cvars = read(source_root / "gamesys" / "SysCvar.cpp")
-
-        simple_cvar = compact(cvar_call(cvars, "g_simpleItems"))
-        require(
-            simple_cvar,
-            '"g_simpleItems","0",CVAR_GAME|PC_CVAR_ARCHIVE|CVAR_INTEGER',
-            f"{copy} must preserve original models as the archived default",
-        )
-        assert_true(
-            simple_cvar.endswith(",0,3"),
-            f"{copy} g_simpleItems must expose exactly styles 0 through 3",
-        )
-
-        weapon_cvar = compact(cvar_call(cvars, "g_mpFlatOpponentWeapons"))
-        require(
-            weapon_cvar,
-            '"g_mpFlatOpponentWeapons","0",CVAR_GAME|PC_CVAR_ARCHIVE|CVAR_BOOL',
-            f"{copy} opponent weapon flat shading must be archived and opt-in",
-        )
-
-        item = read(source_root / "Item.cpp")
-        style = compact(cxx_function_body(item, "int idItem::GetSimpleItemStyle( void )"))
-        require(
-            style,
-            "idMath::ClampInt(0,3,g_simpleItems.GetInteger())",
-            f"{copy} must clamp config-file values to the four supported styles",
-        )
-
-        spawn = compact(cxx_function_body(item, "void idItem::Spawn( void )"))
-        require(
-            spawn,
-            "simpleItem=GetSimpleItemStyle()==1&&gameLocal.isMultiplayer",
-            f"{copy} style 1 alone must retain the legacy billboard path",
-        )
-
-        update = cxx_function_body(item, "void idItem::UpdateFlatDiffusePresentation( void )")
-        update_compact = compact(update)
-        require(
-            update_compact,
-            "renderEntity.flatDiffuseColor.Zero();renderEntity.flatDiffuseFlags=0;",
-            f"{copy} must clear presentation when style 0/1 is selected",
-        )
-        require(
-            update_compact,
-            "if(!gameLocal.isMultiplayer||simpleItem||style<2)",
-            f"{copy} styles 0/1 and single-player must remain behavior-compatible",
-        )
-        require(
-            update_compact,
-            "renderEntity.flatDiffuseFlags=REF_FLAT_DIFFUSE;",
-            f"{copy} style 2 must enable flat diffuse colour",
-        )
-        require(
-            update_compact,
-            "if(style>=3){renderEntity.flatDiffuseFlags|=REF_FLAT_DIFFUSE_SWEEP;",
-            f"{copy} style 3 alone must add the moving band",
-        )
-
-        resolve = cxx_function_body(item, "void idItem::ResolveFlatDiffuseColor( const idDict &args, idVec4 &color )")
-        for icon_key in ('"mtr_simple_icon"', '"inv_icon"', '"mtr_icon"'):
-            require(resolve, icon_key, f"{copy} must derive flat colour from available item/weapon icons")
-        require(
-            resolve,
-            "Item_TryFlatColorFromMaterial",
-            f"{copy} must prefer authored icon material colour where available",
-        )
-        require(
-            resolve,
-            "Item_TryFlatColorFromName",
-            f"{copy} must retain a deterministic icon-name fallback",
-        )
-
-
-def test_both_game_copies_rebuild_live_style_changes():
-    for copy in GAME_COPIES:
-        multiplayer = read(GAME_LIBS_ROOT / "src" / copy / "MultiplayerGame.cpp")
-        rebuild = delimited_body(multiplayer, "if( g_simpleItems.IsModified() )")
-        rebuild_compact = compact(rebuild)
-
-        for token, description in (
-            ("constintsimpleItemStyle=idItem::GetSimpleItemStyle();", "read the new style once"),
-            ("for(inti=0;i<MAX_GENTITIES;i++)", "visit every live entity"),
-            ("ent->IsType(idItem::GetClassType())", "limit rebuilds to items"),
-            ("item->FreeModelDef();", "drop the old render model"),
-            ("item->simpleItem=simpleItemStyle==1", "reserve sprites for legacy style 1"),
-            ('renderModelManager->FindModel("_sprite")', "rebuild the legacy icon"),
-            (
-                "gameEdit->ParseSpawnArgsToRenderEntity(&item->spawnArgs,renderEntity);",
-                "restore the authored model for styles 0, 2, and 3",
-            ),
-            ("item->UpdateFlatDiffusePresentation();", "retag the rebuilt model"),
-            ("g_simpleItems.ClearModified();", "complete the live cvar transition"),
-        ):
-            require(rebuild_compact, token, f"{copy} live style changes must {description}")
-
-        parse_at = rebuild_compact.find("gameEdit->ParseSpawnArgsToRenderEntity(")
-        retag_at = rebuild_compact.find("item->UpdateFlatDiffusePresentation();")
-        clear_at = rebuild_compact.find("g_simpleItems.ClearModified();")
-        assert_true(
-            0 <= parse_at < retag_at < clear_at,
-            f"{copy} must restore the model before tagging it, then clear the modified flag",
-        )
-
-
-def test_held_weapon_effect_is_opponent_only_world_model_without_sweep():
-    for copy in GAME_COPIES:
-        source_root = GAME_LIBS_ROOT / "src" / copy
-
-        weapon = read(source_root / "Weapon.cpp")
-        world_model = cxx_function_body(weapon, "void rvWeapon::InitWorldModel( void )")
-        require(
-            world_model,
-            "worldModelRenderEntity->flatDiffuseColor.Zero();",
-            f"{copy} must reset reused world-weapon colour state",
-        )
-        require(
-            world_model,
-            "worldModelRenderEntity->flatDiffuseFlags = 0;",
-            f"{copy} must leave held weapon shading disabled until viewer classification",
-        )
-        require(
-            world_model,
-            "ResolveFlatDiffuseColor( spawnArgs, worldModelRenderEntity->flatDiffuseColor )",
-            f"{copy} must cache the held world weapon's icon-derived colour",
-        )
-        reject(
-            world_model,
-            "REF_FLAT_DIFFUSE",
-            f"{copy} weapon setup must not globally enable the effect for every viewer",
-        )
-
-        player = read(source_root / "Player.cpp")
-        visibility = cxx_function_body(
-            player,
-            "void idPlayer::UpdateMultiplayerVisibilityEffects( renderEntity_t *headRenderEnt )",
-        )
-        visibility_compact = compact(visibility)
-        require(
-            visibility_compact,
-            "weaponRenderEnt=weaponWorldModel->GetRenderEntity();",
-            f"{copy} must tag only the third-person/world weapon entity",
-        )
-        require(
-            visibility_compact,
-            "weaponRenderEnt->flatDiffuseFlags=0;",
-            f"{copy} must clear stale per-view weapon state before every early return",
-        )
-        if "Player_VisibilityReference(" in player:
-            require(
-                visibility_compact,
-                "reference==this",
-                f"{copy} must exclude the player whose view a spectator is following",
-            )
-            require(
-                visibility_compact,
-                "instanceOwner->GetInstance()!=instance",
-                f"{copy} must exclude players outside the spectator-aware viewer instance",
-            )
-            opponent_classification = "!teamColor"
-        else:
-            require(
-                visibility_compact,
-                "viewer==this",
-                f"{copy} must exclude the local player's own held weapon",
-            )
-            require(
-                visibility_compact,
-                "viewer->GetInstance()!=instance",
-                f"{copy} must exclude players outside the viewer's multiplayer instance",
-            )
-            opponent_classification = "!teammate"
-        require(
-            visibility_compact,
-            "g_mpFlatOpponentWeapons.GetBool()&&" + opponent_classification + "&&weaponRenderEnt!=NULL",
-            f"{copy} must require both the client option and opponent classification",
-        )
-        require(
-            visibility_compact,
-            "weaponRenderEnt->flatDiffuseFlags=REF_FLAT_DIFFUSE;",
-            f"{copy} must enable only the base flat-diffuse flag for opponent weapons",
-        )
-        reject(
-            visibility,
-            "REF_FLAT_DIFFUSE_SWEEP",
-            f"{copy} held weapons must never receive the world-item lightness band",
-        )
-        reject(
-            visibility,
-            "g_simpleItems",
-            f"{copy} the opponent-weapon option must remain independent of item style",
-        )
-
-        assignment_targets = re.findall(
-            r"([A-Za-z_][A-Za-z0-9_]*)->flatDiffuseFlags\s*(?:\|?=)",
-            visibility,
-        )
-        assert_true(
-            assignment_targets and set(assignment_targets) == {"weaponRenderEnt"},
-            f"{copy} player visibility code must never tag the body, head, or view weapon",
-        )
-
-
-def test_settings_menu_exposes_the_two_client_cvars():
-    menu = read(ROOT / "content" / "baseod3" / "pak0" / "guis" / "menu" / "settings" / "game.gui")
-
-    item_choice = compact(delimited_body(menu, "choiceDef set_game_simpleitems_value"))
-    require(item_choice, "cvarg_simpleItems", "the game menu must bind the four item styles")
-    require(item_choice, 'values"0;1;2;3"', "the item-style menu must expose exactly 0/1/2/3")
-
-    weapon_choice = compact(delimited_body(menu, "choiceDef set_game_opponentweaponstyle_value"))
-    require(
-        weapon_choice,
-        "cvarg_mpFlatOpponentWeapons",
-        "the game menu must bind the opponent world-weapon toggle",
-    )
-    require(weapon_choice, 'values"0;1"', "the opponent weapon option must remain a simple opt-in")
+# upstream's Quake 4 game library sets the flat-diffuse colour (g_simpleItems
+# styles 2 and 3, g_mpFlatOpponentWeapons) and its settings menu exposes them;
+# Doom 3's game library and openD3's menus have neither, so only the renderer
+# side, which custom content can still use, is checked here.
 
 
 def main():
@@ -842,10 +617,6 @@ def main():
         test_light_grid_uses_the_same_diffuse_only_sweep,
         test_vulkan_interactions_match_and_generated_payloads_exist,
         test_render_entity_render_demo_and_module_abi_are_versioned,
-        test_both_game_copies_keep_styles_zero_one_and_add_two_three,
-        test_both_game_copies_rebuild_live_style_changes,
-        test_held_weapon_effect_is_opponent_only_world_model_without_sweep,
-        test_settings_menu_exposes_the_two_client_cvars,
     ]
 
     for test in tests:

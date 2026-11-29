@@ -133,14 +133,9 @@ def validate_shared_metadata() -> None:
 
 
 def validate_ci_smoke() -> None:
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
+    # openQ4's GitHub workflows are not in openD3 (roadmap QA-01); the local
+    # validation runner is the only wiring left to check.
     runner = read("tools/validation/opend3_validate.py")
-
-    require(push, "tools/tests/linux_vsync_support.py", "push verification workflow")
-    require(push, "python tools/tests/linux_vsync_support.py", "push script-smoke regression check")
-    require(commit, "tools/tests/linux_vsync_support.py", "commit validation workflow")
-    require(commit, "python tools/tests/linux_vsync_support.py", "commit script-smoke regression check")
     require(runner, "linux_vsync_support.py", "validation Python tests")
 
 

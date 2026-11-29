@@ -390,18 +390,16 @@ def source_checks(host_source):
     preset = model.split('PerformancePresetTargetCount> Targets{{', 1)[1].split('}};', 1)[0]
     assert 'opend3::PerformancePresetTargets()' in common and 'opend3::ExpandPerformancePreset(preset,expansion,expansionError)' in common
     preset_keys = set(re.findall(r'"([a-zA-Z0-9_]+)"', preset))
-    system = (ROOT / 'content/baseod3/pak0/guis/menu/settings/system.gui').read_text(encoding='utf-8')
-    page = set(re.findall(r'\bcvar\s+"?([a-zA-Z_]\w*)', system)) - {'gui_set_sys_scroll', 'gui_set_sys_ao'}
-    page |= {'r_mode', 'r_skipBump', 'r_skipSky', 'r_skipSpecular'}
-    # The retained replacement adds independent interface preferences.
-    page |= {'ui_retainedScale', 'ui_retainedTextScale', 'r_renderApi', 'r_renderDevice'}
-    # ...and the character self-shadow switch on IMAGE QUALITY (#238).
-    page |= {'r_shadowMapCharacterSelfShadow'}
-    # The Ambient Occlusion choice (REN-10) binds the menu's gui_set_sys_ao, which
-    # Session_menu.cpp keeps in step with r_ssao and r_ssaoMethod.
-    page |= {'r_ssao', 'r_ssaoMethod'}
+    # openD3's SYSTEM page is the generated retained document (tools/ui/build_doom3_menus.py);
+    # it keeps a draft and a baseline of every setting it edits.
+    system = (ROOT / 'content/baseod3/pak0/guis/menu/settings/system.rui').read_text(encoding='utf-8')
+    page = set(re.findall(r'"settings\.draft\.([A-Za-z_]\w*)"', system))
+    baseline = set(re.findall(r'"settings\.baseline\.([A-Za-z_]\w*)"', system))
+    assert page == baseline, sorted(page ^ baseline)
     catalog = set(re.findall(r'(?:Number|Boolean|String)\("(\w+)"', host_source))
-    assert {key.lower() for key in page | preset_keys} == {key.lower() for key in catalog}
+    # The page edits exactly the host's catalog, and every preset target is one of its keys.
+    assert {key.lower() for key in page} == {key.lower() for key in catalog}, sorted({key.lower() for key in page} ^ {key.lower() for key in catalog})
+    assert {key.lower() for key in preset_keys} <= {key.lower() for key in catalog}
     assert len(preset_keys) == 55 and len(catalog) == 79
     renderer = (ROOT / 'src/renderer/RenderSystem_init.cpp').read_text(encoding='utf-8')
     modes = renderer.split('vidmode_t r_vidModes[] = {', 1)[1].split('};', 1)[0]

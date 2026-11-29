@@ -273,24 +273,6 @@ def check_windows_warning_policy() -> None:
     assert 'game_common_cpp_args = shared_cpp_args +' in source
 
 
-def check_ci_wiring() -> None:
-    expected_build_dirs = {
-        ROOT / ".github" / "workflows" / "commit-validation.yml": ".tmp/validation/pr-builddir",
-        ROOT / ".github" / "workflows" / "push-verification.yml": "builddir",
-    }
-    for workflow, build_dir in expected_build_dirs.items():
-        source = workflow.read_text(encoding="utf-8")
-        for token in (
-            "tools/analysis/clang_tidy_input_safety.py \\",
-            "tools/tests/clang_tidy_input_safety.py \\",
-            "python tools/tests/clang_tidy_input_safety.py",
-            "Run focused input-safety static analysis",
-            f"python tools/analysis/clang_tidy_input_safety.py --build-dir {build_dir}",
-        ):
-            if token not in source:
-                raise AssertionError(f"{workflow.name} is missing clang-tidy gate token {token!r}")
-
-
 def main() -> int:
     try:
         check_msvc_sanitization()
@@ -299,7 +281,8 @@ def main() -> int:
         check_fail_closed_profile()
         check_output_guard()
         check_windows_warning_policy()
-        check_ci_wiring()
+        # openQ4's GitHub workflows, which wired this lane into CI, are not in
+        # openD3 (roadmap QA-01), so there is no CI wiring to check.
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
     print("clang-tidy input-safety contract: ok")

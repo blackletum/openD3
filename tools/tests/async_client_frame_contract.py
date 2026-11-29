@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Compile the production client frame loop and verify its game callback lifetime."""
+"""Compile the production client frame loop and verify its game callback lifetime.
+
+openD3 builds every target with OPEND3 defined. Doom 3's v8 idGame does its client
+work inside ClientPrediction, so the frame loop makes no ClientRun or ClientEndFrame
+calls (AsyncClient.cpp gates Quake 4's per-presentation-frame calls on !OPEND3); the
+fixture defines OPEND3 the same way and checks Doom 3's callback order.
+"""
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,7 +27,9 @@ struct gameReturn_t { const char *sessionCommand=""; };
 std::string events;
 struct Game {
     void ThrottleUserInfo() { events+='T'; }
-    void SetUserInfo(int,int,bool) { events+='U'; }
+    // Doom 3's SetUserInfo( clientNum, userInfo, isClient, canModify )
+    void SetUserInfo(int,int,bool,bool) { events+='U'; }
+    // Quake 4-only services: under OPEND3 the frame loop must never call them
     void ClientRun() { events+='R'; }
     gameReturn_t ClientPrediction(int,int,bool) { events+='P'; return {}; }
     void ClientEndFrame() { events+='E'; }
@@ -82,14 +90,15 @@ int main() {
                         cv.flags=userinfo; events.clear();
                         client.RunFrame(false);
                         const bool ingame=state==CS_INGAME && !timedOut && open;
+                        // Doom 3: user info first, then one ClientPrediction per due tic
                         const std::string expected=ingame ?
-                            (userinfo ? "TSU" : "") + std::string("R") + std::string(ticks,'P') + "E" : "";
+                            (userinfo ? "TSU" : "") + std::string(ticks,'P') : "";
                         assert(events==expected);
                         if(ingame) {
-                            // Consecutive render-only calls must still service
-                            // received challenges and finish icons exactly once.
+                            // A consecutive render-only call (no tic due) makes no
+                            // game calls at all: Doom 3 has no per-frame client service.
                             events.clear(); client.RunFrame(false);
-                            assert(events=="RE");
+                            assert(events.empty());
                         }
                     }
                 }
@@ -111,7 +120,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="client-frame-", dir=temp) as directory:
         source, executable = Path(directory) / "contract.cpp", Path(directory) / "contract.exe"
         source.write_text(SUPPORT + body + MAIN, encoding="utf-8")
-        subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(executable)], check=True)
+        subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-DOPEND3", str(source), "-o", str(executable)], check=True)
         subprocess.run([str(executable)], check=True)
     print("async client frame callbacks: PASS (200 state/timing cases)")
 

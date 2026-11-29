@@ -8,6 +8,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# Upstream's name, spelled so that tools/build/rebrand_upstream.py leaves it
+# alone: the forbidden strings are the upstream wording these sites replaced.
+UPSTREAM = "open" + "Q4"
+UPSTREAM_LOWER = UPSTREAM.lower()
+
 
 CONTRACTS = {
     "src/framework/RenderDoc.cpp": {
@@ -16,8 +21,8 @@ CONTRACTS = {
             "Launch openD3 through RenderDoc first",
         ),
         "forbidden": (
-            'captureTemplate.AppendPath( "opend3" );',
-            "Launch openD3 through RenderDoc first",
+            f'captureTemplate.AppendPath( "{UPSTREAM_LOWER}" );',
+            f"Launch {UPSTREAM} through RenderDoc first",
         ),
     },
     "src/framework/Session.cpp": {
@@ -30,27 +35,27 @@ CONTRACTS = {
             "bakes openD3-compatible lightgrid metadata",
         ),
         "forbidden": (
-            "stamped openD3 payload/footer",
-            "openD3 loads each map automatically",
-            '"openD3 map state',
-            "bakes openD3-compatible lightgrid metadata",
+            f"stamped {UPSTREAM} payload/footer",
+            f"{UPSTREAM} loads each map automatically",
+            f'"{UPSTREAM} map state',
+            f"bakes {UPSTREAM}-compatible lightgrid metadata",
         ),
     },
     "src/renderer/draw_arb2.cpp": {
         "required": ("but openD3 keeps ARB2 because the legacy NV20 backend is not shipped",),
-        "forbidden": ("but openD3 keeps ARB2 because the legacy NV20 backend is not shipped",),
+        "forbidden": (f"but {UPSTREAM} keeps ARB2 because the legacy NV20 backend is not shipped",),
     },
     "src/renderer/RenderSystem.cpp": {
         "required": ("but openD3 only ships the ARB2 backend",),
-        "forbidden": ("but openD3 only ships the ARB2 backend",),
+        "forbidden": (f"but {UPSTREAM} only ships the ARB2 backend",),
     },
     "src/renderer/RenderWorld_load.cpp": {
         "required": ("openD3 will prefer it before the classic proc world",),
-        "forbidden": ("openD3 will prefer it before the classic proc world",),
+        "forbidden": (f"{UPSTREAM} will prefer it before the classic proc world",),
     },
     "src/renderer/RenderWorld_lightgrid.cpp": {
         "required": ("previous openD3 bake through the runtime light-grid pass",),
-        "forbidden": ("previous openD3 bake through the runtime light-grid pass",),
+        "forbidden": (f"previous {UPSTREAM} bake through the runtime light-grid pass",),
     },
     "src/sys/posix/posix_main.cpp": {
         "required": (
@@ -58,8 +63,8 @@ CONTRACTS = {
             "another openD3 instance is already running",
         ),
         "forbidden": (
-            '"%s/opend3-%u.lock"',
-            "another openD3 instance is already running",
+            f'"%s/{UPSTREAM_LOWER}-%u.lock"',
+            f"another {UPSTREAM} instance is already running",
         ),
     },
     "tools/build/prepare_macos_moltenvk.sh": {
@@ -68,8 +73,8 @@ CONTRACTS = {
             "until openD3's own macos_deployment_target moves off",
         ),
         "forbidden": (
-            "above openD3's ${MOLTENVK_MAX_MINOS} deployment target",
-            "until openD3's own macos_deployment_target moves off",
+            f"above {UPSTREAM}'s ${{MOLTENVK_MAX_MINOS}} deployment target",
+            f"until {UPSTREAM}'s own macos_deployment_target moves off",
         ),
     },
 }

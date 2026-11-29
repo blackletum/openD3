@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exercise tools/master/opend3_master.py over loopback (MP-19), without the game.
 
-Starts the master on a free loopback port and plays both sides of the Quake 4
-master protocol against it with the byte layouts the engine writes and reads
+Starts the master on a free loopback port and plays both sides of the master
+protocol against it with the byte layouts the engine writes and reads
 (src/framework/async/AsyncServer.cpp MasterHeartbeat and ProcessGetInfoMessage,
 AsyncClient.cpp GetNETServers and ProcessServersList(Ext)Message):
 
@@ -86,7 +86,7 @@ def main() -> int:
                         f"{name}: a heartbeat is answered by getInfo and a challenge")
                 challenge = struct.unpack_from("<i", data, len(oob("getInfo")))[0]
                 if answer == "right":
-                    sock.sendto(info_response(challenge, {"si_name": name, "si_map": "mp/q4dm1", "si_maxPlayers": "8",
+                    sock.sendto(info_response(challenge, {"si_name": name, "si_map": "mp/d3dm1", "si_maxPlayers": "8",
                                                           "fs_game": info_game}, ["A", "B"]), address)
                 elif answer == "wrong":
                     sock.sendto(info_response(challenge ^ 1, {"si_name": name, "fs_game": info_game}, []), address)
@@ -139,7 +139,7 @@ def main() -> int:
                     f"the JSON list holds the two verified servers: {document}")
             entry = next(entry for entry in document["servers"] if entry["name"] == "Good")
             require(entry["address"] == f"127.0.0.1:{good.getsockname()[1]}" and entry["players"] == 2 and entry["maxPlayers"] == 8
-                    and entry["map"] == "mp/q4dm1" and entry["game"] == GAME and entry["protocol"] == PROTOCOL, f"the entry's fields: {entry}")
+                    and entry["map"] == "mp/d3dm1" and entry["game"] == GAME and entry["protocol"] == PROTOCOL, f"the entry's fields: {entry}")
             for sock in (good, forged, silent, other_game, client):
                 sock.close()
         finally:

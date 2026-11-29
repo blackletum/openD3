@@ -1,43 +1,36 @@
 #!/usr/bin/env python3
-"""Guards the agreements that keep combat effects visible to multiplayer clients.
+"""Guards the engine agreements a multiplayer client depends on.
 
 A multiplayer client never runs idGameLocal::RunFrame - the engine drives it
 through ClientReadSnapshot / ClientProcessReliableMessage / ClientPrediction.
-Anything the effect system needs that is only maintained from the server frame
-is therefore dead on a client, and the failure is silent: effects simply stop
-appearing, with no warning and no crash.  Two of those went unnoticed for a long
-time, so they are pinned here:
+Anything that is only maintained from the server frame is therefore dead on a
+client, and the failure is silent. These engine-side agreements are pinned here:
 
   * The BSE effect rate limiter is a leaky bucket per effect category.  It used
-    to drain a fixed step per bse->StartFrame(), and the only StartFrame call
-    site in the whole tree is idGameLocal::RunFrame.  On a client the bucket
-    only ever filled, and nine EC_IMPACT effects after a map load every bullet
-    impact effect was filtered for the rest of the map.  The drain must be
-    driven by elapsed time and must happen on the way in to CanPlayRateLimited,
-    so it cannot depend on any particular frame loop calling it.
+    to drain a fixed step per bse->StartFrame(), which only a server frame calls.
+    The drain must be driven by elapsed time and must happen on the way in to
+    CanPlayRateLimited, so it cannot depend on any particular frame loop calling
+    it.  BSE stays compiled in openD3 for custom content, though Doom 3 itself
+    does not drive it.
 
-  * idGameLocal::InPlayerConnectedArea answers from playerConnectedAreas, which
-    only SetupPlayerPVS builds and only RunFrame calls.  With no connected-area
-    set to consult it has to fail open, or rvClientEffect::Think marks every
-    bound effect on a client as unreachable from the view.
+  * The snapshot clock the engine stamps and the clock Doom 3's idGameLocal
+    keeps must climb the same ladder (validate_network_clock).
 
-The receive paths matter too: charging the rate limiter through both
-CanPlayRateLimited() and Filtered() spends the budget twice per replicated
-effect, and a NULL decl off the wire has to be rejected before it reaches
-rvClientEffect.  The single-player tree was repaired for these; the multiplayer
-tree is a separate fork and has to be checked independently.
+  * A reliable game message for a client number past the client array is the
+    game's demo pseudo client and must not be broadcast.
+
+Upstream's checks of its Quake 4 game library (rvClientEffect's connected-area
+test, the BSE receive paths of its idEntity events, rvWeapon's hitscan decls)
+are gone: openD3's game is Doom 3's, which has none of them.
 """
 
 from __future__ import annotations
 
-import os
 import re
-import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)).resolve()
 
 
 def read(path: Path) -> str:
@@ -87,94 +80,20 @@ def validate_rate_limiter() -> None:
         )
 
 
-def validate_client_connected_area() -> None:
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    local = read(mp / "Game_local.cpp")
-    connected = body_of(
-        local, "bool idGameLocal::InPlayerConnectedArea( idEntity *ent ) const", "game Game_local.cpp"
-    )
-    # playerConnectedAreas is only built by SetupPlayerPVS, which only RunFrame calls.
-    if re.search(r"playerConnectedAreas\.i == -1\s*\)\s*\{\s*return false;", connected):
-        raise AssertionError(
-            "idGameLocal::InPlayerConnectedArea returns false with no connected-area set; on a "
-            "client that flags every bound rvClientEffect as outside the view"
-        )
-    require(connected, "return isClient;", "idGameLocal::InPlayerConnectedArea")
-
-
-def validate_receive_paths() -> None:
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    entity = read(mp / "Entity.cpp")
-    network = read(mp / "Game_network.cpp")
-
-    receive = body_of(
-        entity,
-        "bool idEntity::ClientReceiveEvent( int event, int time, const idBitMsg &msg )",
-        "game Entity.cpp",
-    )
-    unreliable = body_of(
-        network, "void idGameLocal::ProcessUnreliableMessage( const idBitMsg &msg )", "game Game_network.cpp"
-    )
-
-    for name, block in (
-        ("idEntity::ClientReceiveEvent", receive),
-        ("idGameLocal::ProcessUnreliableMessage", unreliable),
-    ):
-        # Filtered() already charges the category; asking CanPlayRateLimited as well
-        # spends the budget twice for one effect.
-        if "CanPlayRateLimited" in block:
-            raise AssertionError(
-                f"{name} charges the effect rate limiter directly; Filtered() already does that, "
-                "so the replicated effect pays twice"
-            )
-        require(block, "bse->Filtered(", name)
-        require(block, "SetGravity(", name)
-
-    # A decl that failed to resolve off the wire must not reach rvClientEffect.
-    for count, name in ((2, "EVENT_PLAYEFFECT/EVENT_PLAYEFFECT_JOINT"),):
-        if receive.count("if ( !effect ) {") + receive.count("if ( !effect ||") < count:
-            raise AssertionError(f"{name} in game Entity.cpp does not reject a NULL decl")
-    if "if ( !decl ||" not in unreliable and "if ( !decl ) {" not in unreliable:
-        raise AssertionError(
-            "GAME_UNRELIABLE_MESSAGE_EFFECT in game Game_network.cpp does not reject a NULL decl"
-        )
-
-
-def validate_hitscan_attack_def() -> None:
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    weapon = read(mp / "Weapon.cpp")
-    init = body_of(weapon, "void rvWeapon::InitDefs( void )", "game Weapon.cpp")
-    # rvWeapon::Hitscan transmits one index for both fire modes, so a weapon whose
-    # only hitscan is the alt one still has to publish a resolvable decl index.
-    if init.count("hitscanAttackDef = def->Index();") < 2:
-        raise AssertionError(
-            "rvWeapon::InitDefs leaves hitscanAttackDef unset for def_althitscan; the client then "
-            "resolves DeclByIndex( -1 ) for that weapon's impact effects"
-        )
-
-
 def validate_network_clock() -> None:
     """The engine's snapshot clock and idGameLocal's clock must be the same ladder.
 
     The snapshot header carries gameTime, idGameLocal::ClientReadSnapshot assigns it
     straight to gameLocal.time, and the game then compares that against timestamps the
-    SERVER's gameLocal.time produced - idProjectile::launchTime, the time stamped into
+    SERVER's gameLocal.time produced - a projectile's launch time, the time stamped into
     every entity event.  If the two advance at different rates the gap grows without
-    bound: client-side projectile dead reckoning walks its projectiles further and
-    further past where they really are, and replicated events age out of the 300ms
-    window in idEntity::ClientReceiveEvent.  Neither half may move without the other.
+    bound and replicated events age out of idEntity::ClientReceiveEvent's window.
+    Doom 3's game steps its clock by a fixed USERCMD_MSEC per frame, so the engine must
+    stamp gameFrame * GetUserCmdMSec(), and GetUserCmdMSec() must be USERCMD_MSEC.
     """
     server = read(ROOT / "src" / "framework" / "async" / "AsyncServer.cpp")
     client = read(ROOT / "src" / "framework" / "async" / "AsyncClient.cpp")
+    common = read(ROOT / "src" / "framework" / "Common.cpp")
 
     engine_exact = "gameTime = common->GetUserCmdTime( gameFrame );" in server
     engine_tic = "gameTime = gameFrame * common->GetUserCmdMSec();" in server
@@ -183,32 +102,29 @@ def validate_network_clock() -> None:
             "idAsyncServer::RunFrame no longer stamps gameTime in a recognised way; the "
             "snapshot clock has to stay in step with idGameLocal's clock"
         )
-    if "snapshotGameTime = snapshotGameFrame * common->GetUserCmdMSec();" not in client:
-        if engine_tic:
-            raise AssertionError(
-                "idAsyncClient advances snapshotGameTime on a different ladder from "
-                "idAsyncServer's gameTime"
-            )
-
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    local = read(mp / "Game_local.cpp")
-    game_tic = "time += GetMSec();" in local
-    game_exact = "time = common->GetUserCmdTime( framenum );" in local
-
-    if game_tic and not engine_tic:
+    if not engine_tic:
         raise AssertionError(
-            "idGameLocal advances gameLocal.time by GetUserCmdMSec() while the engine "
-            "stamps snapshots from GetUserCmdTime()'s exact ladder; the two clocks drift "
-            "apart and every replicated timestamp decays with map time"
+            "idAsyncServer::RunFrame stamps snapshots from GetUserCmdTime()'s exact ladder, "
+            "but Doom 3's idGameLocal advances by a fixed USERCMD_MSEC per frame"
         )
-    if game_exact and not engine_exact:
-        raise AssertionError(
-            "idGameLocal moved to the exact user-cmd time ladder; idAsyncServer::RunFrame "
-            "has to stamp gameTime with common->GetUserCmdTime( gameFrame ) to match"
-        )
+    require(client, "snapshotGameTime = snapshotGameFrame * common->GetUserCmdMSec();",
+            "idAsyncClient's snapshot clock on idAsyncServer's ladder")
+    require(client, "gameTime = gameFrame * common->GetUserCmdMSec();", "idAsyncClient's game clock")
+    user_cmd_msec = body_of(common, "int idCommonLocal::GetUserCmdMSec( void ) const {", "Common.cpp")
+    require(user_cmd_msec, "return USERCMD_MSEC;", "idCommonLocal::GetUserCmdMSec")
+
+    # Doom 3's game: a fixed USERCMD_MSEC step per frame, and the snapshot's
+    # gameTime taken as is on a client. Both trees share the network code.
+    header = read(ROOT / "src" / "game" / "Game_local.h")
+    if not re.search(r"static const int\s+msec = USERCMD_MSEC;", header):
+        raise AssertionError("src/game's idGameLocal::msec is no longer the fixed USERCMD_MSEC step")
+    run_frame = body_of(read(ROOT / "src" / "game" / "Game_local.cpp"),
+                        "gameReturn_t idGameLocal::RunFrame(", "src/game Game_local.cpp")
+    require(run_frame, "time += msec;", "src/game idGameLocal::RunFrame clock step")
+    for tree in ("game", "d3xp"):
+        network = read(ROOT / "src" / tree / "Game_network.cpp")
+        snapshot = body_of(network, "void idGameLocal::ClientReadSnapshot(", f"src/{tree} Game_network.cpp")
+        require(snapshot, "time = gameTime;", f"src/{tree} idGameLocal::ClientReadSnapshot")
 
 
 def validate_reliable_routing() -> None:
@@ -227,19 +143,24 @@ def validate_reliable_routing() -> None:
             "broadcast; the game's MAX_CLIENTS demo pseudo client then doubles every event"
         )
     require(send, "if ( clientNum >= 0 ) {", "idAsyncServer::SendReliableGameMessage")
-    require(
-        send,
-        "if ( captureDemo && idAsyncNetwork::multiViewDemo.IsRecording() )",
-        "idAsyncServer::SendReliableGameMessage MVD capture guard",
-    )
+    capture = "if ( captureDemo && idAsyncNetwork::multiViewDemo.IsRecording() )"
+    require(send, capture, "idAsyncServer::SendReliableGameMessage MVD capture guard")
+    # Multi-view demos need game calls Doom 3's API lacks (gate D9): the capture
+    # is compiled only with OPEND3_ENABLE_MVD, which defaults to 0.
+    gate = send.find("#if OPEND3_ENABLE_MVD")
+    if gate < 0 or gate > send.find(capture):
+        raise AssertionError(
+            "idAsyncServer::SendReliableGameMessage's MVD capture is no longer behind OPEND3_ENABLE_MVD (gate D9)"
+        )
+    for header in ("MultiViewDemo.h", "NetworkSystem.h"):
+        text = read(ROOT / "src" / "framework" / "async" / header)
+        if not re.search(r"#ifndef OPEND3_ENABLE_MVD\s+#define OPEND3_ENABLE_MVD 0", text):
+            raise AssertionError(f"{header} no longer defaults OPEND3_ENABLE_MVD to 0 (gate D9)")
 
 
 def main() -> int:
     try:
         validate_rate_limiter()
-        validate_client_connected_area()
-        validate_receive_paths()
-        validate_hitscan_attack_def()
         validate_network_clock()
         validate_reliable_routing()
     except AssertionError as error:

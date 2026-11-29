@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Pin the campaign chapters and the Single Player menu levels.
+"""Pin the campaign chapters: Doom 3's levels in campaign order.
 
-Every level of a campaign is a chapter in campaign order; a level start
+Every level of the campaign is a chapter in campaign order; a level start
 records it as reached, a start autosave on disk counts too, and starting a
-chapter loads that autosave or starts the level fresh (docs/user/campaigns.md).
-The retained menus reach them from Campaign's CHAPTERS, a fourth Single
-Player level of its own (chapters.rui) beside NEW GAME's difficulty page;
-the stock campaign_menu.gui keeps them on its campaign page.
+chapter loads that autosave or starts the level fresh. The console lists and
+starts them (campaignChapters, campaignChapter <number>), and the engine keeps
+the campaign page verbs a menu would send. openD3 ships no campaign or chapter
+page of its own: upstream's stock campaign_menu.gui and retained campaigns.rui,
+campaign_skill.rui and chapters.rui were Quake 4's and are not checked here.
+The order must match the level table in docs/user/campaigns.md.
 """
 from __future__ import annotations
 
@@ -18,23 +20,15 @@ from filesystem_case_segments import function_body
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The levels' nextMap order in the shipped campaigns. Quake 4 plays storage1
-# and process1 twice, once for each entity filter.
-QUAKE4 = [
-    ("game/airdefense1", ""), ("game/airdefense2", ""), ("game/hangar1", ""), ("game/hangar2", ""),
-    ("game/mcc_landing", ""), ("game/mcc_1", ""), ("game/convoy1", ""), ("game/building_b", ""),
-    ("game/convoy2", ""), ("game/convoy2b", ""), ("game/hub1", ""), ("game/hub2", ""),
-    ("game/medlabs", ""), ("game/walker", ""), ("game/dispersal", ""), ("game/recomp", ""),
-    ("game/putra", ""), ("game/waste", ""), ("game/mcc_2", ""), ("game/storage1", "first"),
-    ("game/storage2", ""), ("game/storage1", "second"), ("game/tram1", ""), ("game/tram1b", ""),
-    ("game/process1", "first"), ("game/process2", ""), ("game/process1", "second"), ("game/network1", ""),
-    ("game/network2", ""), ("game/core1", ""), ("game/core2", ""),
-]
-AWAKENING = [
-    ("game/m01_stranarus_trench1", ""), ("game/m01_stranarus_trench2", ""), ("game/m02_trianfac", ""),
-    ("game/m03_airassault", ""), ("game/m04_prison", ""), ("game/m05_bio", ""), ("game/m06_mcc", ""),
-    ("game/m06_mcc_invasion", ""), ("game/m07_race", ""), ("game/m07_race1", ""), ("game/m07_race2", ""),
-    ("game/m08_cryofac", ""), ("game/m09_valkaryne", ""),
+# Doom 3's levels in nextMap order (docs/user/campaigns.md, "Levels").
+DOOM3 = [
+    ("game/mars_city1", ""), ("game/mc_underground", ""), ("game/mars_city2", ""), ("game/admin", ""),
+    ("game/alphalabs1", ""), ("game/alphalabs2", ""), ("game/alphalabs3", ""), ("game/alphalabs4", ""),
+    ("game/enpro", ""), ("game/commoutside", ""), ("game/communications", ""), ("game/recycling1", ""),
+    ("game/recycling2", ""), ("game/monorail", ""), ("game/delta1", ""), ("game/delta2a", ""),
+    ("game/delta2b", ""), ("game/delta3", ""), ("game/delta4", ""), ("game/hell1", ""),
+    ("game/delta5", ""), ("game/cpu", ""), ("game/cpuboss", ""), ("game/site3", ""),
+    ("game/caverns1", ""), ("game/caverns2", ""), ("game/hellhole", ""),
 ]
 STRINGS = [f"#str_{key}" for key in (*range(231280, 231290), 231551)]
 LANGUAGES = ("english", "french", "german", "italian", "spanish", "brazilian", "polish", "russian", "ukrainian",
@@ -60,14 +54,21 @@ def main() -> int:
     session = read("src/framework/Session.cpp")
     menu = read("src/framework/Session_menu.cpp")
 
-    # The chapters, in campaign order.
-    if table(session, "SESSION_QUAKE4_CHAPTERS") != QUAKE4:
-        raise AssertionError("the Quake 4 chapters must follow the campaign's nextMap order")
-    if table(session, "SESSION_AWAKENING_CHAPTERS") != AWAKENING:
-        raise AssertionError("The Awakening's chapters must follow the campaign's nextMap order")
-    for cvar in ("ui_chaptersQuake4", "ui_chaptersAwakening"):
-        require(session, f'static idCVar {cvar}( "{cvar}", "1", CVAR_GUI | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NOCHEAT,',
-                "each campaign keeps its chapters in its own archived configuration")
+    # The chapters, in campaign order, and the same order the player guide gives.
+    if table(session, "SESSION_DOOM3_CHAPTERS") != DOOM3:
+        raise AssertionError("the Doom 3 chapters must follow the campaign's nextMap order")
+    if re.search(r"static const sessionChapter_t SESSION_(?!DOOM3_)\w+_CHAPTERS\[\]", session):
+        raise AssertionError("a chapter table for another campaign is back in Session.cpp")
+    guide_levels = re.findall(r"^\| [^|]+ \| `(game/[a-z0-9_]+)` \|$", read("docs/user/campaigns.md"), re.M)
+    if guide_levels != [name for name, _ in DOOM3]:
+        raise AssertionError(f"docs/user/campaigns.md lists the levels {guide_levels}, not the chapters' order")
+    # Each chapter is one bit of an integer cvar.
+    if len(DOOM3) > 31:
+        raise AssertionError("the chapter mask holds at most 31 chapters")
+    require(session, 'static idCVar ui_chaptersDoom3( "ui_chaptersDoom3", "1", CVAR_GUI | CVAR_ARCHIVE | CVAR_INTEGER | CVAR_NOCHEAT,',
+            "the campaign keeps its chapters in its archived configuration")
+    require(function_body(session, "static idCVar &Session_CampaignChapterMask("), "return ui_chaptersDoom3;",
+            "the chapter mask")
 
     # Reaching a level records it; devmap and multiplayer do not.
     move = function_body(session, "void idSessionLocal::MoveToNewMap(")
@@ -109,37 +110,6 @@ def main() -> int:
     require(allowlist, '"campaignNew","campaignChapters"', "Campaign may open NEW GAME and CHAPTERS")
     require(allowlist, '"campaignChaptersBack"', "CHAPTERS may climb back")
 
-    # The stock pages: CAMPAIGN and the campaign page with its chapters.
-    # A constant condition never holds in a GUI script, so none guards a
-    # button.
-    gui = read("content/baseod3/pak0/guis/campaign_menu.gui")
-    for window in ("cm_quake4_card", "cm_awakening_card", "cm_skill0", "cm_skill4", "cm_start", "cm_turbo", "cm_chapters",
-                   "cm_chapter_start", "cm_campaigns_back", "cm_campaign_back", "cm_chapter_back", "cm_blocker"):
-        require(gui, f"windowDef {window}\n", "the stock campaign pages")
-    require(gui, "listDef cm_chapter_list\n", "the stock chapter list")
-    require(gui, "listname\tchapters", "the stock chapter list's state")
-    if re.search(r"if \( 1 \)", gui):
-        raise AssertionError("a constant condition never holds in a GUI script")
-    for command in ("campaignQuake4", "campaignAwakening", "campaignBack", "campaignSkillBack", "campaignSkillStart",
-                    "campaignSkillTurbo", "campaignChapterSelect", "campaignChapterStart"):
-        require(gui, command, "the stock pages' commands")
-    chapter_start = gui[gui.index("windowDef cm_chapter_start\n"):gui.index("windowDef cm_chapter_back\n")]
-    require(chapter_start, 'if ( "gui::chapter_open" == 1 ) {', "a locked chapter's START stays dark")
-
-    # The retained pages: Campaign's NEW GAME and CHAPTERS, and CHAPTERS'
-    # own page with a row for every chapter; the difficulty page has none.
-    campaigns = read("content/baseod3/pak0/guis/menu/campaigns.rui")
-    for needle in ('"id": "newgame"', '"id": "chapters"', '"campaignNew"', '"campaignChapters"', '"detailEnterChapters"'):
-        require(campaigns, needle, "Campaign's NEW GAME and CHAPTERS")
-    skill = read("content/baseod3/pak0/guis/menu/campaign_skill.rui")
-    if "chapters-plate" in skill or "campaignChapterStart" in skill:
-        raise AssertionError("the difficulty page no longer holds the chapters")
-    page = read("content/baseod3/pak0/guis/menu/chapters.rui")
-    rows = len(re.findall(r'"id": "row-\d+",\n\s*"type": "group"', page)) or len(set(re.findall(r'"row-(\d+)"', page)))
-    if rows < len(QUAKE4):
-        raise AssertionError(f"the CHAPTERS page holds {rows} chapter rows, fewer than Quake 4's {len(QUAKE4)} levels")
-    for request in ("campaignChapterSelect", "campaignChapterStart", "campaignChaptersBack"):
-        require(page, request, "the CHAPTERS page's requests")
     select = function_body(session, "static void Session_CampaignSelect_f(")
     require(select, '"chapters"', "an engine reload into a campaign continues onto its CHAPTERS")
 
@@ -148,9 +118,6 @@ def main() -> int:
         strings = read(f"content/baseod3/pak0/strings/{language}_opend3.lang")
         for key in STRINGS:
             require(strings, f'\t"{key}"\t"', f"{language}_opend3.lang")
-    guide = read("docs/user/campaigns.md")
-    for needle in ("## Chapters", "`campaignChapters`", "`campaignChapter <number>`"):
-        require(guide, needle, "the campaign guide")
     print("campaign_chapters: ok")
     return 0
 

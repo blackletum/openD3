@@ -13,7 +13,6 @@ from filesystem_case_segments import function_body
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT))
 
 SUPPORT = r'''
 #include <algorithm>
@@ -26,8 +25,8 @@ SUPPORT = r'''
 #include <map>
 #include <string>
 #include <vector>
-#define BASE_GAMEDIR "q4base"
-#define BASE_MPGAMEDIR "q4mp"
+#define BASE_GAMEDIR "base"
+#define BASE_MPGAMEDIR "base"
 #define OPEND3_GAMEDIR "baseod3"
 static const int MAX_STRING_CHARS = 1024;
 class idStr {
@@ -169,15 +168,15 @@ int main() {
         "/home/Player/openD3/baseod3/mapcycle.scriptcfg",
         "\\\\Host\\Games\\baseod3\\mapcycle.scriptcfg",
         "baseod3/mapcycle.scriptcfg", "mapcycle.scriptcfg",
-        "E:/Quake4/q4base/mapcycle.scriptcfg", "q4base/mapcycle.scriptcfg",
-        "q4mp/mapcycle.scriptcfg", "/games/baseod3/pak001.pk4/mapcycle.scriptcfg",
-        "E:\\Quake4\\q4base\\pak001.PK4\\mapcycle.scriptcfg"
+        "E:/Doom 3/base/mapcycle.scriptcfg", "base/mapcycle.scriptcfg",
+        "/games/baseod3/pak000.pk4/mapcycle.scriptcfg",
+        "E:\\Doom 3\\base\\pak000.PK4\\mapcycle.scriptcfg"
     };
     for (const auto *path : roots) Include(path, "scripts/defs.script", "scripts/defs.script");
     Include("E:/Games/baseod3/scripts/main.script", "defs.script", "scripts/defs.script");
     Include("/home/Player/baseod3/scripts/main.script", "scripts/defs.script", "scripts/defs.script");
     Include("scripts/main.script", "scripts/defs.script", "scripts/defs.script");
-    Include("/games/q4base/pak002.pk4/scripts/maps/start.script", "actors.script", "scripts/maps/actors.script");
+    Include("/games/base/pak002.pk4/scripts/maps/start.script", "actors.script", "scripts/maps/actors.script");
     Include("E:\\Games\\baseod3\\scripts\\maps\\start.script", "actors.script", "scripts/maps/actors.script");
     fs_game.value = "coop"; fs_game_base.value = "baseod3";
     Include("/home/Player/coop/mapcycle.scriptcfg", "scripts/defs.script", "scripts/defs.script");
@@ -237,7 +236,7 @@ def main() -> None:
     (ROOT / ".tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="parser-include-", dir=ROOT / ".tmp") as directory:
         temporary = Path(directory)
-        for name, tree in (("engine", ROOT), ("gamelibs", GAME_ROOT)):
+        for name, tree in (("engine", ROOT),):
             source = (tree / "src/idlib/Parser.cpp").read_text(encoding="utf-8")
             helpers = source[source.index("static bool Parser_IsAbsolutePath("):source.index("/*\n================\nidParser::Directive_include")]
             directive = function_body(source, "int idParser::Directive_include(")
@@ -254,7 +253,7 @@ def main() -> None:
                     command += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
             subprocess.run(command, cwd=temporary, check=True)
             subprocess.run([str(executable)], cwd=temporary, check=True)
-    print("parser_include_paths_contract: PASS (engine and GameLibs)")
+    print("parser_include_paths_contract: PASS")
 
 
 if __name__ == "__main__":

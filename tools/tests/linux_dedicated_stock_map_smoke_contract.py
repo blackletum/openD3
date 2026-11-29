@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static contract for opt-in Linux stock-map dedicated gameplay evidence."""
+"""Static contract for the dedicated server's presentation and splash exclusions."""
 
 from pathlib import Path
 
@@ -22,132 +22,15 @@ def reject(haystack: str, needle: str, context: str) -> None:
 
 
 def main() -> None:
-    runner = read("tools/tests/linux_dedicated_stock_map_smoke.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
-    validator = read("tools/validation/opend3_validate.py")
-    status_ledger = read("docs/dev/prey-rebase/status-ledger.md")
+    # Upstream also checked its stock-map runner (Prey's game/dmroadhouse), the
+    # GitHub workflows and validation entries that ran it and openPREY's status
+    # ledger. openD3 has none of them (roadmap QA-01, PLAT-01); what is left is
+    # the dedicated server's presentation and splash exclusions in the engine.
     session = read("src/framework/Session.cpp")
     linux_main = read("src/sys/linux/main.cpp")
     macos_main = read("src/sys/macos/macos_sdl3_main.cpp")
     posix_console = read("src/sys/posix/posix_syscon.cpp")
 
-    for token in (
-        'MAP_NAME = "game/dmroadhouse"',
-        'REPORT_SCHEMA_VERSION = 1',
-        'REPORT_TYPE = "linux-wayland-stock-dedicated"',
-        '"--dedicated-executable"',
-        '"--client-executable"',
-        '"--basepath"',
-        '"--output-root"',
-        '"--physical-hardware"',
-        '"--port"',
-        '"--server-ready-timeout"',
-        '"--client-timeout"',
-        '"--shutdown-timeout"',
-        "validate_native_elf",
-        'if arch != native_arch:',
-        "host_evidence = collect_linux_host_evidence()",
-        "reject_virtualized_physical_attestation(host_evidence)",
-        '"packaged runtime architecture mismatch:',
-        '("packaged openD3 mod manifest", mod_manifest)',
-        '("packaged openD3 pak0.pk4", opend3_pak0)',
-        '("packaged openD3 pak1.pk4", opend3_pak1)',
-        'install_root / "base"',
-        '"refusing stock-map evidence because the staged package contains retail base overrides:',
-        'home / ".local" / "share" / "opend3"',
-        "server_command = [str(dedicated)]",
-        "client_command = [str(client)]",
-        '("sys_consoleWindow", "0")',
-        "Selected game module: logical='game'",
-        "expected_module_marker(game_module, arch)",
-        '"Server decl checksum:"',
-        'f"Map: {MAP_NAME}"',
-        'f"Dedicated map ready: {MAP_NAME}"',
-        '"SDL_VIDEO_DRIVER": "wayland"',
-        '"SDL_VIDEODRIVER": "wayland"',
-        "stat.S_ISSOCK(socket_mode)",
-        '"Wayland display path is not a live Unix socket:',
-        'client_environment.pop("DISPLAY", None)',
-        'client_environment.pop("OPEND3_FORCE_X11", None)',
-        'server_environment.pop(name, None)',
-        'tempfile.TemporaryDirectory(prefix=f"opend3-ded-xdg-{arch}-")',
-        '"XDG_RUNTIME_DIR": str(server_runtime)',
-        'SERVER_VIDEO_DRIVER_CANARY = "opend3-dedicated-must-not-init-video"',
-        'server_environment["SDL_VIDEO_DRIVER"] = SERVER_VIDEO_DRIVER_CANARY',
-        'server_environment["SDL_VIDEODRIVER"] = SERVER_VIDEO_DRIVER_CANARY',
-        'private dedicated XDG runtime socket path would exceed the Linux limit',
-        'find_server_video_markers',
-        '"nonempty dedicated engine log"',
-        '"nonempty client engine log"',
-        'ordered_pattern_failures',
-        '"serverLifecycleOrderFailures": server_sequence_failures',
-        '"clientLifecycleOrderFailures": client_sequence_failures',
-        '"received connect response from"',
-        'r"SpawnPlayer:\\s*\\d+"',
-        '"AutoExecAfterMapLoad: first active draw observed"',
-        '"Renderer tier contract:"',
-        '"r_rendererMetrics 1"',
-        '"rendererBenchmarkCapture"',
-        '"rendererBenchmark capture("',
-        'int(samples.group(1)) > 0',
-        "validate_nontrivial_tga",
-        'process.stdin.write("quit\\n")',
-        "stop_process(server_process, args.shutdown_timeout, server_ready)",
-        'client_abort_reason = "client timeout"',
-        '"--------------- Game Shutdown ---------------"',
-        '"missingMarkers": missing',
-        '"reportSchemaVersion": REPORT_SCHEMA_VERSION',
-        '"reportType": REPORT_TYPE',
-        '"fatalMarkers": fatal',
-        '"physicalHardwareAttested": bool(args.physical_hardware)',
-        '"virtualMachineDetected": host_evidence["virtualMachineDetected"]',
-        '"containerDetected": host_evidence["containerDetected"]',
-        '"virtualizationInspection": host_evidence',
-        '"nativeProcessArchitecture": True',
-        'run_dir / "report.json"',
-    ):
-        require(runner, token, "Linux stock-map dedicated smoke runner")
-
-    for token in (
-        "/run/user/0",
-        "Program Files",
-        "steamapps",
-        "r_rendererPerfThreshold",
-        '"dummy"',
-        "baseod3",
-        "q4base",
-        "game-mp_",
-        "openD3-client",
-        "openD3-ded",
-        "Quake 4",
-    ):
-        reject(runner, token, "portable opt-in Linux stock-map runner")
-
-    for workflow, name in ((commit, "commit validation"), (push, "push validation")):
-        require(workflow, "tools/tests/linux_dedicated_stock_map_smoke.py", f"{name} syntax coverage")
-        require(workflow, "tools/tests/linux_physical_host_evidence.py", f"{name} host-evidence syntax coverage")
-        require(
-            workflow,
-            "python tools/tests/linux_dedicated_stock_map_smoke_contract.py",
-            f"{name} static contract coverage",
-        )
-        require(
-            workflow,
-            "python tools/tests/linux_physical_host_evidence_contract.py",
-            f"{name} host-evidence behavior coverage",
-        )
-    require(
-        validator,
-        'root / "tools" / "tests" / "linux_dedicated_stock_map_smoke_contract.py"',
-        "shared validation static contract coverage",
-    )
-    require(
-        validator,
-        'root / "tools" / "tests" / "linux_physical_host_evidence_contract.py"',
-        "shared validation host-evidence behavior coverage",
-    )
-    require(status_ledger, "TODO-RELEASE-LANES", "release-lane deferral policy")
     # openD3-ded is always a dedicated server; the client is one with
     # net_serverDedicated 1 and no device, and skips the same presentation.
     require(

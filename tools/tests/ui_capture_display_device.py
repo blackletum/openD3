@@ -359,10 +359,10 @@ class DisplayCaptureRestrictionsTests(unittest.TestCase):
                 executable = runtime / ('openD3-client_x64.exe' if capture.os.name == 'nt' else 'openD3-client_x64')
                 executable.write_bytes(b'fake binary; never executed')
                 assets = root / 'assets'
-                (assets / 'q4base').mkdir(parents=True)
+                (assets / 'base').mkdir(parents=True)
                 (root / '.vscode').mkdir()
-                gameplay = ['+spawnServer', 'mp/q4dm1'] if mode == 'mp' else ['+map', 'game/airdefense1']
-                profile = {'name': '(MP) q4dm1 test GL' if mode == 'mp' else '(SP) airdefense1 test GL',
+                gameplay = ['+set', 'si_map', 'game/mp/d3dm1', '+spawnServer'] if mode == 'mp' else ['+map', 'game/mars_city1']
+                profile = {'name': '(MP) d3dm1 test GL' if mode == 'mp' else '(SP) mars_city1 test GL',
                            'args': ['+set', 'R_FULLSCREEN', '1', '+seta', 'r_hiddenWindow', '0',
                                     '+set', 'in_mouse', '1', '+set', 'ui_autoJoin', '99', '+set', 'r_renderApi', 'other'] + gameplay}
                 (root / '.vscode/launch.json').write_text(json.dumps({'configurations': [profile]}), encoding='utf-8')
@@ -399,7 +399,7 @@ class DisplayCaptureRestrictionsTests(unittest.TestCase):
                                    'g_autoExecAfterMapLoad': 'display-device.cfg', 'r_windowWidth': '1280',
                                    'r_windowHeight': '720'}.items():
                     self.assertEqual(values[key.lower()], value)
-                self.assertEqual(command[-2:], gameplay)
+                self.assertEqual(command[-len(gameplay):], gameplay)
                 self.assertEqual(kwargs['cwd'], runtime)
                 self.assertEqual((output / 'save/baseod3/display-device.cfg').read_text(encoding='utf-8'), capture.script_for_renderer(renderer))
                 metadata = json.loads((output / 'capture.json').read_text(encoding='utf-8'))

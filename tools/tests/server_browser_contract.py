@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Execute the production server scanner against bounded network/UI/file doubles."""
+"""Execute the production server scanner against bounded network/UI/file doubles.
+
+Upstream's version also checked the browser's MP-14 modifier names
+(idServerScan::MatchTypeName, which openD3 keeps out with Quake 4's
+modifiers) and its match limits against src/game/mp/GameTypes.cpp, upstream's
+Quake 4 game library; both are gone. Every label the scanner looks up must
+still be in each of openD3's language tables.
+"""
 from pathlib import Path
 import re
 import shutil
@@ -435,27 +442,6 @@ int main(){
      auto d=server("10.4.0.1",5,"",0);d.challenge=net.GetChallenge();assert(net.InfoResponse(d)>=0);
      assert(!std::strcmp(net.GetLoadNotice(),"Scanning 2/2: 10.4.0.1:28004")&&net.GetLoadProgress()==1.0f);
      net.Shutdown();}
-    // A modified match (roadmap MP-14) says so: the game type as the server's
-    // si_modifiers qualifies it, and one more details line. The text is a
-    // remote server's, so only words the browser knows count.
-    {idUserInterface tip;idServerScan m;m.GUIConfig(&tip,"serverList");m.GUIInit();m.SetupLANScan();
-     auto insta=server("10.6.0.1",5,"Insta",0);insta.challenge=m.GetChallenge();
-     insta.serverInfo.Set("si_modifiers","instagib");assert(m.InfoResponse(insta)==0);
-     auto mixed=server("10.6.0.2",5,"Mixed",0);mixed.challenge=m.GetChallenge();
-     mixed.serverInfo.Set("si_modifiers","quadhog vampiric arena:rocketlauncher nopowerups");assert(m.InfoResponse(mixed)==1);
-     auto hostile=server("10.6.0.3",5,"Hostile",0);hostile.challenge=m.GetChallenge();
-     hostile.serverInfo.Set("si_modifiers","%s%n%s INSTAGIB arena:..\\x arena: unknown instagibx");assert(m.InfoResponse(hostile)==2);
-     auto plain=server("10.6.0.4",5,"Plain",0);plain.challenge=m.GetChallenge();assert(m.InfoResponse(plain)==3);
-     idStr address;idStrList players,settings;
-     assert(m.GetServerDetails(0,address,players,settings)&&settings.Num()==8&&settings[7]==idStr("Modifiers: Instagib"));
-     assert(idServerScan::MatchTypeName(insta.serverInfo)==idStr(va("Instagib %s",idServerScan::GameTypeName("DM"))));
-     assert(m.GetServerDetails(1,address,players,settings)&&settings.Num()==8&&
-            settings[7]==idStr("Modifiers: Quad Hog, Vampiric Damage, Rocket Launcher only, No Powerups"));
-     assert(idServerScan::MatchTypeName(mixed.serverInfo)==idStr(va("Vampiric Quad Hog %s (Rocket Launcher)",idServerScan::GameTypeName("DM"))));
-     assert(m.GetServerDetails(2,address,players,settings)&&settings.Num()==8&&settings[7]==idStr("Modifiers: Instagib"));
-     assert(idServerScan::MatchTypeName(hostile.serverInfo)==idStr(va("Instagib %s",idServerScan::GameTypeName("DM"))));
-     assert(m.GetServerDetails(3,address,players,settings)&&settings.Num()==7);
-     assert(idServerScan::MatchTypeName(plain.serverInfo)==idStr(idServerScan::GameTypeName("DM")));}
     // A server's details, as the stock browser's tooltip shows them: its
     // address, its players' names as the browser reads them, and its settings
     // with the limit its game type ends on. The tooltip follows the hovered
@@ -518,11 +504,16 @@ int main(){
 
 
 def main() -> None:
+    licensee = (ROOT / "src/framework/licensee.h").read_text(encoding="utf-8")
+    gamedir = re.search(r'#define OPEND3_GAMEDIR\s+("[^"]+")', licensee)
+    if gamedir is None:
+        raise AssertionError("licensee.h no longer defines OPEND3_GAMEDIR")
     scan = (ROOT / "src/framework/async/ServerScan.cpp").read_text(encoding="utf-8")
     scan = scan.replace('#include "../../ui/ListGUILocal.h"', "")
     header = (ROOT / "src/framework/async/ServerScan.h").read_text(encoding="utf-8")
     list_interface = (ROOT / "src/ui/ListGUI.h").read_text(encoding="utf-8")
-    support = SUPPORT.replace("// PRODUCTION_LIST_GUI_INTERFACE", list_interface)
+    support = (f"#define OPEND3_GAMEDIR {gamedir.group(1)}\n" +
+               SUPPORT.replace("// PRODUCTION_LIST_GUI_INTERFACE", list_interface))
     client = (ROOT / "src/framework/async/AsyncClient.cpp").read_text(encoding="utf-8")
     response = function_body(client, "void idAsyncClient::ProcessInfoResponseMessage(")
     if not response.index("if ( msg.IsReadOverflowed() )") < response.index("serverList.InfoResponse( serverInfo )"):
@@ -535,25 +526,6 @@ def main() -> None:
         missing = labels - set(re.findall(r'"(#str_\d+)"', tables))
         if missing:
             raise AssertionError(f"Browser labels missing from {language}: {sorted(missing)}")
-    # The limit the browser's details name for each public game type is the
-    # one the game's descriptor table ends the match on.
-    types = (ROOT / "src/game/mp/GameTypes.cpp").read_text(encoding="utf-8")
-    table = types[types.index("mpGameTypeInfoTable[] = {"):types.index("};", types.index("mpGameTypeInfoTable[] = {"))]
-    expected = {}
-    for name, flags, public in re.findall(r'\{\s*GAME_\w+,\s*"([^"]+)",[^{}]*?\n\s*([A-Z_| ]+?),\s*(?:\n\s*)?MP_GAMESTATE_\w+,\s*(true|false)\s*\}', table):
-        if public != "true":
-            continue
-        flags = {flag.strip() for flag in flags.split("|")}
-        expected[name] = ("si_captureLimit" if "GTF_CAPTURELIMIT" in flags else "si_roundLimit" if "GTF_ROUNDLIMIT" in flags
-                          else "si_controlTime" if "GTF_DEADZONE" in flags else "si_fragLimit" if "GTF_FRAGLIMIT" in flags else "?")
-    limits = scan[scan.index("static void ServerBrowserMatchLimit("):scan.index("static const char *ServerBrowserGameType(")]
-    listed = lambda array: re.findall(r'"([^"]+)"', re.search(array + r'\[\] = \{([^}]*)\}', limits).group(1))
-    actual = {name: "si_fragLimit" for name in expected}
-    actual.update({name: "si_captureLimit" for name in listed("capture")})
-    actual.update({name: "si_roundLimit" for name in listed("rounds")})
-    actual["DeadZone"] = "si_controlTime"
-    if len(expected) != 12 or "?" in expected.values() or actual != expected:
-        raise AssertionError(f"the browser's match limits drifted from the game types: {expected} != {actual}")
     compiler = next((p for name in ("clang++", "g++", "c++") if (p := shutil.which(name))), None)
     if compiler is None:
         raise RuntimeError("a C++ compiler is required")

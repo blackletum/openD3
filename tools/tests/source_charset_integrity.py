@@ -163,25 +163,10 @@ def validate_str_tables_keep_high_bytes() -> None:
             cursor = end + 1
 
 
-def validate_ci_smoke() -> None:
-    for relative_path, context in (
-        (".github/workflows/push-verification.yml", "push verification workflow"),
-        (".github/workflows/commit-validation.yml", "commit validation workflow"),
-        ("tools/validation/opend3_validate.py", "validation runner"),
-    ):
-        source = (ROOT / relative_path).read_text(encoding="utf-8")
-        if "source_charset_integrity.py" not in source:
-            raise AssertionError(
-                f"Missing 'source_charset_integrity.py' in {context} "
-                f"({relative_path})"
-            )
-
-
 def main() -> int:
     validate_no_replacement_characters()
     validate_lexer_punctuation_bytes()
     validate_str_tables_keep_high_bytes()
-    validate_ci_smoke()
     print("source_charset_integrity: ok")
     return 0
 

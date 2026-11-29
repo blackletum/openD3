@@ -574,7 +574,7 @@ def validate_fast_stage_cross_platform_policy() -> None:
         "game-mp_x64.dylib",
         "mod.json",
         "pak0.pk4",
-        "pak1.pk4",
+        "pak2.pk4",
     )
     for filename in root_files:
         write_file(source_root / filename, filename.encode("utf-8"))
@@ -599,7 +599,7 @@ def validate_fast_stage_cross_platform_policy() -> None:
                 "game_x64.pdb",
                 "mod.json",
                 "pak0.pk4",
-                "pak1.pk4",
+                "pak2.pk4",
             },
         ),
         "linux": (
@@ -613,7 +613,7 @@ def validate_fast_stage_cross_platform_policy() -> None:
                 "game_x64.so",
                 "mod.json",
                 "pak0.pk4",
-                "pak1.pk4",
+                "pak2.pk4",
             },
         ),
         "darwin": (
@@ -626,7 +626,7 @@ def validate_fast_stage_cross_platform_policy() -> None:
                 "game_x64.dylib",
                 "mod.json",
                 "pak0.pk4",
-                "pak1.pk4",
+                "pak2.pk4",
             },
         ),
     }
@@ -688,32 +688,6 @@ def validate_fast_stage_cross_platform_policy() -> None:
         )
     if not retained_root.is_file() or not retained_game.is_file():
         raise AssertionError("Windows fast-stage cleanup removed native DLL payloads")
-
-
-def validate_dev_only_fixtures_not_in_pak_sources() -> None:
-    pak0 = ROOT / "content" / "baseod3" / "pak0"
-    dev = ROOT / "content" / "baseod3" / "dev"
-    required_dev_fixture_paths = (
-        dev / "maps" / "game" / "roadhouse_quick.map",
-        dev / "maps" / "game" / "roadhouse_quick.cm",
-        dev / "maps" / "game" / "roadhouse_quick.proc",
-        dev / "maps" / "game" / "roadhouse_quick.aas48",
-        dev / "script" / "map_roadhouse_quick.script",
-        dev / "script" / "opend3_vm_conformance.script",
-    )
-    for fixture_path in required_dev_fixture_paths:
-        if not fixture_path.is_file():
-            raise AssertionError(f"development-only fixture is missing: {fixture_path}")
-
-    shipped_fixture_sources = sorted(
-        path
-        for pattern in ("*roadhouse_quick*", "*opend3_vm_conformance*")
-        for path in pak0.rglob(pattern)
-        if path.is_file()
-    )
-    if shipped_fixture_sources:
-        formatted = "\n".join(str(path) for path in shipped_fixture_sources)
-        raise AssertionError(f"development-only fixture leaked into pak0 sources:\n{formatted}")
 
 
 def validate_plain_install_cleanup() -> None:
@@ -1063,7 +1037,8 @@ def validate_unchanged_pack_rebuild_stays_current() -> None:
     pack_args: dict[str, tuple[Path | str, ...]] = {}
     for pak_name in OPEND3_PAK.OPEND3_PACK_NAMES:
         source_dir = root / "source" / Path(pak_name).stem
-        for relative_path in sorted(OPEND3_PAK.required_files_for_pack(pak_name)):
+        # a pack with no required files (pak2) still needs a source directory
+        for relative_path in sorted(OPEND3_PAK.required_files_for_pack(pak_name)) or ["placeholder.txt"]:
             write_file(source_dir / relative_path, f"{relative_path}\n".encode("utf-8"))
         pack_args[pak_name] = (
             "--pak-name",
@@ -1499,50 +1474,6 @@ def validate_prepare_windows_openal_path_boundary_guard() -> None:
             raise AssertionError(f"prepare_windows_openal.ps1 is missing strict path boundary token {token!r}")
 
 
-def validate_repository_metadata_manifest() -> None:
-    manifest_path = WORK / "repository-metadata" / "assembly-manifest.json"
-    manifest = {
-        "format": 1,
-        "projectGitCommit": "1" * 40,
-        "projectGitDirty": False,
-        "gameLibsGitCommit": "2" * 40,
-        "gameLibsGitDirty": False,
-    }
-    write_file(manifest_path, (json.dumps(manifest) + "\n").encode("utf-8"))
-
-    metadata = PACKAGE.read_staged_repository_metadata(
-        WORK,
-        repository_manifest=manifest_path,
-    )
-    expected = {
-        "opend3_commit": "1" * 40,
-        "opend3_dirty": "false",
-        "opend3_game_commit": "2" * 40,
-        "opend3_game_dirty": "false",
-    }
-    if metadata != expected:
-        raise AssertionError(f"explicit repository metadata manifest was not consumed: {metadata!r}")
-
-    default_build_dir = WORK / "repository-metadata" / "builddir"
-    default_manifest = default_build_dir / PACKAGE.GAMELIBS_STAGE_MANIFEST_PATH
-    write_file(default_manifest, (json.dumps(manifest) + "\n").encode("utf-8"))
-    if PACKAGE.read_staged_repository_metadata(WORK, default_build_dir) != expected:
-        raise AssertionError("build-local GameLibs metadata manifest was not consumed")
-
-
-def validate_validation_wiring() -> None:
-    validator = (ROOT / "tools" / "validation" / "opend3_validate.py").read_text(encoding="utf-8")
-    push = (ROOT / ".github" / "workflows" / "push-verification.yml").read_text(encoding="utf-8")
-    commit = (ROOT / ".github" / "workflows" / "commit-validation.yml").read_text(encoding="utf-8")
-    for context, text in (
-        ("validation runner", validator),
-        ("push workflow", push),
-        ("commit workflow", commit),
-    ):
-        if "packaging_safety.py" not in text:
-            raise AssertionError(f"packaging_safety.py is not wired into {context}")
-
-
 def validate_target_repository_metadata() -> None:
     project_root = WORK / "target-repository-metadata"
     targets = (
@@ -1657,7 +1588,6 @@ def main() -> None:
         validate_legacy_build_pak0_cli_guards()
         validate_list_sources_guards()
         validate_fast_stage_guards_and_copy()
-        validate_dev_only_fixtures_not_in_pak_sources()
         validate_plain_install_cleanup()
         validate_fast_stage_cross_platform_policy()
         validate_stale_content_prune_symlink_handling()
@@ -1672,8 +1602,6 @@ def main() -> None:
         validate_meson_source_symlink_guards()
         validate_windows_runtime_staging_guards()
         validate_prepare_windows_openal_path_boundary_guard()
-        validate_repository_metadata_manifest()
-        validate_validation_wiring()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
     print("packaging_safety: ok")

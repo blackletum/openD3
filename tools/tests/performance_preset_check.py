@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The system check's contract (docs/dev/ui/performance-presets.md "System check").
+"""The system check's contract (docs/dev/ui/retained-menus.md, guis/menu/presetcheck.rui).
 
 Checks that the preset system version moves with the presets, that both
 screens (the retained document and the stock GUI) read what the session
@@ -90,19 +90,19 @@ def screens() -> None:
     allowed = function(read("src/ui/UserInterfaceRetained.cpp"), "bool SessionMenuCommand(const std::string& command) {")
     for verb in VERBS:
         check(f'"{verb}"' in allowed, f"the retained runtime lets {verb} reach the session")
-    check(document["events"]["onActivate"] == [{"op": "call", "event": "checkShow"}], "activation opens the dialog")
+    # openD3's document is its own Doom 3 dialog: activation opens it, then focuses
+    # the first answer and plays its entrance.
+    check(document["events"]["onActivate"][:1] == [{"op": "call", "event": "checkShow"}], "activation opens the dialog")
     check(document["events"]["onBack"] == [{"op": "call", "event": "checkPickLater"}], "Back asks again next time")
-    # The document is generated: it must match its source.
+    # The document is generated (tools/ui/build_doom3_menus.py): it must match its source.
     sys.path.insert(0, str(ROOT / "tools/ui"))
-    import build_retained_screens as generator
-    from retained_preset_check import preset_check_document
+    import build_doom3_menus as generator
+    from doom3_menu_presetcheck import preset_check_document
     built = preset_check_document()
-    generator.safe_frame(built)
-    generator.check_text_bindings(built)
     current = read("content/baseod3/pak0/guis/menu/presetcheck.rui").replace("\r\n", "\n")
-    check(generator.render(built).replace("\r\n", "\n") == current, "guis/menu/presetcheck.rui matches tools/ui/retained_preset_check.py")
+    check(generator.render(built).replace("\r\n", "\n") == current, "guis/menu/presetcheck.rui matches tools/ui/doom3_menu_presetcheck.py")
     check(generator.OUTPUTS["presetcheck"] == ROOT / "content/baseod3/pak0/guis/menu/presetcheck.rui",
-          "build_retained_screens.py writes and checks the document")
+          "build_doom3_menus.py writes and checks the document")
 
 
 def function(source: str, signature: str) -> str:

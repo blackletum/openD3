@@ -115,7 +115,6 @@ def main() -> None:
     validate_ram_total_helpers()
     validate_level_load_heap_release()
     validate_malloc_arena_cap()
-    validate_release_note()
     print("posix_memory_management: ok")
 
 

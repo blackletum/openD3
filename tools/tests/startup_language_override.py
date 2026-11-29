@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Regression checks for startup language override ordering."""
+"""Regression checks for startup language override ordering.
+
+openD3 runs the saved config only when the save path holds its exact name
+(openD3_ExecConfigFromSavePath), and has no earlier config names to migrate
+(upstream's openPREY ones were removed). Quake 4's warning about a missing
+zpak_<language>.pk4 voice archive is compiled out under OPEND3: Doom 3 keeps
+its voice in the base packs.
+"""
 
 import re
 from pathlib import Path
@@ -96,7 +103,7 @@ def validate_language_reload_contract() -> None:
     require_order(init_game, "exec autoexec.cfg", "// run cfg execution\n\tcmdSystem->ExecuteCommandBuffer();", "cfg files before execution")
     require_order(init_game, "// run cfg execution\n\tcmdSystem->ExecuteCommandBuffer();", "StartupVariable( NULL, false );", "cfg execution before command-line reapply")
 
-    # An installer's q4base/autoexec.cfg must not replace the saved Settings language (#199).
+    # An installer's base/autoexec.cfg must not replace the saved Settings language (#199).
     retail_file = function_body(source, "static bool Common_IsRetailGameDirFile( const char *relativePath ) {")
     require(retail_file, "fileSystem->OpenFileRead( relativePath );", "retail autoexec lookup uses the normal search order")
     require(retail_file, "file->GetFullPath();", "retail autoexec origin from the opened file")
@@ -110,7 +117,7 @@ def validate_language_reload_contract() -> None:
     )
     require(init_game, 'savedLanguage = cvarSystem->GetCVarString( "sys_lang" );', "saved language sampled after the config")
     require(init_game, 'cvarSystem->SetCVarString( "sys_lang", savedLanguage.c_str() );', "saved language restored after the installer autoexec")
-    require_order(init_game, "exec \" CONFIG_FILE", 'savedLanguage = cvarSystem->GetCVarString( "sys_lang" );', "config executed before sampling")
+    require_order(init_game, "openD3_ExecConfigFromSavePath( CONFIG_FILE )", 'savedLanguage = cvarSystem->GetCVarString( "sys_lang" );', "config executed before sampling")
     require_order(init_game, 'savedLanguage = cvarSystem->GetCVarString( "sys_lang" );', "exec autoexec.cfg", "sampled before autoexec")
     require_order(init_game, "exec autoexec.cfg", 'cvarSystem->SetCVarString( "sys_lang", savedLanguage.c_str() );', "restored after autoexec")
     require_order(
@@ -141,17 +148,16 @@ def validate_config_filename_migration_contract() -> None:
     )
     init_game = function_body(source, "void idCommonLocal::InitGame( void ) {")
 
-    require(licensee, '"openD3Config.cfg"', "canonical config filename")
-    require(licensee, '"OpenPREYConfig.cfg"', "interim config filename")
-    require(licensee, '"OpenPreyConfig.cfg"', "legacy config filename")
+    require(licensee, '#define CONFIG_FILE\t\t\t\t\t\t"openD3Config.cfg"', "canonical config filename")
+    for name in ("OpenPREYConfig.cfg", "OpenPreyConfig.cfg", "openQ4Config.cfg"):
+        reject(licensee, name, "openD3 carries no other project's config name")
     require(exact_name, "Sys_ListFiles( directory.c_str(), \"\", entries )", "case-exact savepath probe")
     require(exact_name, "idStr::Cmp( entries[i].c_str(), filename.c_str() ) == 0", "case-sensitive filename match")
     require(exec_config, "openD3_SavePathHasExactFilename( relativeFilename )", "config execution case guard")
     require(normalize_case, "rename( loadedOSPath.c_str(), temporaryOSPath.c_str() )", "case-only migration first rename")
     require(normalize_case, "rename( temporaryOSPath.c_str(), canonicalOSPath.c_str() )", "case-only migration canonical rename")
     require(normalize_case, "rename( temporaryOSPath.c_str(), loadedOSPath.c_str() )", "failed migration rollback")
-    require(init_game, "legacyConfigNameToMigrate = INTERIM_CONFIG_FILE;", "interim config migration selection")
-    require(init_game, "legacyConfigNameToMigrate = LEGACY_CONFIG_FILE;", "legacy config migration selection")
+    require(init_game, "openD3_ExecConfigFromSavePath( CONFIG_FILE )", "config execution goes through the case guard")
     require(init_game, "openD3_NormalizeConfigFilenameCase( legacyConfigNameToMigrate );", "runtime filename normalization")
     require_order(
         init_game,
@@ -198,28 +204,17 @@ def validate_language_media_diagnostic() -> None:
         "if ( !HasBaseLanguageMediaPack() )",
         "missing base language-media guard",
     )
+    # Quake 4 only: the voice-archive warning must stay compiled out for Doom 3.
     require(
         startup,
-        "No recognized base Quake 4 language media archive (zpak_<language>.pk4, without a numeric suffix)",
-        "actionable language-media warning",
+        "#if !defined( ID_DEDICATED ) && !defined( OPEND3 )",
+        "Quake 4 language-media warning gate",
     )
-    require(
+    require_order(
         startup,
-        "character dialogue will be incomplete or silent",
-        "language-media warning symptom",
-    )
-    require(
-        startup,
-        "Numbered patch archives such as zpak_english_01.pk4 do not replace the base archive",
-        "patch-only install guidance",
-    )
-    require_regex(
-        startup,
-        r"if\s*\(\s*fs_validateOfficialPaks\.GetBool\(\)\s*\)\s*\{[\s\S]*"
-        r"#ifndef\s+ID_DEDICATED[\s\S]*"
-        r"HasBaseLanguageMediaPack\(\)[\s\S]*"
-        r"#endif[\s\S]*\n\s*\}",
-        "official-media and client-only warning gates",
+        "#if !defined( ID_DEDICATED ) && !defined( OPEND3 )",
+        "if ( !HasBaseLanguageMediaPack() )",
+        "language-media warning inside the OPEND3 gate",
     )
     require_order(
         startup,
@@ -230,16 +225,10 @@ def validate_language_media_diagnostic() -> None:
 
 
 def validate_ci_smoke() -> None:
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
+    # openD3 has no CI workflows yet (openQ4's were removed); local validation
+    # is the registration that remains.
     runner = read("tools/validation/opend3_validate.py")
-
-    for source, context in (
-        (push, "push verification workflow"),
-        (commit, "commit validation workflow"),
-        (runner, "validation runner"),
-    ):
-        require(source, "startup_language_override.py", context)
+    require(runner, "startup_language_override.py", "validation runner")
 
 
 def main() -> None:

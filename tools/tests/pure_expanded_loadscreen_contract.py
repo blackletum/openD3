@@ -163,30 +163,30 @@ int main() {
 /*LEGACY_PATHS*/
 	Expect( "GUIS/Assets/Generated/LoadScreens/Q4DM1_1820X1024.TGA", true );
 	// near misses keep the restart
-	Expect( "guis/assets/generated/loadscreens/q4dm1.tga", false );
-	Expect( "guis/assets/generated/loadscreens/q4dm1_1820x.tga", false );
-	Expect( "guis/assets/generated/loadscreens/q4dm1_x1024.tga", false );
-	Expect( "guis/assets/generated/loadscreens/q4dm1_1820-1024.tga", false );
-	Expect( "guis/assets/generated/loadscreens/q4dm1-1820x1024.tga", false );
+	Expect( "guis/assets/generated/loadscreens/d3dm1.tga", false );
+	Expect( "guis/assets/generated/loadscreens/d3dm1_1820x.tga", false );
+	Expect( "guis/assets/generated/loadscreens/d3dm1_x1024.tga", false );
+	Expect( "guis/assets/generated/loadscreens/d3dm1_1820-1024.tga", false );
+	Expect( "guis/assets/generated/loadscreens/d3dm1-1820x1024.tga", false );
 	Expect( "guis/assets/generated/loadscreens/_1820x1024.tga", false );
 	Expect( "guis/assets/generated/loadscreens/1820x1024.tga", false );
-	Expect( "guis/assets/generated/loadscreens/mp/q4dm1_1820x1024.tga", false );
-	Expect( "guis/assets/generated/loadscreens/mp\\q4dm1_1820x1024.tga", false );
-	Expect( "guis/assets/generated/loadscreens/q4dm1_1820x1024.dds", false );
-	Expect( "guis/assets/generated/loadscreens/q4dm1_1820x1024.tga.tmp", false );
+	Expect( "guis/assets/generated/loadscreens/mp/d3dm1_1820x1024.tga", false );
+	Expect( "guis/assets/generated/loadscreens/mp\\d3dm1_1820x1024.tga", false );
+	Expect( "guis/assets/generated/loadscreens/d3dm1_1820x1024.dds", false );
+	Expect( "guis/assets/generated/loadscreens/d3dm1_1820x1024.tga.tmp", false );
 	Expect( "guis/assets/generated/loadscreens/.tga", false );
 	Expect( "guis/assets/generated/loadscreens/", false );
-	Expect( "guis/assets/generated/q4dm1_1820x1024.tga", false );
-	Expect( "guis/assets/generated/loadscreensx/q4dm1_1820x1024.tga", false );
-	Expect( "xguis/assets/generated/loadscreens/q4dm1_1820x1024.tga", false );
+	Expect( "guis/assets/generated/d3dm1_1820x1024.tga", false );
+	Expect( "guis/assets/generated/loadscreensx/d3dm1_1820x1024.tga", false );
+	Expect( "xguis/assets/generated/loadscreens/d3dm1_1820x1024.tga", false );
 	Expect( "_oq4/0123456789abcdef0123456789abcdef.tmp", false );
 	Expect( "_expandedLoadingBackground_1820x1024", false );
-	Expect( "gfx/guis/loadscreens/q4dm1.tga", false );
-	Expect( "guis/assets/splash/addon/q4dm1.tga", false );
-	Expect( "generated/images/guis/assets/generated/loadscreens/q4dm1_1820x1024#__0200.bimage", false );
+	Expect( "gfx/guis/loadscreens/d3dm1.tga", false );
+	Expect( "guis/assets/splash/addon/d3dm1.tga", false );
+	Expect( "generated/images/guis/assets/generated/loadscreens/d3dm1_1820x1024#__0200.bimage", false );
 	Expect( "", false );
 	Expect( nullptr, false );
-	if ( R_IsGeneratedLoadscreenImage( "gfx/guis/loadscreens/q4dm1" ) || R_IsGeneratedLoadscreenImage( nullptr ) ||
+	if ( R_IsGeneratedLoadscreenImage( "gfx/guis/loadscreens/d3dm1" ) || R_IsGeneratedLoadscreenImage( nullptr ) ||
 		R_IsGeneratedLoadscreenImage( "_expandedLoadingBackground_1820x1024" ) ) {
 		std::printf( "FAIL: the renderer would purge a stock levelshot or the session's in-memory background\n" );
 		++failures;
@@ -202,9 +202,9 @@ int main() {
 # Names and window shapes the older builds produced: a map's base name, or its
 # "generated" fallback, and the composite's pixel size.
 LEGACY_SAMPLES = (
-    ("q4dm1", 1820, 1024),
-    ("airdefense1", 1920, 1080),
-    ("q4ctf_1", 2560, 1080),
+    ("d3dm1", 1820, 1024),
+    ("mars_city1", 1920, 1080),
+    ("d3ctf1", 2560, 1080),
     ("generated", 1366, 1024),
     ("a", 1, 1),
 )
@@ -328,8 +328,13 @@ def check_session(sources: dict[str, str]) -> None:
     require_order(draw, "Session_RestoreLoadingBackground();", "guiLoadingHold->Redraw( presentationTime );",
                   "the pixels are back before a held loading screen draws")
 
+    # LoadLoadingGui asks Session_EnsureExpandedLoadingBackground, which reuses the
+    # held picture for the same source and window and otherwise prepares a new one.
+    ensure = code_only(braced(session, "static bool Session_EnsureExpandedLoadingBackground("))
+    require(ensure, "if ( Session_PrepareExpandedLoadingBackground( backgroundPath, imageName ) ) {",
+            "an uncached background is prepared, and only a prepared one is handed out")
     loading = braced(session, "void idSessionLocal::LoadLoadingGui(")
-    require(loading, "if ( Session_PrepareExpandedLoadingBackground( loadingBackground, expandedLoadingBackground ) ) {\n"
+    require(loading, "if ( Session_EnsureExpandedLoadingBackground( loadingBackground, expandedLoadingBackground ) ) {\n"
             "\t\tloadingBackground = expandedLoadingBackground;", "the stock levelshot stays selected unless one was uploaded")
     require(loading, "} else {\n\t\tSession_ReleaseLoadingBackground( true );", "a load without one keeps no picture")
 

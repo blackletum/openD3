@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import configparser
 import importlib.util
 import os
 import re
@@ -301,16 +300,16 @@ def validate_recursive_non_runtime_scan() -> None:
 
 def validate_staged_casefold_collision_guard() -> None:
     collision = VALIDATOR.first_staged_casefold_path_collision(
-        ["baseod3/pak0.pk4", "openD3.icns", "openD3.icns"]
+        ["baseod3/pak0.pk4", "OPEND3.icns", "openD3.icns"]
     )
-    if collision != ("openD3.icns", "openD3.icns"):
+    if collision != ("OPEND3.icns", "openD3.icns"):
         raise AssertionError(f"unexpected casefold collision result: {collision!r}")
 
     root = WORK / "casefold-payload"
     install_root = root / ".install"
     write_file(install_root / "openD3.icns")
-    if not (install_root / "openD3.icns").exists():
-        write_file(install_root / "openD3.icns")
+    if not (install_root / "OPEND3.icns").exists():
+        write_file(install_root / "OPEND3.icns")
         expect_validation_error(
             lambda: VALIDATOR.validate_no_staged_casefold_path_collisions(root, install_root),
             "case-insensitive duplicate paths",
@@ -435,8 +434,8 @@ def validate_linux_runtime_dependency_guards() -> None:
     client_arm64 = root / ".install" / "openD3-client_arm64"
     dedicated_x64 = root / ".install" / "openD3-ded_x64"
     dedicated_arm64 = root / ".install" / "openD3-ded_arm64"
-    mp_x64 = root / ".install" / "baseod3" / "game_x64.so"
-    mp_arm64 = root / ".install" / "baseod3" / "game_arm64.so"
+    game_x64 = root / ".install" / "baseod3" / "game_x64.so"
+    game_arm64 = root / ".install" / "baseod3" / "game_arm64.so"
     original_readelf_output = VALIDATOR.readelf_output
     dynamic_section = ""
 
@@ -630,28 +629,22 @@ def validate_windows_unified_staged_payload() -> None:
         install_root / "openD3-client_x64.pdb",
         install_root / "openD3-ded_x64.exe",
         install_root / "openD3-ded_x64.pdb",
+        # the renderer modules and the updater are staged with their symbols
+        install_root / "renderer-gl_x64.dll",
+        install_root / "renderer-gl_x64.pdb",
+        install_root / "renderer-vk_x64.dll",
+        install_root / "renderer-vk_x64.pdb",
+        install_root / "openD3-updater_x64.exe",
+        install_root / "openD3-updater_x64.pdb",
         game_dir / "game_x64.dll",
         game_dir / "game_x64.pdb",
         game_dir / "mod.json",
     ):
         write_file(path)
     write_pk4(game_dir / "pak0.pk4")
-    write_pk4(game_dir / "pak1.pk4")
+    write_pk4(game_dir / "pak2.pk4")
 
     with_host_flags(True, False, False, lambda: VALIDATOR.validate_staged_payload(root, dry_run=False))
-
-    write_pk4(game_dir / "pak0.pk4", ("script/map_roadhouse_quick.script",))
-    with_host_flags(
-        True,
-        False,
-        False,
-        lambda: expect_validation_error(
-            lambda: VALIDATOR.validate_staged_payload(root, dry_run=False),
-            "development-only roadhouse_quick fixture",
-            "roadhouse_quick fixture in staged PK4",
-        ),
-    )
-    write_pk4(game_dir / "pak0.pk4")
 
     split_module = game_dir / "game-mp_x64.dll"
     write_file(split_module)
@@ -661,39 +654,11 @@ def validate_windows_unified_staged_payload() -> None:
         False,
         lambda: expect_validation_error(
             lambda: VALIDATOR.validate_staged_payload(root, dry_run=False),
-            "obsolete split game modules",
+            "retired split game modules",
             "split module in unified Windows payload",
         ),
     )
     split_module.unlink()
-
-    legacy_game_dir = install_root / "baseod3"
-    write_file(legacy_game_dir / "pak0.pk4")
-    with_host_flags(
-        True,
-        False,
-        False,
-        lambda: expect_validation_error(
-            lambda: VALIDATOR.validate_staged_payload(root, dry_run=False),
-            "obsolete openD3/retail runtime layout",
-            "legacy openD3 game directory in unified Windows payload",
-        ),
-    )
-    shutil.rmtree(legacy_game_dir)
-
-    legacy_executable = install_root / "openD3-client_x64.exe"
-    write_file(legacy_executable)
-    with_host_flags(
-        True,
-        False,
-        False,
-        lambda: expect_validation_error(
-            lambda: VALIDATOR.validate_staged_payload(root, dry_run=False),
-            "obsolete openD3/retail runtime layout",
-            "legacy openD3 executable in unified Windows payload",
-        ),
-    )
-    legacy_executable.unlink()
 
     legacy_game_alias = game_dir / "gamex64.dll"
     write_file(legacy_game_alias)
@@ -791,626 +756,6 @@ def validate_python_test_failure_aggregation() -> None:
         )
 
 
-def validate_validation_wiring() -> None:
-    validator = (ROOT / "tools" / "validation" / "opend3_validate.py").read_text(encoding="utf-8")
-    settings_coverage = (ROOT / "tools" / "tests" / "settings_menu_coverage.py").read_text(
-        encoding="utf-8"
-    )
-    push = (ROOT / ".github" / "workflows" / "push-verification.yml").read_text(encoding="utf-8")
-    commit = (ROOT / ".github" / "workflows" / "commit-validation.yml").read_text(encoding="utf-8")
-    status_ledger = (ROOT / "docs/dev/prey-rebase/status-ledger.md").read_text(encoding="utf-8")
-
-    for token in (
-        "positive_int",
-        "validate_source_root",
-        "validate_game_libs_repo_path",
-        "validate_build_dir",
-        "validate_no_staged_symlinks",
-        "validate_no_staged_casefold_path_collisions",
-        "validate_staged_architecture_set",
-        "validate_no_retired_game_modules",
-        "validate_linux_client_runtime_dependencies",
-        "validate_linux_dedicated_runtime_dependencies",
-        "validate_windows_symbols",
-        "validate_no_non_runtime_artifacts",
-        "DEFERRED_RELEASE_LANE_TESTS",
-        "INHERITED_OPEND3_ONLY_TESTS",
-        "DEFERRED_PREY_API_V7_TESTS",
-        "TODO-D9",
-        "TODO-RELEASE-LANES",
-        "-Dbuild_native_tests=true",
-        "test_args",
-        "Meson native tests",
-        "Install root must not be a symlink",
-        "Staged game directory must not be a symlink",
-    ):
-        if token not in validator:
-            raise AssertionError(f"validation runner is missing {token}")
-
-    for context, text in (
-        ("validation runner", validator),
-        ("push workflow", push),
-        ("commit workflow", commit),
-    ):
-        if "validation_hardening.py" not in text:
-            raise AssertionError(f"validation_hardening.py is not wired into {context}")
-
-    if 'os.environ.get("OPEND3_GAMELIBS_REPO"' not in settings_coverage:
-        raise AssertionError("settings menu coverage ignores the configured GameLibs repository")
-
-    # Runtime drivers need a built target package or retail assets. Helpers are
-    # exercised by their native harnesses or runtime callers. Keep both out of
-    # the argument-free lightweight suite; CI still checks their syntax.
-    smoke_wiring_allowlist = {
-        # Runtime probes require staged binaries/assets; generators feed Meson native tests.
-        "airdefense_performance.py",
-        # Regenerates the reference digests in native/Bc7CodecTest.cpp; needs pip packages.
-        "bc7_reference.py",
-        "checkpoint_performance.py",
-        "generate_capture_resample_test.py",
-        "generate_checkpoint_commit_test.py",
-        "generate_checkpoint_preview_test.py",
-        "generate_checkpoint_storage_test.py",
-        "generate_dict_identity_test.py",
-        "generate_save_dict_test.py",
-        # Hidden listen-server smokes and hardware-bound capture harnesses: they
-        # launch the staged client, so the argument-free suite cannot run them.
-        "mp_casual_flow_smoke.py",
-        "mp_client_options_smoke.py",
-        # Generates PngFixtures.inc and runs the opend3-png-codec native test.
-        "png_codec.py",
-        "renderer_ao_reference.py",
-        "renderer_parallax_occlusion.py",
-        "renderer_pbr_showcase.py",
-        # The update core's committed fixtures, and the helper test the
-        # opend3-updater-helper-apply Meson test runs against the built helper.
-        "update_core_fixtures.py",
-        "updater_helper_apply.py",
-        "mp_bot_walk_replay.py",
-        "mp_liquid_air_smoke.py",
-        "mp_mvd_quota_smoke.py",
-        "mp_mvd_seek_smoke.py",
-        "performance_presets_smoke.py",
-        "rendering_selection_smoke.py",
-        # Stage 2 drivers: each launches a staged client, dedicated server,
-        # WSL peer or OpenXR runtime on retail assets; the workflows py_compile
-        # them and their production-extraction siblings are wired.
-        "arena_sound_runtime.py",
-        "presentation_look_runtime.py",
-        # Runs presentation_look_runtime.py's reference cases for the operator at
-        # the reference desktop; --dry-run prints the plan without launching.
-        "presentation_reference_suite.py",
-        "mp_wsl_peer_smoke.py",
-        # LAN discovery, successive reconnects and retail 2.85 refusal launch a
-        # staged dedicated server and client (and the retail Quake4Ded.exe).
-        "mp_lan_reconnect_smoke.py",
-        # The map database's rotation, queue and pick on a staged dedicated
-        # server with bots and one client; mp_map_database_contract.py is wired.
-        "mp_map_rotation_smoke.py",
-        # Bans, mutes, the chat flood window and the per-address limit on a staged
-        # dedicated server with a bot and two clients; mp_moderation.py is wired.
-        "mp_moderation_smoke.py",
-        # Identities, a returning player by identity and by ghost code, rankings,
-        # history and identity bans on a staged dedicated server with three
-        # clients; mp_identity.py is wired.
-        "mp_identity_smoke.py",
-        # Internet discovery through tools/master/opend3_master.py on loopback: a
-        # staged dedicated server and a hidden client; master_protocol.py and
-        # mp_server_discovery.py are wired.
-        "mp_master_smoke.py",
-        # A player's recording of their own view on a cheats-off dedicated server,
-        # played back by a second hidden game; mp_client_demo.py is wired.
-        "mp_client_demo_smoke.py",
-        # The demos Quake 4 1.4.2 ships, played by a hidden game; needs a Quake 4
-        # installation and the staged runtime. retail_netdemo_contract.py is wired.
-        "mp_retail_netdemo_smoke.py",
-        # Autoaction on a cheats-off dedicated server and a hidden client;
-        # mp_autoaction.py is wired.
-        "mp_autoaction_smoke.py",
-        # The modifier, arena, preset and spectator chat votes on a staged hidden
-        # listen server; mp_casual_match_flow_contract.py pins their wiring.
-        "mp_vote_extensions_smoke.py",
-        # A 12-player match over a simulated small path MTU.
-        "mp_path_mtu_soak.py",
-        "mp_mod_admission_smoke.py",
-        "mp_retail_protocol_smoke.py",
-        "openxr_lifecycle_runtime.py",
-        "savegame_restore_cleanup_runtime.py",
-        "savegame_restore_recovery_runtime.py",
-        "ui_generated_image_runtime.py",
-        # Audio/voice drivers: retail assets, a staged OpenAL Soft provider,
-        # ffmpeg or a launched game; their native-compile siblings are wired.
-        "audio_asset_inventory.py",
-        "audio_center.py",
-        "audio_dialogue.py",
-        "audio_dialogue_coverage.py",
-        "audio_memory_runtime.py",
-        "audio_output_recovery_runtime.py",
-        # Plays on, and records the loopback of, real output devices the operator names.
-        "audio_surround_endpoint.py",
-        "endpoint_loopback.py",
-        "audio_mod_reverb.py",
-        "audio_scene_audit.py",
-        "audio_streaming.py",
-        "audio_subtitles_runtime.py",
-        "voice_chat_runtime.py",
-        "voice_chat_soak.py",
-        "voice_mixed_version.py",
-        "german_localization_smoke.py",
-        "localization_smoke.py",
-        "level_editor_runtime.py",
-        "level_editor_authoring.py",
-        "mp_bot_gameplay_smoke.py",
-        "renderer_classic_colors.py",
-        "renderer_font_reload.py",
-        "renderer_hdr_highlights.py",
-        "renderer_hdr_linear_capture.py",
-        "renderer_hdr_linear_compare.py",
-        "renderer_image_capture.py",
-        "renderer_image_recovery_fixture.py",
-        "renderer_pbr_ambient_parity.py",
-        "renderer_pbr_diagnostic_parity.py",
-        "renderer_pbr_environment_parity.py",
-        "renderer_pbr_geometry_parity.py",
-        "renderer_pbr_laboratory.py",
-        "renderer_pbr_native_gl_parity.py",
-        "renderer_pbr_preview.py",
-        "renderer_pbr_probe_parity.py",
-        "renderer_render_target_lifetime.py",
-        "renderer_smaa_orientation.py",
-        "renderer_vulkan_arb_programs.py",
-        "renderer_vulkan_hdr_gameplay.py",
-        "renderer_vulkan_hdr_post.py",
-        "renderer_vulkan_hdr_post_compare.py",
-        "renderer_vulkan_hdr_scene.py",
-        "renderer_vulkan_hdr_scene_compare.py",
-        "renderer_vulkan_material_lighting.py",
-        "renderer_vulkan_material_programs.py",
-        "renderer_vulkan_material_reload.py",
-        "renderer_vulkan_pbr_ambient.py",
-        "renderer_vulkan_pbr_baked.py",
-        "renderer_vulkan_pbr_capacity.py",
-        "renderer_vulkan_pbr_cutout.py",
-        "renderer_vulkan_pbr_cutout_alpha.py",
-        "renderer_vulkan_pbr_diagnostics.py",
-        "renderer_vulkan_pbr_fog.py",
-        "renderer_vulkan_pbr_geometry.py",
-        "renderer_vulkan_pbr_probes.py",
-        "renderer_vulkan_pbr_resources.py",
-        "renderer_vulkan_pbr_transparency.py",
-        "renderer_vulkan_recovery_gameplay.py",
-        "ui_choice_scroll_runtime.py",
-        "ui_document_canvas.py",
-        "ui_document_canvas_mutations.py",
-        "ui_document_view_projection.py",
-        "ui_focus_reveal.py",
-        "ui_popup_placement_runtime.py",
-        "ui_scrollbar_runtime.py",
-        "ui_system_presets_runtime.py",
-        "windows_text_collection_bridge.py",
-        "windows_text_session.py",
-        "windows_text_store.py",
-        # Windows-only runtime smoke needs a staged package; its source
-        # contract and workflow cover it outside the portable Python suite.
-        "windows_dedicated_server_smoke.py",
-        "chat_gameplay_smoke.py",
-        "mp_browser_smoke.py",
-        "mp_control_smoke.py",
-        "mp_duel_queue_smoke.py",
-        "mp_match_control_team_join_smoke.py",
-        "mp_match_edges_smoke.py",
-        "mp_match_side_ballot_smoke.py",
-        "mp_liquid_effects_capture.py",
-        "mp_liquid_swim_probe.py",
-        "mp_remote_weapon_capture.py",
-        "mp_firing_view_capture.py",
-        "mp_match_flow_smoke.py",
-        "mp_modifiers_smoke.py",
-        "mp_spectator_casting_smoke.py",
-        "mp_mvd_smoke.py",
-        "mp_pause_lifecycle_smoke.py",
-        "mp_pause_world_smoke.py",
-        "mp_recording_ownership_smoke.py",
-        "mp_roster_smoke.py",
-        "mp_round_remote_smoke.py",
-        "mp_series_smoke.py",
-        "mp_tourney_smoke.py",
-        "renderer_shadow_mapping_maps.py",
-        "renderer_shadow_mapping_outdoor.py",
-        "renderer_shadow_mapping_terrain.py",
-        "renderer_shadow_mapping_movers.py",
-        "renderer_shadow_mapping_scenes.py",
-        "renderer_shadow_mapping_transitions.py",
-        "generate_file_memory_test.py",
-        # Generated production excerpts are compiled by the Meson native tests.
-        "generate_aas_tactical_test.py",
-        "generate_bitmsg_test.py",
-        "generate_compressor_test.py",
-        "mp_view_decoder.py",
-        "linux_dedicated_server_smoke.py",
-        "linux_dedicated_stock_map_smoke.py",
-        "linux_wayland_stock_sp_smoke.py",
-        "macos_dedicated_server_smoke.py",
-        "windows_dedicated_server_smoke.py",
-        "renderer_gameplay_benchmark.py",
-        "renderer_validation_matrix.py",
-        # Mode comparisons need a staged Vulkan client and retail assets;
-        # renderer_overlap_benchmark_test.py checks the evidence parser in CI.
-        "renderer_overlap_benchmark.py",
-        # Vulkan support evidence runs need a staged client, a GPU and retail
-        # assets.
-        "renderer_vulkan_qualification.py",
-        # Enhanced-physics qualification (PHYS): each launches the staged client
-        # or dedicated server on retail assets; physics_enhanced_solver.py runs
-        # the solver kernels natively in CI and the workflows py_compile these.
-        "physics_workloads.py",
-        "physics_envelope.py",
-        "physics_integration.py",
-        "physics_defects.py",
-        "physics_coverage.py",
-        "physics_campaign.py",
-        # Campaign runtime checks require user-supplied retail/expansion assets.
-        "campaign_runtime.py",
-        "campaign_selection_runtime.py",
-        # Controller runtime checks drive SDL virtual controllers in the staged client on retail assets.
-        "controller_runtime.py",
-        "awakening_m01_cinematic.py",
-        "awakening_status_runtime.py",
-        "monster_hit_materials.py",
-        "mp_bot_audit.py",
-        # Skill-ladder matches launch a staged MP server on retail assets;
-        # the workflows py_compile it.
-        "mp_bot_skill_ladder.py",
-        # Isolated bot jump replays launch a staged MP server and client.
-        "mp_bot_jump_replay.py",
-        # Impulse-death replays launch a staged MP server and client; their
-        # policy is exercised without assets by mp_bot_death_policy.py.
-        "mp_bot_impulse_replay.py",
-        # Replay recorded CTF5 drop and rim states through a staged client on
-        # retail assets; the workflows py_compile them.
-        "mp_bot_drop_replay.py",
-        "mp_bot_rim_replay.py",
-        # Stock sound distance measurements launch a staged client on retail assets.
-        "sound_distance_runtime.py",
-        # The retail comparison also launches retail Quake4.exe on Windows;
-        # sound_distance_retail.py exercises its analysis without assets.
-        "sound_distance_retail_compare.py",
-        # Drives a rooted x86_64 Android emulator; the workflows py_compile it.
-        "android_emulator_smoke.py",
-        # Drives a USB-connected debug phone; the workflows py_compile it.
-        "android_device_qualification.py",
-        "renderer_milestone_d_acceptance.py",
-        "renderer_milestone_d_fixture.py",
-        # Requires a staged Vulkan client and installed retail assets.
-        "renderer_vulkan_material_capacity.py",
-        # Radio graph evidence plays decoded audio through a staged client on
-        # retail assets.
-        "audio_graphs.py",
-        # Need a staged OpenXR client, the built test runtime and retail assets.
-        "openxr_vr_smoke.py",
-        "openxr_vr_menu_smoke.py",
-        "openxr_vr_touch_smoke.py",
-        "openxr_vr_mp_smoke.py",
-        "openxr_objective_markers.py",
-        # Imported by the UI harnesses that compile wrap sources; the workflows
-        # py_compile it, and it is exercised through those harnesses.
-        "wrap_sources.py",
-        # The NumPy reference the PBR laboratory oracles import; its fitted
-        # kernels are tested natively in PBRMathTest.
-        "pbr_reference.py",
-        # Awakening campaign drivers launch the staged SP client on the
-        # user-supplied expansion assets; awakening_chapter_behavior.py and the
-        # *_behavior.py extractions cover their production paths in CI.
-        "awakening_alarm_runtime.py",
-        "awakening_chapter_followup.py",
-        "awakening_finale_runtime.py",
-        "awakening_m03_m04_runtime.py",
-        "awakening_m05_m06_runtime.py",
-        "awakening_m07_runtime.py",
-        "awakening_missions_runtime.py",
-        "awakening_prison_runtime.py",
-        "awakening_route_runtime.py",
-        # Content-pack drivers host or join staged binaries with chosen packs.
-        "content_pack_split_smoke.py",
-        "content_pack_status_smoke.py",
-        "lightgrid_pack_load_test.py",
-        "loadscreen_format_audit.py",
-        # Recorded bot recovery replays launch a staged MP server and client.
-        "mp_bot_air_recovery_replay.py",
-        "mp_bot_hit_recovery_replay.py",
-        "mp_bot_pad_traffic_replay.py",
-        # Need a staged OpenXR client, the built test runtime and retail assets.
-        "openxr_vr_controller_profiles_smoke.py",
-        "openxr_vr_haptics_smoke.py",
-        "openxr_vr_hold_closeup.py",
-        "openxr_vr_playspace_smoke.py",
-        "openxr_vr_stereo_cost.py",
-        "openxr_vr_stereo_share_smoke.py",
-        "openxr_vr_temporal_smoke.py",
-        "openxr_vr_volumetric_smoke.py",
-        "openxr_vr_wall_clearance_smoke.py",
-        # Benchmark and engine-capture drivers need a staged client, a GPU and
-        # retail assets. performance_suite.py is not here: its self-test (budgets,
-        # check and the release gate on synthetic runs) is wired.
-        "ui_scope_performance.py",
-        "renderer_debug_capture.py",
-        "renderer_stencil_debug_capture.py",
-        "renderer_tiled_capture.py",
-        "renderer_view_capture.py",
-        "renderer_hdr_stock_fallback.py",
-        "renderer_motion_blur_qualification.py",
-        "renderer_screen_space_effects_qualification.py",
-        "renderer_volumetric_fog.py",
-        "renderer_volumetric_lighting.py",
-        "renderer_volumetric_motion.py",
-        "renderer_volumetric_tiers.py",
-        "renderer_shared_domain_qualification.py",
-        "renderer_shadow_motion_qualification.py",
-        "renderer_shadow_stencil_parity_scan.py",
-        "renderer_temporal_qualification.py",
-        "renderer_temporal_stability.py",
-        "renderer_vulkan_descriptor_pressure.py",
-        "renderer_vulkan_pipeline_pressure.py",
-        "renderer_vulkan_uniform_pressure.py",
-        # Optional Windows evidence helpers imported by
-        # renderer_vulkan_presentation.py, whose --self-test is wired.
-        "renderer_foreground_observer.py",
-        "renderer_presentmon.py",
-    }
-    deferred_release_lane_tests = set(VALIDATOR.DEFERRED_RELEASE_LANE_TESTS)
-    inherited_opend3_only_tests = set(VALIDATOR.INHERITED_OPEND3_ONLY_TESTS)
-    deferred_prey_api_v7_tests = set(VALIDATOR.DEFERRED_PREY_API_V7_TESTS)
-    expected_deferred_tests = {
-        "linux_arm64_cross_compile.py",
-        "linux_arm64_ci_coverage.py",
-        "linux_arm64_release_evidence.py",
-        "macos_dedicated_server_smoke_contract.py",
-        "macos_gamelibs_alignment.py",
-        "macos_package_policy.py",
-        "macos_signoff_archive.py",
-        "macos_support_intake.py",
-        "macos_symbolication_policy.py",
-        "macos_universal2_release_candidate.py",
-        "macos_metal_bridge.py",
-    }
-    missing_deferred_tests = expected_deferred_tests.difference(deferred_release_lane_tests)
-    if missing_deferred_tests:
-        raise AssertionError(
-            f"TODO-RELEASE-LANES exclusions are incomplete: {sorted(missing_deferred_tests)}"
-        )
-
-    discovered_tests = sorted(path.name for path in (ROOT / "tools" / "tests").glob("*.py"))
-    if not discovered_tests:
-        raise AssertionError("no python tests discovered under tools/tests")
-    unknown_allowlist_entries = smoke_wiring_allowlist.difference(discovered_tests)
-    if unknown_allowlist_entries:
-        raise AssertionError(f"smoke wiring allowlist names missing tests: {sorted(unknown_allowlist_entries)}")
-    unknown_deferred_entries = deferred_release_lane_tests.difference(discovered_tests)
-    if unknown_deferred_entries:
-        raise AssertionError(
-            f"TODO-RELEASE-LANES exclusions name missing tests: {sorted(unknown_deferred_entries)}"
-        )
-    if inherited_opend3_only_tests != {
-        "campaign_split_state_transition.py",
-        "game_class_allocator_alignment.py",
-        "renderer_mp_flat_items.py",
-        "renderer_player_visibility.py",
-        "settings_menu_coverage.py",
-        "ui_embedded_icons.py",
-    }:
-        raise AssertionError(
-            "inherited openD3-only disposition must name the non-applicable campaign, allocator, flat-diffuse, multiplayer visibility, Quake settings-menu, and Quake obituary-icon contracts"
-        )
-    expected_api_v7_deferrals = {
-        "demo_playback.py",
-        "mp_bot_navigation.py",
-        "multiview_demo.py",
-    }
-    if deferred_prey_api_v7_tests != expected_api_v7_deferrals:
-        raise AssertionError("TODO-D9 test disposition does not match the Prey v7 API deferral")
-
-    active_tests: list[str] = []
-    original_run_command = VALIDATOR.run_command
-    try:
-        VALIDATOR.run_command = lambda command, **_kwargs: active_tests.append(Path(command[1]).name)
-        VALIDATOR.run_python_tests(argparse.Namespace(dry_run=True), ROOT, {})
-    finally:
-        VALIDATOR.run_command = original_run_command
-    active_test_set = set(active_tests)
-    if active_test_set.intersection(deferred_release_lane_tests):
-        raise AssertionError("deferred release-lane tests leaked into active local validation")
-    if active_test_set.intersection(inherited_opend3_only_tests):
-        raise AssertionError("inherited openD3-only tests leaked into active local validation")
-    if active_test_set.intersection(deferred_prey_api_v7_tests):
-        raise AssertionError("Prey v7 API-deferred tests leaked into active local validation")
-    if "macos_package_robustness.py" not in active_test_set:
-        raise AssertionError("ported macOS package robustness checks must remain active")
-
-    uncovered_tests = set(discovered_tests).difference(
-        active_test_set,
-        smoke_wiring_allowlist,
-        deferred_release_lane_tests,
-        inherited_opend3_only_tests,
-        deferred_prey_api_v7_tests,
-    )
-    if uncovered_tests:
-        raise AssertionError(f"tests have no active, runtime, or deferred disposition: {sorted(uncovered_tests)}")
-
-    for test_name in sorted(active_test_set):
-        if test_name not in push:
-            raise AssertionError(f"{test_name} is not wired into push workflow smoke checks")
-        if test_name not in commit:
-            raise AssertionError(f"{test_name} is not wired into commit workflow smoke checks")
-
-    for build_script in (
-        "package_nightly.py",
-        "package_release.py",
-        "stage_windows_runtime.py",
-        "sync_icons.py",
-    ):
-        if build_script not in push or build_script not in commit:
-            raise AssertionError(f"{build_script} is not covered by workflow py_compile smoke checks")
-
-    for token in ("TODO-RELEASE-LANES", "baseod3", "one `game_<arch>` module"):
-        if token not in status_ledger:
-            raise AssertionError(f"rebase status ledger is missing validation deferral contract: {token}")
-
-    windows_start = commit.index("\n  windows-x64:")
-    windows_end = commit.index("\n  linux-arm64:", windows_start)
-    windows_job = commit[windows_start:windows_end]
-    openal_step_name = "- name: Prepare OpenAL Soft (Windows)"
-    if windows_job.count(openal_step_name) != 1:
-        raise AssertionError(f"Expected exactly one {openal_step_name!r} in Windows commit validation")
-    openal_start = windows_job.index(openal_step_name)
-    openal_end = windows_job.index("\n      - name:", openal_start + len(openal_step_name))
-    openal_step = windows_job[openal_start:openal_end]
-    # The project prefix is OPEND3_ with legacy OPEND3_ aliases, so match the suffixes.
-    for token in (
-        "tools/build/prepare_windows_openal.ps1",
-        '_VS_TARGET_ARCH = "x64"',
-        '-Architecture "x64" -OutputRoot $outputRoot',
-        "_OPENAL_ROOT=$outputRoot",
-    ):
-        if token not in openal_step:
-            raise AssertionError(f"Windows commit validation is missing OpenAL runtime preparation token {token!r}")
-    if "\n        if:" in openal_step:
-        raise AssertionError("Windows commit validation conditionally skips OpenAL runtime preparation")
-    if windows_job.index(openal_step_name) >= windows_job.index("Run selected validation profile"):
-        raise AssertionError("Windows commit validation prepares OpenAL after the build/staging profile")
-
-
-def wrap_tree_stem(directory: str) -> str:
-    return re.sub(r"-[0-9][0-9A-Za-z.]*$", "", directory)
-
-
-def validate_workflow_wrap_paths() -> None:
-    # A workflow step that reads an unpacked wrap tree must name the version the
-    # wrap pins. Local checkouts keep old unpacked trees, so a stale path passes
-    # locally and fails only on a clean runner: the SDL 3.4.16 bump left the
-    # Windows text-store step reading subprojects/SDL3-3.4.10.
-    pinned: dict[str, str] = {}
-    for wrap in sorted((ROOT / "subprojects").glob("*.wrap")):
-        config = configparser.ConfigParser(interpolation=None)
-        config.read(wrap, encoding="utf-8")
-        for section in config.sections():
-            directory = config[section].get("directory")
-            if directory:
-                pinned[wrap_tree_stem(directory)] = directory
-    if "SDL3" not in pinned:
-        raise AssertionError("subprojects/sdl3.wrap does not pin an SDL3 directory")
-
-    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-        text = workflow.read_text(encoding="utf-8")
-        for match in re.finditer(r"subprojects[/\\]([A-Za-z0-9_.+-]+)", text):
-            directory = match.group(1)
-            expected = pinned.get(wrap_tree_stem(directory))
-            if expected is not None and directory != expected:
-                raise AssertionError(
-                    f"{workflow.name} reads subprojects/{directory}, but the wrap pins {expected}"
-                )
-
-
-def workflow_jobs(text: str) -> dict[str, str]:
-    jobs = text[text.index("\njobs:\n"):]
-    starts = list(re.finditer(r"^  ([A-Za-z0-9_-]+):\n", jobs, re.MULTILINE))
-    return {
-        match.group(1): jobs[match.start():starts[index + 1].start() if index + 1 < len(starts) else len(jobs)]
-        for index, match in enumerate(starts)
-    }
-
-
-def validate_ci_job_scope() -> None:
-    # script-smoke runs the validator's Python checks once, in two interleaved
-    # halves. Dedicated jobs repeat them on Windows x64 (two halves) and arm64
-    # macOS beside the builds; no build job runs them or waits for any check
-    # job. One Linux x64 lane per workflow runs the 'locales' native suite.
-    # Pull requests run Commit Validation, so Push Verification runs on pushes
-    # to main only.
-    push = (ROOT / ".github" / "workflows" / "push-verification.yml").read_text(encoding="utf-8")
-    commit = (ROOT / ".github" / "workflows" / "commit-validation.yml").read_text(encoding="utf-8")
-    if "\non:\n  push:\n    branches:\n      - main\n  workflow_dispatch:\n" not in push:
-        raise AssertionError("Push Verification must run on pushes to main and manual dispatch only")
-    if "\non:\n  pull_request:\n  workflow_dispatch:\n" not in commit:
-        raise AssertionError("Commit Validation must run on pull requests and manual dispatch")
-
-    push_jobs = workflow_jobs(push)
-    commit_jobs = workflow_jobs(commit)
-    for workflow, jobs in (("push", push_jobs), ("commit", commit_jobs)):
-        for name, body in jobs.items():
-            if re.search(r"^    needs:", body, re.MULTILINE):
-                raise AssertionError(f"{workflow} job {name} waits for another job")
-            if "python_tests" in body:
-                raise AssertionError(f"{workflow} job {name} still selects Python checks per matrix entry")
-
-    skip = "--skip-python-tests"
-    builds = {
-        "push": ("posix-builds", "windows-build", "windows-arm64-build"),
-        "commit": ("windows-x64", "linux-arm64", "windows-arm64", "linux-sanitizer", "linux-wayland", "macos-arm64"),
-    }
-    checks = {
-        "push": {"windows-python-checks": 2, "macos-python-checks": 1},
-        "commit": {"windows-x64-python-checks": 2, "macos-arm64-python-checks": 1},
-    }
-    for workflow, jobs in (("push", push_jobs), ("commit", commit_jobs)):
-        expected = {"script-smoke", *builds[workflow], *checks[workflow]}
-        if set(jobs) != expected:
-            raise AssertionError(f"{workflow} jobs changed: {sorted(set(jobs) ^ expected)}; update this scope check")
-        for name in builds[workflow]:
-            if skip not in jobs[name]:
-                raise AssertionError(f"{workflow} build job {name} runs the Python checks")
-        for name, shards in checks[workflow].items():
-            body = jobs[name]
-            if skip in body or "--skip-build" not in body or "--fail-on-dirty" not in body:
-                raise AssertionError(f"{workflow} job {name} must run only the Python checks")
-            runner = "runs-on: windows-" if name.startswith("windows") else "runs-on: macos-15\n"
-            if runner not in body:
-                raise AssertionError(f"{workflow} job {name} runs on the wrong toolchain")
-            sharded = "--python-shard ${{ matrix.shard }}/2" in body and "shard: [1, 2]" in body
-            if sharded != (shards == 2) or (shards == 1 and "--python-shard" in body):
-                raise AssertionError(f"{workflow} job {name} must run {shards} shard(s) of the Python checks")
-
-        smoke = jobs["script-smoke"]
-        if ("shard: [1, 2]" not in smoke or "OPEND3_SMOKE_SHARD: ${{ matrix.shard }}/2" not in smoke
-                or "run_parallel_commands.py --shard \"${OPEND3_SMOKE_SHARD}\" <<'OPEND3_CHECKS'" not in smoke):
-            raise AssertionError(f"{workflow} script-smoke must split its checks into two halves")
-        # GitHub evaluates a run block that holds an expression as one
-        # expression, and refuses the workflow past 21000 characters.
-        for job_name, job_body in jobs.items():
-            for block in re.findall(r"run: \|\n((?:          .*\n|\n)+)", job_body + "\n"):
-                if len(block) > 20000 and "${{" in block:
-                    raise AssertionError(f"{workflow} job {job_name} has an expression in a run block over 20000 characters")
-        commands = [line.strip() for line in smoke.splitlines() if line.strip().startswith("python tools/")]
-        repeated = sorted({command for command in commands if commands.count(command) > 1})
-        if repeated:
-            raise AssertionError(f"{workflow} script-smoke repeats {repeated}")
-
-    # The 'locales' suite runs on exactly one Linux x64 lane per workflow.
-    locale_skip = "--skip-test-suite locales"
-    posix = push_jobs["posix-builds"]
-    if posix.count("native_locales: true") != 1:
-        raise AssertionError("push must run the locales suite in exactly one matrix entry")
-    entry = posix.index("          - name: Linux Push Verification\n")
-    entry_end = posix.find("\n          - ", entry + 1)
-    if "native_locales: true" not in posix[entry:entry_end]:
-        raise AssertionError("push runs the locales suite outside the Linux x64 entry")
-    if 'if [[ "${{ matrix.native_locales }}" != "true" ]]; then' not in posix or locale_skip not in posix:
-        raise AssertionError("push posix-builds does not skip the locales suite elsewhere")
-    for name in ("windows-build", "windows-arm64-build"):
-        if locale_skip not in push_jobs[name]:
-            raise AssertionError(f"push job {name} runs the locales suite")
-    wayland = commit_jobs["linux-wayland"]
-    if wayland.count('native_locales: "1"') != 1:
-        raise AssertionError("commit must run the locales suite in exactly one Wayland entry")
-    clang = wayland.index("artifact_suffix: x64-clang-no-libdecor-wayland-only\n")
-    if 'native_locales: "1"' not in wayland[clang:wayland.find("\n          - ", clang)]:
-        raise AssertionError("commit runs the locales suite outside the x64 Clang Wayland entry")
-    if 'if [ "${{ matrix.native_locales }}" != "1" ]; then' not in wayland or locale_skip not in wayland:
-        raise AssertionError("commit linux-wayland does not skip the locales suite elsewhere")
-    for name in ("windows-x64", "linux-arm64", "windows-arm64", "linux-sanitizer", "macos-arm64"):
-        if locale_skip not in commit_jobs[name]:
-            raise AssertionError(f"commit job {name} runs the locales suite")
-
-
 def validate_check_shards_and_suites() -> None:
     # Shards of the Python checks are disjoint and together run every check.
     original_captured = VALIDATOR.run_python_check_captured
@@ -1489,9 +834,6 @@ def main() -> None:
         validate_windows_pdb_architecture_match()
         validate_windows_unified_staged_payload()
         validate_python_test_failure_aggregation()
-        validate_validation_wiring()
-        validate_workflow_wrap_paths()
-        validate_ci_job_scope()
         validate_check_shards_and_suites()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)

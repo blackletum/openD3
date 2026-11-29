@@ -4,6 +4,14 @@
 The demo UI spans session dispatch, several playback backends, a large GUI,
 and every shipped language table. These checks keep format capabilities honest
 and prevent a harmless-looking menu edit from exposing an unsupported action.
+
+openD3 ships no demo library GUI in baseod3 (docs/dev/doom3-rebase.md, "Open
+items"): the engine loads guis/demo_menu.gui only when a mod provides one, so
+the checks of the GUI document, the main menu's Demos entry and upstream's
+demo documentation are gone. Quake 4's retail render and network demos stay
+out of openD3 too (".ndmo85", the retail network demo branch and the
+"Quake4 RDEMO" wrapper); the render-demo reader instead recognises Doom 3's own
+"DOOM 3 RDEMO" recordings, and those checks take their place.
 """
 
 from __future__ import annotations
@@ -67,7 +75,7 @@ def validate_library_contract() -> None:
     ):
         require(header, needle, "demo capability model")
 
-    for extension in (".mvd", ".demo", ".cdemo", ".netdemo", ".ndmo85", ".part", ".ucmd"):
+    for extension in (".mvd", ".demo", ".cdemo", ".netdemo", ".part", ".ucmd"):
         require(
             source,
             f'DemoCollectExtension( paths, "{extension}" );',
@@ -84,7 +92,6 @@ def validate_library_contract() -> None:
         "probe.OpenForReading( entry.path.c_str(), false, true )",
         "OPEND3_RENDERDEMO_CURRENT_VERSION",
         "ValidateCmdDemoFile",
-        "opend3_retail::IsRetailNetDemoName( entry.path.c_str() )",
         "DEMO_LIBRARY_LEGACY_RENDER",
         "DEMO_LIBRARY_LEGACY_NET",
         "DEMO_LIBRARY_INCOMPLETE",
@@ -132,7 +139,7 @@ def validate_library_contract() -> None:
     command_demo = between(
         source,
         '} else if ( DemoPathEndsWith( entry.path, ".cdemo" ) ) {',
-        '} else if ( opend3_retail::IsRetailNetDemoName( entry.path.c_str() ) ) {',
+        '} else if ( DemoPathEndsWith( entry.path, ".netdemo" ) ) {',
         "command demo branch",
     )
     require(command_demo, "ValidateCmdDemoFile", "command demo structural preflight")
@@ -147,20 +154,35 @@ def validate_library_contract() -> None:
     ):
         reject(command_demo, unsupported, "command demo capability")
 
-    # openD3 MP-22: a retail network demo plays through the MVD player when its
-    # container reads and this installation has its paks; any other names why.
+    # Quake 4's retail network demos stay out of openD3: a .netdemo is listed,
+    # named by its NDMO header when it has one, and never offered for playback.
     legacy_net = between(
         source,
-        '} else if ( opend3_retail::IsRetailNetDemoName( entry.path.c_str() ) ) {',
+        '} else if ( DemoPathEndsWith( entry.path, ".netdemo" ) ) {',
         "if ( DemoEntryCanDelete( entry.path ) ) {",
-        "retail network demo branch",
+        "legacy network demo branch",
     )
-    require(legacy_net, "multiViewDemo.QueryFileInfo", "retail network demo probe")
-    require(legacy_net, "entry.playable = info.compatible;", "retail network demo compatibility gate")
-    require(legacy_net, "if ( info.compatible ) {", "retail network demo capabilities only when playable")
-    require(legacy_net, "DemoRetailProblemString( info.error )", "specific retail network demo problem")
-    require(legacy_net, '"#str_41547"', "retail network demo from another release")
-    require(legacy_net, '"#str_232880"', "retail network demo format label")
+    require(legacy_net, "entry.type = DEMO_LIBRARY_LEGACY_NET;", "legacy network demo type")
+    require(legacy_net, 'entry.status = DemoLocalized( "#str_41547" );', "legacy network demo from another release")
+    require(legacy_net, 'memcmp( prefix, "NDMO", 4 ) == 0 && prefixBytes >= 12', "bounded NDMO header label")
+    for unsupported in ("DEMO_CAP_PLAY", "entry.playable = true", "multiViewDemo.", "entry.compatible = true"):
+        reject(legacy_net, unsupported, "legacy network demo stays unplayable")
+
+    # A demo library GUI is a mod's: baseod3 ships none, and the engine loads
+    # guis/demo_menu.gui only when one is present rather than failing on it.
+    init_demo = between(
+        source,
+        "void idSessionLocal::InitDemoSystem() {",
+        'cmdSystem->AddCommand( "demoMenu"',
+        "demo system initialisation",
+    )
+    require(init_demo, "#if defined(OPEND3)", "openD3's optional demo library GUI")
+    require(
+        init_demo,
+        'if ( fileSystem->ReadFile( "guis/demo_menu.gui", NULL, NULL ) >= 0 ) {',
+        "demo library GUI loaded only when present",
+    )
+    require(init_demo, "guiDemoMenu = NULL;", "no demo library GUI without the document")
 
     # The browser's Play and the retained Demos page share one typed player.
     browser_play = between(
@@ -323,16 +345,39 @@ def validate_playback_controls() -> None:
     require(session_menu, 'if ( gui == guiDemoMenu )', "demo GUI command dispatch")
     require(session_menu, 'if ( !idStr::Icmp( cmd, "demoOpen" ) )', "main-menu demo dispatch")
 
+    # openD3 reads Doom 3's own recordings: 1.2 and later wrap them in their
+    # own magic and one of compression schemes 0 to 3 (1.0 and 1.1 wrote none,
+    # which the unwrapped fallback reads); their streams are versions 1 and 2.
+    open_for_reading = between(
+        demo_file,
+        "bool idDemoFile::OpenForReading(",
+        "void idDemoFile::SetLog(",
+        "render-demo reader",
+    )
     for needle in (
-        '#define DEMO_MAGIC_HISTORICAL "openD3 RDEMO"',
-        '#define DEMO_MAGIC_QUAKE4 "Quake4 RDEMO"',
-        "ambiguousQuake4Wrapper",
-        "firstToken == DS_VERSION && streamVersion >= 1",
-        "head[0] == DS_VERSION && head[5] == DS_SOUND && head[6] == 0",
-        "is not a render demo this build recognizes",
+        'static const char DOOM3_DEMO_MAGIC[] = "DOOM 3 RDEMO";',
+        "sizeof( DOOM3_DEMO_MAGIC ) == DEMO_MAGIC_LENGTH",
+    ):
+        require(demo_file, needle, "Doom 3 render-demo magic")
+    for needle in (
+        "memcmp( magicBuffer, DEMO_MAGIC, DEMO_MAGIC_LENGTH ) == 0",
+        "memcmp( magicBuffer, DOOM3_DEMO_MAGIC, DEMO_MAGIC_LENGTH ) == 0",
+        "compression < DEMO_SCHEME_NONE || compression > DEMO_SCHEME_HUFFMAN",
+        "f->Rewind();",
         "allowPreload && com_preloadDemos.GetBool()",
     ):
-        require(demo_file, needle, "historical render-demo discrimination")
+        require(open_for_reading, needle, "Doom 3 render-demo discrimination")
+    require_order(
+        open_for_reading,
+        "memcmp( magicBuffer, DEMO_MAGIC, DEMO_MAGIC_LENGTH ) == 0",
+        "memcmp( magicBuffer, DOOM3_DEMO_MAGIC, DEMO_MAGIC_LENGTH ) == 0",
+        "openD3's own magic is tried before Doom 3's",
+    )
+    require(
+        read("src/framework/Session.h"),
+        "static const int\tOPEND3_RENDERDEMO_DOOM3_LAST_VERSION = 2;",
+        "Doom 3 render-demo stream versions 1 and 2",
+    )
 
     hash_reader = between(
         demo_file,
@@ -409,67 +454,14 @@ def validate_playback_controls() -> None:
         require(session, needle, "nonfatal top-level render-demo decoding")
 
 
-def validate_gui_and_localization() -> None:
-    gui = read("content/baseod3/pak0/guis/demo_menu.gui")
-    main_menu = read("content/baseod3/pak0/guis/mainmenu.gui")
+def validate_menu_state_and_localization() -> None:
+    # baseod3 ships no guis/demo_menu.gui or Demos entry in a main menu, so a
+    # mod's demo library GUI is the only consumer of this state; the engine
+    # side that feeds it, and the strings the library itself shows, are checked.
     source = read("src/framework/Session_demo.cpp")
-
-    for needle in (
-        "listDef demoList",
-        "demo_browser_reveal_timeline",
-        "demo_browser_exit_timeline",
-        # The retained pages' backdrop: the stock screen's light band and a grid.
-        "gfx/guis/mainmenu/screen",
-        "gfx/guis/loading/bg_grid_tiled",
-        # The filters' rails follow a number: GUI expressions cannot compare strings.
-        '"gui::demo_filterIndex" == 0',
-        '"gui::demo_filterIndex" == 4',
-        "gfx/guis/mainmenu/topbar",
-        "gfx/guis/mainmenu/btmbar",
-        "demo_browser_topbar_tile_left",
-        "demo_browser_topbar_tile_right",
-        "demo_browser_btmbar_tile_left",
-        "demo_browser_btmbar_tile_right",
-        "demo_filter_all_active",
-        "demo_filter_mvd_active",
-        "demo_filter_render_active",
-        "demo_filter_legacy_active",
-        "demo_filter_incomplete_active",
-        "demo_selected_name",
-        "demo_playback_reveal_timeline",
-        "demo_playback_transition_blocker",
-        "demo_playback_transition_input_blocker",
-        "demo_playback_reveal_curtain",
-        "demo_playback_deck_surface",
-        "demo_playback_deck_line",
-        "screenaligny\ttop",
-        "screenaligny\tbottom",
-        "gfx/guis/mainmenu/b2_dark",
-        "gfx/guis/mainmenu/b4_light",
-        '"play main_menu_selection ; demoFilter all"',
-        '"play main_menu_selection ; demoFilter mvd"',
-        '"play main_menu_selection ; demoFilter render"',
-        '"play main_menu_selection ; demoFilter legacy"',
-        '"play main_menu_selection ; demoFilter incomplete"',
-        '"play main_menu_selection ; demoPlay"',
-        '"play main_menu_selection ; demoDelete"',
-        '"play main_menu_selection ; demoPause"',
-        '"play main_menu_selection ; demoSkip -30"',
-        '"play main_menu_selection ; demoSkip -10"',
-        '"play main_menu_selection ; demoStep"',
-        '"play main_menu_selection ; demoSkip 10"',
-        '"play main_menu_selection ; demoSkip 30"',
-        '"play main_menu_selection ; demoFreeRoam"',
-        '"play main_menu_selection ; demoFollow"',
-        '"play main_menu_selection ; demoSpeed 0.25"',
-        '"play main_menu_selection ; demoSpeed 0.5"',
-        '"play main_menu_selection ; demoSpeed 1"',
-        '"play main_menu_selection ; demoSpeed 2"',
-        '"play main_menu_selection ; demoSpeed 4"',
-        '"play main_menu_selection ; demoStop"',
-        '"play main_menu_mouseover"',
-    ):
-        require(gui, needle, "demo menu actions")
+    for path in ("content/baseod3/pak0/guis/demo_menu.gui", "content/baseod3/pak0/guis/mainmenu.gui"):
+        if (ROOT / path).exists():
+            raise AssertionError(f"{path} is shipped again: restore this test's GUI checks from upstream")
 
     for state in (
         "demo_canPlay",
@@ -487,7 +479,6 @@ def validate_gui_and_localization() -> None:
         "demo_filter",
         "demo_filterIndex",
     ):
-        require(gui, f"gui::{state}", "capability-gated demo menu")
         require(source, f'"{state}"', "demo menu state producer")
 
     require(source, "DemoEllipsizeText", "bounded demo-browser text")
@@ -504,13 +495,6 @@ def validate_gui_and_localization() -> None:
     ):
         require(command_handler, needle, "demo menu sound/action sequencing")
 
-    require(
-        main_menu,
-        'set "cmd" "play main_menu_selection ; demoOpen" ;',
-        "main-menu Demos entry",
-    )
-    require(main_menu, 'set "main_t_b9::text" "#str_41500" ;', "localized Demos label")
-
     open_menu = between(
         source,
         "void idSessionLocal::OpenDemoMenu",
@@ -524,29 +508,10 @@ def validate_gui_and_localization() -> None:
             "Demo browser state must be published before the synchronous GUI activation"
         )
 
-    # GUI display text must be localized or dynamic. A slash is the only
-    # intentional literal, used between current and total time.
-    for value in re.findall(r'^\s*text\s+"([^"]*)"', gui, re.MULTILINE):
-        if value == "/" or value.startswith("#str_") or value.startswith("gui::"):
-            continue
-        raise AssertionError(f"Unlocalized demo GUI text: {value!r}")
-
-    used_ids = set(re.findall(r"#str_415\d{2}", "\n".join((gui, main_menu, source))))
-    expected_ids = {f"#str_{value}" for value in range(41500, 41571)}
-    # The long-form seek caption remains in the language tables for existing
-    # consumers; the tight capability chip deliberately uses its compact sibling.
-    expected_ids.remove("#str_41538")
-    # The browser stands in the retained Demos page's layout and takes that
-    # page's upper-case title, column and plate labels; its earlier mixed-case
-    # ones stay in the language tables for a mod's copy of the stock browser.
-    for retired in (41501, 41507, 41509, 41510, 41512, 41513, 41514, 41515, 41530, 41557):
-        expected_ids.remove(f"#str_{retired}")
-    for label in ("#str_231523", "#str_231521", "#str_231536", "#str_231530", "#str_231531"):
-        require(gui, label, "demo browser labels shared with the retained page")
-    missing_usage = sorted(expected_ids - used_ids)
-    if missing_usage:
-        raise AssertionError(f"Demo string contract is not referenced: {missing_usage}")
-
+    # Every library string the engine shows is in every openD3 language table.
+    used_ids = set(re.findall(r'"(#str_415\d{2})"', source))
+    if len(used_ids) < 30:
+        raise AssertionError(f"Only {len(used_ids)} demo library strings found in Session_demo.cpp")
     lang_paths = sorted(
         (ROOT / "content/baseod3/pak0/strings").glob("*_opend3.lang")
     )
@@ -557,41 +522,21 @@ def validate_gui_and_localization() -> None:
         values = {
             key: value
             for key, value in re.findall(
-                r'^\s*"(#str_\d+)"\s+"((?:\\.|[^"])*)"', text, re.MULTILINE
+                r'^\s*"(#str_\d+)"\s+"((?:\.|[^"])*)"', text, re.MULTILINE
             )
         }
-        for string_id in sorted(expected_ids):
+        for string_id in sorted(used_ids):
             if string_id not in values:
                 raise AssertionError(f"Missing {string_id} in {path.name}")
             if not values[string_id].strip():
                 raise AssertionError(f"Empty {string_id} in {path.name}")
 
 
-def validate_documentation_entry_points() -> None:
-    readme = read("README.md")
-    release = read("docs/dev/release-completion.md")
-    require(
-        readme,
-        "[Demo Library and Multi-View Demos](docs/user/multiview-demos.md)",
-        "README demo guide",
-    )
-    require(release, "MVD 1.2", "release completion demo compatibility note")
-    require(release, "no-index/zero-snapshot", "release empty-MVD compatibility note")
-    require(release, "network-synchronized cvar allowlist", "release MVD cvar safety note")
-    require(
-        release,
-        "malformed legacy renderer or sound commands",
-        "release legacy corruption behavior",
-    )
-    require(release, "Retail Quake 4 `.demo`/`.netdemo`", "release legacy limitation")
-
-
 def main() -> int:
     validate_library_contract()
     validate_playback_controls()
-    validate_gui_and_localization()
-    validate_documentation_entry_points()
-    print("demo_playback: browser, controls, capability, and localization checks passed")
+    validate_menu_state_and_localization()
+    print("demo_playback: library, controls, capability, and localization checks passed")
     return 0
 
 

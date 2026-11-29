@@ -5,6 +5,7 @@
 #include "src/sound/SoundSurround.h"
 #include "src/sound/SoundMemoryClass.h"
 #include "src/sound/SoundQueue.h"
+#include "src/sound/SoundSampleRepeat.h"
 #include "tools/tests/native/SoundStreamJobStubs.h"
 #include <climits>
 #include <cstring>
@@ -25,6 +26,7 @@ using ALuint = unsigned;
 using byte = unsigned char;
 using ALint = int;
 using ALsizei = int;
+using ALenum = int;
 constexpr int AL_NO_ERROR = 0;
 enum { AL_INITIAL, AL_PLAYING, AL_STOPPED, AL_SOURCE_STATE, AL_BUFFERS_PROCESSED, AL_BUFFERS_QUEUED };
 enum { AL_SAMPLE_OFFSET, AL_FORMAT_51CHN16 };
@@ -111,6 +113,8 @@ struct idSoundSample_OpenAL {
 	List<sampleBuffer_t> buffers;
 	struct Format { struct Basic { int formatTag = 1, blockSize = 2; } basic; } format;
 	ALuint openalBuffer = 0;
+	// The factor a static buffer was uploaded with (s_retailUpsampling); 1 here, as SampleRepeat answers.
+	int openalRepeat = 1;
 	int totalBufferSize = 0;
 	int playLength = 0, playBegin = 0, channels = 0, rate = 0;
 	bool streamed = true;
@@ -198,11 +202,13 @@ public:
 	void NoteReverbSends() {}
 };
 static bool outputConnected = true;
-struct { struct { bool IsOutputConnected() const { return outputConnected; } } hardware; } soundSystemLocal;
+// s_retailUpsampling off (its default): queue blocks reach OpenAL at the sound's own rate.
+struct { struct { bool IsOutputConnected() const { return outputConnected; } int SampleRepeat(int) const { return 1; } } hardware; } soundSystemLocal;
 
 // Production statics of AL_SoundVoice.cpp that the extracted bodies use.
 static int soundDeepRoutedQueueVoices = 0;
 static short soundRoutedQueueScratch[SOUND_QUEUE_MAX_FRAMES * 6];
+static short soundRepeatQueueScratch[SOUND_QUEUE_MAX_FRAMES * 6];
 
 // @PRODUCTION@
 

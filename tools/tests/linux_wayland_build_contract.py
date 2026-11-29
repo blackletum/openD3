@@ -30,24 +30,6 @@ def require_order(source: str, first: str, second: str, context: str) -> None:
         raise AssertionError(f"Expected {first!r} before {second!r} in {context}")
 
 
-def matrix_entry_for_artifact(source: str, artifact_suffix: str) -> str:
-    marker = f"artifact_suffix: {artifact_suffix}"
-    if source.count(marker) != 1:
-        raise AssertionError(
-            f"Expected exactly one {marker!r} in native Wayland workflow"
-        )
-    marker_offset = source.index(marker)
-    entry_start = source.rfind("\n          - ", 0, marker_offset)
-    entry_end = source.find("\n          - ", marker_offset)
-    if entry_start == -1:
-        raise AssertionError(f"Unable to find matrix-entry start for {artifact_suffix!r}")
-    if entry_end == -1:
-        entry_end = source.find("\n\n    steps:", marker_offset)
-    if entry_end == -1:
-        raise AssertionError(f"Unable to find matrix-entry end for {artifact_suffix!r}")
-    return source[entry_start + 1 : entry_end]
-
-
 def validate_build_machine_tools() -> None:
     meson = read("meson.build")
     sdl_meson = read("subprojects/packagefiles/sdl3/meson.build")
@@ -172,8 +154,6 @@ def validate_wayland_only_mode() -> None:
     glew = read("subprojects/glew/src/glew.c")
     shell_wrapper = read("tools/build/meson_setup.sh")
     powershell_wrapper = read("tools/build/meson_setup.ps1")
-    building = read("BUILDING.md")
-    release_notes = read("docs/dev/releases/v0.8.1.md")
 
     require(options, "'linux_x11'", "root native Wayland-only option")
     require(meson, "linux_x11_option.disabled()", "root X11 dependency gating")
@@ -185,56 +165,10 @@ def validate_wayland_only_mode() -> None:
     require(sdl_video, "if not x11_option.disabled()", "SDL X11 source gating")
     require(shell_wrapper, "platform_backend linux_x11 macos_graphics_bridge", "shell builddir migration preserves Linux X11 mode")
     require(powershell_wrapper, '"linux_x11"', "PowerShell builddir migration preserves Linux X11 mode")
-    require(building, "subprojects purge --confirm sdl3", "stale SDL patch-overlay recovery guidance")
-    require(building, "stale SDL definitions can silently retain X11 libraries", "stale Wayland-only dependency warning")
-    require(release_notes, "Meson does not reapply a changed", "SDL patch-overlay upgrade note")
+    # Upstream also checked BUILDING.md's Linux SDL recovery guidance and its
+    # v0.8.1 release note; openD3 documents no Linux build yet (PLAT-01).
     if glew.count("!defined(OPEND3_GLEW_SDL3_LOADER)") < 2:
         raise AssertionError("GLEW SDL loader must exclude both GLX header and implementation branches")
-
-
-def validate_arm64_wayland_ci() -> None:
-    workflow = read(".github/workflows/commit-validation.yml")
-
-    for token in (
-        "runs-on: ${{ matrix.runner }}",
-        "CC: ${{ matrix.cc }}",
-        "CXX: ${{ matrix.cxx }}",
-        "prefer_libdecor: \"1\"",
-        "OPEND3_WAYLAND_PREFER_LIBDECOR=1",
-        "bash tools/validation/validate_pr.sh \\\n            --build-dir builddir \\",
-        "--extra-setup-arg=-Dlinux_x11=${{ matrix.linux_x11 }}",
-        "#define HAVE_LIBDECOR_H 1",
-        "LD_DEBUG_OUTPUT",
-        "libdecor loaded despite OPEND3_WAYLAND_DISABLE_LIBDECOR=1",
-        "Native Wayland-only binary unexpectedly depends on X11/GLX",
-    ):
-        require(workflow, token, "ARM64 native Wayland workflow")
-
-    arm64_clang = matrix_entry_for_artifact(workflow, "arm64-clang-no-libdecor-wayland-only")
-    for token in (
-        "arch_label: ARM64",
-        "runner: ubuntu-24.04-arm",
-        "expected_uname: aarch64",
-        "compiler_label: Clang",
-        "cc: clang",
-        "cxx: clang++",
-        "libdecor_label: no-libdecor",
-        'disable_libdecor: "1"',
-        "linux_x11: disabled",
-    ):
-        require(arm64_clang, token, "ARM64 Clang native Wayland-only matrix entry")
-
-    arm64_gcc = matrix_entry_for_artifact(workflow, "arm64-libdecor")
-    for token in (
-        "arch_label: ARM64",
-        "runner: ubuntu-24.04-arm",
-        "expected_uname: aarch64",
-        "compiler_label: GCC",
-        "cc: gcc",
-        "cxx: g++",
-        "libdecor_label: libdecor",
-    ):
-        require(arm64_gcc, token, "ARM64 GCC native Wayland matrix entry")
 
 
 def validate_elf_contract() -> None:
@@ -272,16 +206,11 @@ def validate_alignment_contract() -> None:
 
 
 def validate_multiple_instance_benchmark() -> None:
-    benchmark = read("tools/tests/renderer_gameplay_benchmark.py")
+    # Upstream also pinned how renderer_gameplay_benchmark.py, an inherited
+    # runtime script still unadapted for openD3, sets the cvar; the engine side stays.
     common = read("src/framework/Common.cpp")
     posix = read("src/sys/posix/posix_main.cpp")
 
-    require(
-        benchmark,
-        'multiple_instance_cvar = "win_allowMultipleInstances" if os.name == "nt" else "sys_allowMultipleInstances"',
-        "platform-specific gameplay benchmark multi-instance cvar",
-    )
-    require(benchmark, 'append_set(args, multiple_instance_cvar, "1")', "gameplay benchmark multi-instance launch override")
     require(posix, 'idCVar sys_allowMultipleInstances( "sys_allowMultipleInstances", "0"', "POSIX multi-instance cvar")
     require(posix, "if ( sys_allowMultipleInstances.GetBool() || posix_instanceLockFd != -1 )", "POSIX instance-lock bypass")
     require_order(common, "StartupVariable( NULL, false );", "Sys_AlreadyRunning()", "command-line cvars before instance lock")
@@ -294,7 +223,8 @@ def main() -> None:
     validate_linux_ime_support()
     validate_openal_device_event_threading()
     validate_wayland_only_mode()
-    validate_arm64_wayland_ci()
+    # Upstream also checked its native-Wayland ARM64 CI matrix; openQ4's GitHub
+    # workflows are not in openD3 (roadmap QA-01).
     validate_elf_contract()
     validate_alignment_contract()
     validate_multiple_instance_benchmark()

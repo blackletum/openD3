@@ -22,17 +22,19 @@ material's image dimensions, which are zero until the image is resident, and a
 zero-height icon is skipped by every draw and measure path.  So the authored
 rect has to survive registration, and something has to re-resolve icons that
 were registered too early.
+
+openD3's game library is Doom 3's: it walks no "icon <code>" spawn args and
+builds no obituary icons, so only the engine side is checked here. The escapes
+remain an engine feature that mod content can use.
 """
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)).resolve()
 
 
 def read(path: Path) -> str:
@@ -107,39 +109,10 @@ def validate_registration_and_sizing() -> None:
     require(end_level_load, "dc.SizeIcons();", "idUserInterfaceManagerLocal::EndLevelLoad")
 
 
-def validate_game_registration() -> None:
-    for tree in ("game",):
-        local = GAME_LIBS_ROOT / "src" / tree / "Game_local.cpp"
-        if not local.is_file():
-            continue
-
-        source = read(local)
-        # The spawn arg is "icon <code>", with a space - the key is advanced past
-        # five characters to reach the three character code.
-        require(source, 'MATCH( "icon " )', f"{tree} Game_local.cpp")
-        require(source, "uiManager->RegisterIcon", f"{tree} Game_local.cpp")
-
-    death = GAME_LIBS_ROOT / "src" / "game" / "MultiplayerGame.cpp"
-    if not death.is_file():
-        return
-
-    receive = body_of(
-        read(death),
-        "void idMultiplayerGame::ReceiveDeathMessage(",
-        "game MultiplayerGame.cpp",
-    )
-    # Weapon deaths take a w%02d icon, everything at or above MAX_WEAPONS takes a
-    # dm%d one; both halves are registered from def/player.def.
-    require(receive, 'va( "w%02d", methodOfDeath )', "idMultiplayerGame::ReceiveDeathMessage")
-    require(receive, 'va( "dm%d", methodOfDeath - MAX_WEAPONS )', "idMultiplayerGame::ReceiveDeathMessage")
-    require(receive, "^i", "idMultiplayerGame::ReceiveDeathMessage")
-
-
 def main() -> int:
     try:
         validate_manager_forwards()
         validate_registration_and_sizing()
-        validate_game_registration()
     except AssertionError as error:
         print(f"ui_embedded_icons: FAILED - {error}")
         return 1

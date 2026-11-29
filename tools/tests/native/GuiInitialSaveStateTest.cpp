@@ -38,6 +38,15 @@ struct idWindow {
     static constexpr int SCRIPT_COUNT=3,SCREEN_ALIGN_X_MIDDLE=0,SCREEN_ALIGN_Y_MIDDLE=0;
     void* scripts[SCRIPT_COUNT];
     std::string backGroundName,name="Desktop";
+    // Window state that CommonInit also resets: layout anchoring, stretch,
+    // repeat and soft focus, edge backgrounds, tab containers and text effects.
+    static constexpr int SCREEN_STRETCH_NONE=0;
+    unsigned char screenStretchX,screenStretchY,canvasClip;
+    float stretchShiftX,stretchShiftY,alignShiftX,alignShiftY,screenRepeatX,screenRepeatY;
+    float softFocus,softFocusSaturation,softFocusDim;
+    bool noTranslation,repeatColorsTaken,tabContainerInitialized,retailCreditArmed;
+    int activeTabIndex,retailTextEffectStartTime;
+    std::string backgroundLeft,backgroundRight,backgroundTop,backgroundBottom,windowDefType;
     GUI* gui=&guiObject;
     void CommonInit();
     void WriteToSaveGame(idFile*);

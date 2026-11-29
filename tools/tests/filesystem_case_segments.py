@@ -140,53 +140,29 @@ def validate_game_relative_include_paths() -> None:
 
 def validate_linux_build_path_casing() -> None:
     root_meson = read("meson.build")
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
 
     require(root_meson, 'game_libs_repo_root = meson.project_source_root()', "canonical game source path")
     reject(root_meson, "../openD3-GameLibs", "retired companion source input")
     reject(root_meson, 'root / ".." / "openD3-GameLibs"', "retired companion source input")
     reject(root_meson, "../openD3-game", "retired companion source input")
     reject(root_meson, 'root / ".." / "openD3-game"', "default GameLibs repository path")
-    reject(root_meson, "../openD3-game", "GameLibs repository diagnostics")
 
+    # The templates' exact names, and the other casings a case-sensitive
+    # filesystem would not find.
     require(root_meson, "assets/linux/openD3-steamdeck.in", "Steam Deck launcher template input")
     require(root_meson, "assets/linux/opend3-steamdeck.desktop.in", "Steam Deck desktop template input")
-    reject(root_meson, "assets/linux/openD3-steamdeck.in", "Steam Deck launcher template input")
-    reject(root_meson, "assets/linux/opend3-steamdeck.desktop.in", "Steam Deck desktop template input")
+    reject(root_meson, "assets/linux/OpenD3-steamdeck.in", "Steam Deck launcher template input")
+    reject(root_meson, "assets/linux/opend3-steamdeck.in", "Steam Deck launcher template input")
+    reject(root_meson, "assets/linux/openD3-steamdeck.desktop.in", "Steam Deck desktop template input")
     require_exact_child("assets/linux", "openD3-steamdeck.in", "Steam Deck launcher template")
     require_exact_child("assets/linux", "opend3-steamdeck.desktop.in", "Steam Deck desktop template")
-
-    for workflow, context in (
-        (push, "push verification workflow"),
-        (commit, "commit validation workflow"),
-    ):
-        reject(workflow, "OPEND3_GAMELIBS_REPO", context)
-        reject(workflow, "../openD3-GameLibs", context)
-        reject(workflow, "openD3-GameLibs.git", context)
-        reject(workflow, "../openD3-game", context)
-        reject(workflow, "openD3-game.git", context)
-        reject(workflow, "../openD3-game", context)
-
-
-def validate_release_note() -> None:
-    source = read("docs/dev/release-completion.md")
-
-    require(source, "Canonical companion game sources now stage directly from `openD3-GameLibs`", "release completion notes")
-    require(source, "`baseod3/game_<arch>`", "release completion notes")
+    # openQ4's GitHub workflows, which this also checked, are not in openD3
+    # (roadmap QA-01), nor is upstream's release-completion note.
 
 
 def validate_validation_coverage() -> None:
     validator = read("tools/validation/opend3_validate.py")
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
-
-    for haystack, context in (
-        (validator, "validation runner"),
-        (push, "push verification workflow"),
-        (commit, "commit validation workflow"),
-    ):
-        require(haystack, "filesystem_case_segments.py", context)
+    require(validator, "filesystem_case_segments.py", "validation runner")
 
 
 def main() -> None:
@@ -194,7 +170,6 @@ def main() -> None:
     validate_posix_directory_diagnostics()
     validate_game_relative_include_paths()
     validate_linux_build_path_casing()
-    validate_release_note()
     validate_validation_coverage()
     print("filesystem_case_segments: ok")
 

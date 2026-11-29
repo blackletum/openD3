@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Guard the Quake 4 AAS 1.08 settings parser/writer round trip."""
+"""Guard the AAS settings parser/writer round trip.
+
+The 1.08 keys (generateAllFaces, generateTacticalFeatures) came with the Quake 4
+compiler; openD3 parses them and writes them into its Doom 3 1.07 files too.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TEST_PATH = "tools/tests/aas_settings_contract.py"
 
 
 def read(relative_path: str) -> str:
@@ -59,18 +62,11 @@ def validate_aas_settings_round_trip() -> None:
 
 
 def validate_ci_wiring() -> None:
+    # openD3 has no CI workflows yet (openQ4's were removed); local validation
+    # is the registration that remains.
     validator = read("tools/validation/opend3_validate.py")
     if validator.count("aas_settings_contract.py") != 1:
         raise AssertionError("Local validation must register the AAS settings contract exactly once")
-
-    for workflow_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(workflow_path)
-        if workflow.count(TEST_PATH) != 2:
-            raise AssertionError(f"{workflow_path} must compile and run {TEST_PATH}")
-        require(workflow, f"python {TEST_PATH}", workflow_path)
 
 
 def main() -> None:

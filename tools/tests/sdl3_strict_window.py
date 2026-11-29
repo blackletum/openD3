@@ -454,7 +454,7 @@ def main():
     assert '.SetInteger(' not in strict and 'SDL3_ApplyScreenParms(' not in apply
     assert 'SDL3_SetUIViewport(' not in query and 'SDL3_SetVidSize(' not in query
     table = source.split('static const renderWindowServices_t s_sdl3WindowServices = {', 1)[1].split('};', 1)[0]
-    assert table.rstrip().endswith('SDL3_WindowServices_QueryWindowState,\n\tSDL3_WindowServices_ApplyScreenParmsStrict,\n\tSDL3_WindowServices_RetainVideoSystem,\n\tSDL3_WindowServices_ReleaseVideoSystem,')
+    assert table.rstrip().endswith('SDL3_WindowServices_QueryWindowState,\n\tSDL3_WindowServices_ApplyScreenParmsStrict,\n\tSDL3_WindowServices_RetainVideoSystem,\n\tSDL3_WindowServices_ReleaseVideoSystem,\n\tSDL3_WindowServices_QueryDisplayHDRState,')
     dependencies = '\n'.join(function_body(source, signature) for signature in (
         'static void SDL3_WindowFocusTest_f(',
         'static int SDL3_ClampViewportPixel(', 'static void SDL3_RefreshSafeArea(', 'static void SDL3_SetUIViewport(',

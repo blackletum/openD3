@@ -20,6 +20,11 @@ Four things therefore have to stay true:
     UTF-8 iteration in the text layer all stay in place;
   * a language the 256-glyph bitmap atlases cannot draw at all does not silently
     honour r_useTrueTypeFonts 0.
+
+openD3 ships one table per language, strings/<language>_opend3.lang; the rest
+of Doom 3's text comes from the retail packs. Its menus have no language
+chooser of their own, so the shipped languages are the engine's list
+(RETAINED_GAME_LANGUAGES in Session_menu.cpp), which a chooser would offer.
 """
 
 import re
@@ -47,9 +52,8 @@ CODEPAGE_LANGUAGES = {
 # Polish had a retail release with atlases for its own codepage.
 SCALABLE_ONLY_LANGUAGES = ("czech", "hungarian", "russian", "turkish", "ukrainian")
 
-# Languages whose five non-dialogue tables (code, guis, maps, mappack, opend3)
-# translate every English entry, with the endonym the language chooser shows
-# for each.  Campaign dialogue (lips) falls back to English or to retail media.
+# Languages whose openD3 table translates every English entry, with the endonym
+# the language list (#str_229908) gives each in its own table.
 FULL_TABLE_LANGUAGES = {
     "german": "Deutsch",
     "brazilian": "Português (Brasil)",
@@ -73,9 +77,8 @@ SIGNATURE_LETTERS = {
     "russian": "ыэъёЫЭ",
 }
 
-# The chooser appends languages, so an index never moves once shipped: the
-# Spanish/French layout fixes in mainmenu.gui and every player's archived
-# sys_lang depend on it.
+# The language list appends, so an index never moves once shipped: the
+# positional #str_229908 names and every player's archived sys_lang depend on it.
 SHIPPED_LANGUAGE_ORDER = (
     "english", "spanish", "french", "italian", "polish", "russian", "german",
     "brazilian", "czech", "hungarian", "turkish", "ukrainian",
@@ -516,16 +519,25 @@ def validate_codepage_selection() -> None:
         )
 
 
-def validate_language_menu() -> None:
-    """Every sys_lang the language chooser offers needs string tables to load."""
-    game_gui = read("content/baseod3/pak0/guis/menu/settings/game.gui")
-    match = re.search(r'values\s+"([a-z;]+)"', game_gui)
+def shipped_languages() -> list:
+    """The languages the engine offers, in its list's order (Session_menu.cpp)."""
+    menu = read("src/framework/Session_menu.cpp")
+    match = re.search(r"RETAINED_GAME_LANGUAGES\[\]\s*=\s*\{([^}]*)\}", menu)
     if match is None:
+        raise AssertionError("src/framework/Session_menu.cpp: could not find RETAINED_GAME_LANGUAGES")
+    return re.findall(r'"([a-z]+)"', match.group(1))
+
+
+def validate_language_menu() -> None:
+    """Every language the engine offers needs string tables to load."""
+    offered = shipped_languages()
+    if tuple(offered) != SHIPPED_LANGUAGE_ORDER:
         raise AssertionError(
-            "content/baseod3/pak0/guis/menu/settings/game.gui: could not find the "
-            "language chooser 'values' list"
+            f"RETAINED_GAME_LANGUAGES {offered} must be {list(SHIPPED_LANGUAGE_ORDER)}; append, never reorder"
         )
-    offered = match.group(1).split(";")
+    shipped = sorted({path.stem.split("_", 1)[0] for path in STRINGS_DIR.glob("*_opend3.lang")})
+    if shipped != sorted(offered):
+        raise AssertionError(f"openD3 ships tables for {shipped}, but the engine offers {offered}")
 
     for language in offered:
         if not sorted(STRINGS_DIR.glob(f"{language}_*.lang")):
@@ -560,8 +572,8 @@ def validate_language_menu() -> None:
                 "first run never selects it"
             )
 
-    # choiceDef lists are positional, so the names and the values must agree in
-    # every language - a short list silently mismatches every entry after it.
+    # The name lists are positional, so the names and the languages must agree in
+    # every table - a short list silently mismatches every entry after it.
     lists = {}
     for path in sorted(STRINGS_DIR.glob("*.lang")):
         names = re.search(r'"#str_229908"\s+"([^"]+)"', path.read_text(encoding="utf-8"))
@@ -571,21 +583,26 @@ def validate_language_menu() -> None:
             raise AssertionError(
                 f"{path.relative_to(ROOT).as_posix()}: #str_229908 lists "
                 f"{len(names.group(1).split(';'))} language names but the chooser offers "
-                f"{len(offered)} values; a choiceDef silently mismatches when they disagree"
+                f"{len(offered)} languages; a positional list silently mismatches when they disagree"
             )
         lists.setdefault(path.stem.split("_", 1)[0], set()).add(names.group(1))
-    # Both the guis and the opend3 table of a language define the list, and
-    # whichever loads last wins; they must not disagree.
+    # A language's tables must not disagree about the list.
     for language, variants in sorted(lists.items()):
         if len(variants) != 1:
-            raise AssertionError(f"{language}: the guis and opend3 tables carry different #str_229908 lists")
+            raise AssertionError(f"{language}: its tables carry different #str_229908 lists")
+    missing = sorted(set(offered) - set(lists))
+    if missing:
+        raise AssertionError(f"no #str_229908 language list in the tables of {missing}")
 
 
 def validate_translated_tables() -> None:
     """Every full-table language: complete, positionally safe and drawable.
 
     Catches English fallbacks, unsafe printf arguments, broken choice lists
-    and a chooser whose indices moved."""
+    and a language list whose indices moved. A table may carry keys English
+    does not (they never show in English and are not checked) and may order
+    its keys differently (they are looked up by name), but it must carry every
+    English key."""
     entry = re.compile(r'^\s*"(#str_\w+)"\s+"((?:\\.|[^"\\])*)"', re.MULTILINE)
     # No space flag: "100% daily value" is prose, not a "% d" conversion.
     formats = re.compile(r'%(?:[-+0#]*\d*(?:\.\d+)?(?:hh|ll|[hljztL])?[diuoxXfFeEgGaAcsp]|%)')
@@ -595,7 +612,7 @@ def validate_translated_tables() -> None:
     english = {}
     tables = {language: {} for language in FULL_TABLE_LANGUAGES}
     defined = {language: {} for language in FULL_TABLE_LANGUAGES}
-    for category in ("code", "guis", "maps", "mappack", "opend3"):
+    for category in ("opend3",):
         source = entry.findall((STRINGS_DIR / f"english_{category}.lang").read_text(encoding="utf-8"))
         source_keys = [key for key, _ in source]
         english.update(source)
@@ -603,9 +620,13 @@ def validate_translated_tables() -> None:
             target_path = STRINGS_DIR / f"{language}_{category}.lang"
             target = entry.findall(target_path.read_text(encoding="utf-8"))
             target_keys = [key for key, _ in target]
-            assert source_keys and source_keys == target_keys, f"{target_path.name}: English key/order mismatch"
             assert len(target_keys) == len(set(target_keys)), f"{target_path.name}: duplicate keys"
-            for (key, original), (_, translated) in zip(source, target):
+            missing = [key for key in source_keys if key not in set(target_keys)]
+            assert source_keys and not missing, \
+                f"{target_path.name}: lacks {len(missing)} English keys ({', '.join(missing[:10])})"
+            translations = dict(target)
+            for key, original in source:
+                translated = translations[key]
                 label = f"{target_path.name}: {key}"
                 assert bool(original.strip()) == bool(translated.strip()), f"{label}: empty translation"
                 assert formats.findall(original) == formats.findall(translated), f"{label}: printf arguments changed"
@@ -622,21 +643,11 @@ def validate_translated_tables() -> None:
                 assert earlier == translated, f"{label}: differs from the same key in an earlier {language} table"
             tables[language].update(target)
 
-    # The chooser appends: Spanish/French layout fixes and every archived
-    # sys_lang depend on the existing indices.
-    game_gui = read("content/baseod3/pak0/guis/menu/settings/game.gui")
-    chooser = game_gui[game_gui.index("choiceDef set_game_language_value"):]
-    values = re.search(r'values\s+"([a-z;]+)"', chooser).group(1).split(";")
-    assert tuple(values) == SHIPPED_LANGUAGE_ORDER, \
-        f"chooser values {values} must be {list(SHIPPED_LANGUAGE_ORDER)}; append, never reorder"
+    # The list appends: every archived sys_lang depends on the existing indices.
+    values = shipped_languages()
     for language, endonym in FULL_TABLE_LANGUAGES.items():
         shown = tables[language]["#str_229908"].split(";")[values.index(language)]
-        assert shown == endonym, f"{language}: the chooser names its own language {shown!r}, expected {endonym!r}"
-    for path in ("guis/mainmenu.gui", "guis/menu/settings/game.gui"):
-        commands = re.findall(r'CVarStrcmp sys_lang curr_lang ([A-Za-z ]+)"', read("content/baseod3/pak0/" + path))
-        assert commands, f"{path}: missing language-index command"
-        for command in commands:
-            assert command.lower().split() == values, f"{path}: language indices differ from chooser"
+        assert shown == endonym, f"{language}: the list names its own language {shown!r}, expected {endonym!r}"
 
     # Each language's own letters, in its text and in every face that draws it.
     # All of them are Latin-1, Latin Extended-A or Cyrillic, so they come from
@@ -664,16 +675,9 @@ def validate_opend3_placeholders() -> None:
 
 
 def validate_ci_smoke() -> None:
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
-    runner = read("tools/validation/opend3_validate.py")
-
-    for source, context in (
-        (push, "push verification workflow"),
-        (commit, "commit validation workflow"),
-        (runner, "validation runner"),
-    ):
-        require(source, "lang_table_encoding.py", context)
+    # openD3 has no CI workflows yet (openQ4's were removed); local validation
+    # is the registration that remains.
+    require(read("tools/validation/opend3_validate.py"), "lang_table_encoding.py", "validation runner")
 
 
 def main() -> None:

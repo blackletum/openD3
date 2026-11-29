@@ -110,7 +110,7 @@ int main() {
 	Expect( "generated/animations/models/marine.banim", false );
 	Expect( "generated/vulkan/pipeline.cache", false );
 	Expect( "xgenerated/images/wall.bimage", false );
-	Expect( "maps/mp/q4dm1.map", false );
+	Expect( "maps/game/mp/d3dm1.map", false );
 	Expect( "textures/base/wall.bimage", false );
 	Expect( "", false );
 	Expect( nullptr, false );
@@ -199,7 +199,7 @@ def check_renderer(loader: str, manager: str, render_system: str, header: str, a
                   "each image is checked after its forced reload")
     require(evict, "return failed == 0;", "any image left with cache pixels fails the eviction")
     require(render_system, "return globalImages->ReloadGeneratedCacheImages();", "the render system delegates")
-    require(api, "#define RENDER_API_VERSION\t\t\t39", "the eviction slots joined at render API 33; the current version is 39")
+    require(api, "#define RENDER_API_VERSION\t\t\t41", "the eviction slots joined at render API 33; the current version is 41")
 
 
 def main() -> None:

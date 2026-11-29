@@ -140,18 +140,12 @@ def validate_linux_legacy_config_migration() -> None:
     require(source, "image_downSizeLimit\", 0", "legacy texture-cap removal")
 
 
-def validate_release_note() -> None:
-    release_notes = read("docs/dev/release-completion.md")
-    require(release_notes, "Repository rebranded", "release completion notes")
-    require(release_notes, "Wayland/X11 runtime boundaries", "release completion notes")
-
-
 def main() -> None:
     validate_linux_video_ram_defaults()
     validate_linux_sdl3_x11_helpers_are_optional()
     validate_gui_images_skip_downsize()
     validate_linux_legacy_config_migration()
-    validate_release_note()
+    # upstream's release-completion note, also checked upstream, is not in openD3
     print("linux_gui_presentation_defaults: ok")
 
 

@@ -2,9 +2,25 @@
 """Decisive compiled mutations against a passing exact actual Runtime/Rml/service record."""
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,sys
-from filesystem_case_segments import function_body
+import re
+def function_body(source,signature):
+ # Braces inside string and character literals and comments do not count
+ # (Runtime::RestoreSnapshot builds JSON text such as "{\"document\":").
+ start=source.index(signature);level=0
+ for match in re.finditer(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[{}]',source[source.index('{',start):],re.S):
+  if match.group()=='{':level+=1
+  elif match.group()=='}':
+   level-=1
+   if level==0:return source[start:source.index('{',start)+match.end()]
+ raise AssertionError('Could not find end of function '+repr(signature))
 ROOT=Path(__file__).resolve().parents[2]
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def runtime_library_flag(repository):
+    """The cl C runtime switch the builddir archives use (Meson's b_vscrt and buildtype)."""
+    options={row['name']:row['value'] for row in json.loads((repository/'builddir/meson-info/intro-buildoptions.json').read_text(encoding='utf-8'))}
+    crt,debug=options.get('b_vscrt','from_buildtype'),options.get('buildtype')=='debug'
+    if crt in ('static_from_buildtype','from_buildtype'):crt=('mt' if crt.startswith('static') else 'md')+('d' if debug else '')
+    return {'mt':'/MT','mtd':'/MTd','md':'/MD','mdd':'/MDd'}[crt]
 def main():
  a=argparse.ArgumentParser();a.add_argument('--repository',type=Path,required=True);a.add_argument('--baseline',type=Path,required=True);a.add_argument('--select',action='append');args=a.parse_args()
  repo=args.repository.resolve();base=args.baseline.resolve();record=json.loads((base/'result.json').read_text())
@@ -46,7 +62,7 @@ def main():
   ('resource_candidate_cleanup',view,'TouchEditResources();\n    for(auto* view:views)view->runtime->AbortPreparedDocument();','TouchEditResources();',False),
   ('deferred_shutdown',view,'if(editShutdownPending){editShutdownPending=false;RetainedUI_Shutdown();}','',False),
   ('owner_callback_clear',view,'view->callback=nullptr;view->owner=nullptr;','',False),
-  ('callback_apply_current',runtime,'if(!current())return false;\n\t\t\tauto previous = applied.find(key);','auto previous = applied.find(key);',False),
+  ('callback_apply_current',runtime,'if(!current())return false;\n\t\t\t// Fit and alignment are authored once','// Fit and alignment are authored once',False),
   ('callback_control_association',runtime,'impl->ownerCanvas=canvas;','',False),
   ('callback_busy',runtime,'owner->preparing=true;','owner->preparing=false;',False),
   ('service_unwind_cleanup',view,'~EditCall(){--editCallDepth;DrainEditViews();}','~EditCall(){--editCallDepth;}',False),
@@ -69,7 +85,7 @@ def main():
    unit=path;compile_unit=folder/path.name;compile_unit.write_text(altered,newline='\n')
   includes=[ROOT,folder,ROOT/'src/ui/retained',rml/'Include',rml/'Source/Core',jsonroot/'include',tess/'Include']
   others=[obj for source,obj in objects.items() if source!=unit]
-  cmd='cl /nologo /MTd /DNDEBUG /DRMLUI_STATIC_LIB /DRMLUI_NO_THIRDPARTY_CONTAINERS /std:c++20 /EHsc /utf-8 /W3 /WX '+' '.join('/I"'+str(v)+'"' for v in includes)+' /Fo"'+str(folder)+'/" "'+str(compile_unit)+'" '+' '.join('"'+str(v)+'"' for v in others)+' /Fe"'+str(folder/'test.exe')+'" /link '+' '.join('"'+str(v)+'"' for v in libs)+' /SUBSYSTEM:CONSOLE user32.lib'
+  cmd='cl /nologo '+runtime_library_flag(repo)+' /DNDEBUG /DRMLUI_STATIC_LIB /DRMLUI_NO_THIRDPARTY_CONTAINERS /std:c++20 /EHsc /utf-8 /W3 /WX '+' '.join('/I"'+str(v)+'"' for v in includes)+' /Fo"'+str(folder)+'/" "'+str(compile_unit)+'" '+' '.join('"'+str(v)+'"' for v in others)+' /Fe"'+str(folder/'test.exe')+'" /link '+' '.join('"'+str(v)+'"' for v in libs)+' /SUBSYSTEM:CONSOLE user32.lib'
   batch=folder/'compile.cmd';batch.write_text('@echo off\ncall "'+str(repo/'tools/build/opend3_devcmd.cmd')+'"\nif errorlevel 1 exit /b %errorlevel%\n'+cmd+'\n')
   c=subprocess.run(['cmd','/c',str(batch)],cwd=folder,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace');(folder/'compile.log').write_text(c.stdout+c.stderr);r=None
   if not c.returncode:

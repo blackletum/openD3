@@ -7,7 +7,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PLAN_PATH = "docs/dev/archive/2026-10-18/plans/2026-06-30-apple-support-no-macos-access.md"
 
 
 def read(relative_path: str) -> str:
@@ -441,36 +440,10 @@ def validate_upload_and_vertex_cache_static_coverage() -> None:
         reject(interaction_section, token, "classic ARB2 interaction must not dereference VBO offset tokens")
 
 
-def validate_phase3_plan_status() -> None:
-    plan = read(PLAN_PATH)
-
-    for token in (
-        "## Phase 3: Harden The Apple GL 2.1 ARB2 Corridor",
-        "- [x] Expand `RendererDriverQuirks` synthetic cases for known report strings:",
-        "- [x] Make Apple GL 2.1 fallback detection depend on normalized vendor/version",
-        "- [x] Log every driver quirk that changes `hasVBO`, simple-interaction",
-        "- [x] Add a static test proving Apple GL 2.1 disables the VBO vertex cache even",
-        "- [x] Add a static test proving Apple GL 2.1 prefers `SimpleInteraction.vfp`",
-        "- [x] Add a static test proving Apple GL 2.1 bypasses ARB2 light-interaction",
-        "- [x] Add a fail-closed path if the simple interaction program cannot load:",
-        "- [x] Audit every `glBindProgramARB`, `glProgramStringARB`,",
-        "- [x] Move repeated ARB program binding checks behind small helpers where that",
-        "- [x] Add static coverage for disabled upload-manager state: no ring buffers, no",
-        "- [x] Add static coverage for CPU-backed vertex-cache paths: all client-array",
-        "- [x] Add static coverage for VBO-backed paths: all `idDrawVert` member offsets",
-        "Phase 3 implementation status",
-        "tools/tests/macos_apple_gl21_arb2_corridor.py",
-    ):
-        require(plan, token, "Phase 3 Apple support plan")
-
-
 def validate_docs_and_wiring() -> None:
-    platform_support = read("docs/dev/platform-support.md")
+    # Upstream also checked its platform-support page; openD3 has none and has
+    # not been built on macOS (roadmap PLAT-02).
     local_runner = read("tools/validation/opend3_validate.py")
-
-    require(platform_support, "macOS arm64/x64/universal2", "macOS platform boundary")
-    require(platform_support, "Experimental and gated", "macOS platform boundary")
-    require(platform_support, "OpenGL is the first compatibility target", "macOS renderer direction")
     require(local_runner, "macos_apple_gl21_arb2_corridor.py", "local validation runner")
 
 
@@ -676,20 +649,8 @@ def validate_post_aa_request_keeps_the_window_route() -> None:
     colour attachment, which GL before 4.1 without ARB_ES2_compatibility
     calls incomplete."""
 
-    game_render = read("src/game/Game_render.cpp")
-    render_scene = function_body(
-        game_render,
-        "void idGameLocal::RenderScene(const renderView_t *view, idRenderWorld *renderWorld, idCamera* portalSky, int renderFlags) {",
-    )
-    fast_no_post = source_section(render_scene, "const bool canUseFastNoPost =", ";")
-    require(fast_no_post, "!useSMAA", "direct-route Post AA gate")
-    reject(fast_no_post, "wantsSMAA", "direct-route Post AA gate")
-    require(
-        render_scene,
-        "const bool useSMAA = PostAAModeUsesSMAA( postAASchedule.effectiveMode );",
-        "direct-route Post AA gate",
-    )
-
+    # Upstream also checked its game's idGameLocal::RenderScene Post AA route
+    # (src/game/Game_render.cpp); Doom 3's game has no such file or schedule.
     image_source = read("src/renderer/Image_load.cpp")
     depth_copy = function_body(
         image_source,
@@ -717,7 +678,7 @@ def main() -> None:
     validate_simple_interaction_fail_closed()
     validate_arb_entrypoint_and_binding_audit()
     validate_upload_and_vertex_cache_static_coverage()
-    validate_phase3_plan_status()
+    # upstream's archived Apple support plan, also checked upstream, is not in openD3
     validate_docs_and_wiring()
     print("macos_apple_gl21_arb2_corridor: ok")
 

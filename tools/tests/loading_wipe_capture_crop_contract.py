@@ -75,9 +75,16 @@ struct {void Close(){}} consoleValue,*console=&consoleValue;
 struct idMaterial {} fadeMaterial;
 struct {const idMaterial *FindMaterial(const char*,bool){return &fadeMaterial;}} declManagerValue,*declManager=&declManagerValue;
 struct {int GetReadCount(){return 40;}} fileSystemValue,*fileSystem=&fileSystemValue;
+// StartWipe's wipe-material lookup, the loading-music service and the video
+// capture's present bracket; none is under test here.
+const idMaterial *Session_FindCompatibleWipeMaterial(const char *name){return declManager->FindMaterial(name,false);}
+void Session_ServiceLoadingSound(){}
+void VideoCapture_BeforePresent(){}
+void VideoCapture_AfterPresent(){}
 struct {
     int GetPresentationTime(){return clockMsec;}
     int GetUserCmdTicsForMsecCeil(int msec){return (msec+15)/16;}
+    void Warning(const char*,...){}
 } commonValue,*common=&commonValue;
 struct GUI {
     float shown=0.0f;
@@ -119,6 +126,8 @@ struct idSessionLocal {
     int drawsInsideCrop=0;
     void PublishRetainedLoadingCount(){}
     void PublishRetainedLoadingTip(bool){}
+    void ClearWipe(){}
+    void SetPlayingSoundWorld(){}
     // A client with a screen: a dedicated server skips the capture and the redraws.
     bool IsDedicatedServer() const {return false;}
     void Draw();

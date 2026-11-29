@@ -146,8 +146,9 @@ def validate_launch_configs() -> None:
             raise AssertionError(f"Launch config {name!r} must force windowed mode")
         if set_values(args, "fs_game") not in (["baseod3"], ["d3xp"]):
             raise AssertionError(f"Launch config {name!r} must select baseod3 or d3xp")
-        if set_values(args, "ui_retained") != ["0"]:
-            raise AssertionError(f"Launch config {name!r} must turn the retained interface off")
+        # AGENTS.md: launches exercise the retained interface, openD3's default
+        if set_values(args, "ui_retained") != ["1"]:
+            raise AssertionError(f"Launch config {name!r} must set the retained interface on (ui_retained 1) exactly once")
         if set_values(args, "fs_basepath"):
             raise AssertionError(f"Launch config {name!r} must leave fs_basepath to the engine's install discovery")
         if "(MP)" in name:

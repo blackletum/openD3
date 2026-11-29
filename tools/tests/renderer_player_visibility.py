@@ -26,7 +26,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 RENDERER = ROOT / "src" / "renderer"
 GLPROGS = ROOT / "content" / "baseod3" / "pak0" / "glprogs"
-GAME_LIBS_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)).resolve()
+# The game side (idPlayer's overlay, spectator and PVS rules) is upstream's
+# Quake 4 game library; Doom 3's game library does not apply these overlays,
+# so only the renderer pass, which custom content can still use, is checked.
 
 # Mirror of RB_PLAYER_OUTLINE_MIN/MAX_WIDTH and cl_player_outline_width.
 PLAYER_OUTLINE_MIN_WIDTH = 0.5
@@ -665,89 +667,6 @@ def test_the_unavailable_rimlight_says_so_once():
 # ---------------------------------------------------------------------------
 
 
-def test_the_game_applies_the_overlays_to_every_player_including_bots():
-    """Bots occupy real client slots and are ordinary idPlayer entities, so
-    nothing here may key on being a bot. Verified in a live match: with nine bots
-    the diagnostic reports 'applied as enemy' for each of them."""
-
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        print(f"renderer_player_visibility: skipped game checks (no GameLibs checkout at {GAME_LIBS_ROOT})")
-        return
-
-    source = read(mp / "Player.cpp")
-    body = cxx_function_body(source, "void idPlayer::UpdateMultiplayerVisibilityEffects( renderEntity_t *headRenderEnt )")
-
-    for token in ("IsBot", "isBot", "botManager.IsBot"):
-        assert_true(
-            token not in body,
-            f"the overlay decision must not branch on {token}; a bot is just another client",
-        )
-
-    assert_true(
-        "Player_SetVisibilityEffects( &renderEntity," in body
-        and "Player_SetVisibilityEffects( headRenderEnt," in body
-        and "Player_SetVisibilityEffects( weaponRenderEnt," in body,
-        "body, head and world weapon are separate render entities and all three must be set",
-    )
-
-    # Every path out of the function has to say what it decided, or the
-    # diagnostic answers some questions with silence.
-    assert_true(
-        body.count("Player_ReportVisibilityEffects(") == body.count("return;") + 1,
-        "every early return must report its reason, and the applied path must report too",
-    )
-
-
-def test_the_visibility_diagnostic_does_not_repeat_itself():
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    source = read(mp / "Player.cpp")
-    body = cxx_function_body(
-        source,
-        "static void Player_ReportVisibilityEffects( const int clientNum, const int reasonId, const char *reason )",
-    )
-
-    off = body.find("if ( !g_showPlayerVisibilityEffects.GetBool() ) {")
-    reset = body.find("lastReason[clientNum] = PVR_NONE;")
-    compare = body.find("if ( reasonId == lastReason[clientNum] ) {")
-    assert_true(off >= 0, "the reporter must handle the diagnostic being off on its own")
-    assert_true(
-        off < reset < compare,
-        "the last reason must be forgotten while the diagnostic is off, or turning it on says nothing",
-    )
-    assert_true(
-        "botManager.IsBot( clientNum )" in body,
-        "the report must say whether the client is a bot; that is the question it exists to answer",
-    )
-
-    assert_true(
-        'idCVar g_showPlayerVisibilityEffects( "g_showPlayerVisibilityEffects", "0"' in source,
-        "the diagnostic must default to off",
-    )
-
-    # Deduping on an id rather than the message text is what lets the applied case
-    # vary along several axes without a literal per combination.
-    for flag in (
-        "PVR_APPLIED_TEAM_COLOR",
-        "PVR_APPLIED_SPECTATING",
-        "PVR_APPLIED_HEAD",
-        "PVR_APPLIED_WEAPON",
-        "PVR_APPLIED_THROUGH",
-    ):
-        assert_true(
-            flag in source,
-            f"{flag} must be part of the dedupe key, or that state change never prints",
-        )
-
-
-# ---------------------------------------------------------------------------
-# Through-world outlines
-# ---------------------------------------------------------------------------
-
-
 def test_the_outline_only_list_is_read_by_the_outline_pass_alone():
     """The whole safety argument for forcing entities into a view is that their
     surfaces go somewhere no other pass looks. Such an entity is in no depth
@@ -933,126 +852,6 @@ def test_the_view_build_adds_forced_outlines_last():
 # ---------------------------------------------------------------------------
 
 
-def test_spectators_see_every_player_through_the_world():
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    source = read(mp / "Player.cpp")
-    body = cxx_function_body(source, "void idPlayer::UpdateMultiplayerVisibilityEffects( renderEntity_t *headRenderEnt )")
-
-    assert_true(
-        "const bool throughWorld = teamColor || spectatorView;" in body,
-        "allies always, and everyone once spectating, get a ring wherever they are",
-    )
-    assert_true(
-        "REF_OUTLINE_NODEPTH | REF_OUTLINE_THROUGH_WORLD" in body,
-        "the through-world outline must carry both flags",
-    )
-    # A free spectator used to be dropped outright.
-    assert_true(
-        "viewer is a free spectator" not in body,
-        "a free spectator is exactly who most needs to see everyone, not a reason to skip",
-    )
-    assert_true(
-        "!spectatorView && reference->health <= 0" in body,
-        "a live viewer must be alive to be shown anything; a spectator always is",
-    )
-
-    reference = cxx_function_body(
-        source, "static idPlayer *Player_VisibilityReference( idPlayer *localViewer, bool &spectatorView )"
-    )
-    assert_true(
-        "localViewer->spectator != localViewer->entityNumber" in reference,
-        "following yourself is free flight, not a followed player",
-    )
-    assert_true(
-        "!followed->spectating" in reference,
-        "a followed player who is itself spectating gives no side to borrow",
-    )
-
-
-def test_spectator_colours_mean_something_in_team_games():
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    source = read(mp / "Player.cpp")
-    colour = cxx_function_body(
-        source,
-        "static bool Player_VisibilityUsesTeamColor( const idPlayer *reference, const idPlayer *subject )",
-    )
-    assert_true(
-        "return reference->team == subject->team;" in colour,
-        "with a reference player it stays the ordinary ally-or-opponent question",
-    )
-    assert_true(
-        "return subject->team == TEAM_MARINE;" in colour,
-        "free flight has no side, so the two colours become the two teams, keyed on the "
-        "team index so the assignment holds for a whole match",
-    )
-    assert_true(
-        "if ( !gameLocal.IsTeamGame() ) {" in colour,
-        "outside a team game there are no sides and everyone reads as an opponent",
-    )
-
-    strength = cxx_function_body(
-        source,
-        "static float Player_VisibilityStrength( const bool spectatorView, const bool teamColor,",
-    )
-    assert_true(
-        "if ( spectatorView ) {" in strength and "Max( teamValue, enemyValue )" in strength,
-        "a spectator watching the whole match must not depend on which of a player's two "
-        "side-specific cvars happens to be set",
-    )
-
-
-def test_pvs_replication_is_exempted_only_where_the_viewer_is_entitled():
-    """The PVS gate is the only thing stopping every client from being handed every
-    enemy position. Widening it for allies and spectators is the feature; widening
-    it for opponents would make a wallhack a matter of reading packets."""
-
-    mp = GAME_LIBS_ROOT / "src" / "game"
-    if not mp.is_dir():
-        return
-
-    source = read(mp / "Game_network.cpp")
-    body = cxx_function_body(
-        source,
-        "bool idGameLocal::SnapshotExemptFromPVS( const idEntity *ent, bool exemptAllPlayers, int exemptTeam ) const",
-    )
-
-    assert_true(
-        "!ent->IsType( idPlayer::GetClassType() )" in body,
-        "only players are exempt; the gate still applies to everything else in the map",
-    )
-    assert_true(
-        "if ( exemptAllPlayers ) {" in body,
-        "a spectator watches the whole match",
-    )
-    assert_true(
-        "IsTeamGame() && exemptTeam != TEAM_NONE && other->team == exemptTeam" in body,
-        "a live player is entitled to its own team and to nothing more",
-    )
-    assert_true(
-        "other->spectating || other->health <= 0" in body,
-        "a player with no body to mark is not worth the bandwidth",
-    )
-
-    server = cxx_function_body(
-        source,
-        "void idGameLocal::ServerWriteSnapshot( int clientNum, int sequence, idBitMsg &msg, dword *clientInPVS, int numPVSClients, int lastSnapshotFrame )",
-    )
-    assert_true(
-        "const bool pvsExemptAllPlayers = player->spectating && player->wantSpectate;" in server,
-        "the spectator exemption must key on the recipient, not on the player being written",
-    )
-    assert_true(
-        "spectated->team : TEAM_NONE" in server,
-        "a follow spectator must see what the player it follows would",
-    )
-
-
 def main():
     tests = [
         test_the_extrusion_is_the_requested_pixel_width,
@@ -1073,17 +872,12 @@ def main():
         test_the_pass_hands_the_stencil_back,
         test_frame_order_places_the_overlays_where_they_survive,
         test_the_unavailable_rimlight_says_so_once,
-        test_the_game_applies_the_overlays_to_every_player_including_bots,
-        test_the_visibility_diagnostic_does_not_repeat_itself,
         test_the_outline_only_list_is_read_by_the_outline_pass_alone,
         test_forced_entities_stay_out_of_every_light_list,
         test_only_occlusion_is_defeated_not_the_frustum,
         test_the_forced_entity_registry_cannot_go_stale,
         test_through_world_implies_no_depth_test,
         test_the_view_build_adds_forced_outlines_last,
-        test_spectators_see_every_player_through_the_world,
-        test_spectator_colours_mean_something_in_team_games,
-        test_pvs_replication_is_exempted_only_where_the_viewer_is_entitled,
     ]
 
     for test in tests:

@@ -24,7 +24,6 @@ import android_cross
 import prepare_android_deps
 import android_elf
 import verify_android_apk
-import android_emulator_smoke
 from android_package import package_manifest
 
 
@@ -100,139 +99,6 @@ class AndroidBuildTests(unittest.TestCase):
                       'PackageStorage.java must require every pack in tools/build/content_packs.json')
         for gradle in ('mobile/android/package-manifest.gradle', 'mobile/android/app/build.gradle'):
             self.assertIn('openD3ContentPackNames()', (ROOT / gradle).read_text(encoding='utf-8'), gradle)
-
-    def test_emulator_file_check_distinguishes_absence_from_command_failure(self) -> None:
-        probe = android_emulator_smoke.Probe.__new__(android_emulator_smoke.Probe)
-        for code, stdout, stderr, expected in (
-            (0, b'', b'', True), (1, b'', b'', False),
-            (243, b'', b'run-as: exec failed for test: Permission denied', None),
-            (1, b'', b'permission denied', None), (0, b'unexpected output', b'', None),
-        ):
-            with self.subTest(code=code, stderr=stderr):
-                probe.adb = mock.Mock(return_value=subprocess.CompletedProcess([], code, stdout, stderr))
-                if expected is None:
-                    with self.assertRaisesRegex(RuntimeError, 'Private-file test failed'):
-                        probe.private_test('-f', 'files/saves/baseod3/autoexec.cfg')
-                else:
-                    self.assertIs(probe.private_test('-f', 'files/saves/baseod3/autoexec.cfg'), expected)
-                # Exercise the actual shell builtin on older Android, where
-                # directly executing `test` through run-as fails.
-                self.assertIn('sh', probe.adb.call_args.args)
-                self.assertIn('-c', probe.adb.call_args.args)
-        probe.adb = mock.Mock(return_value=subprocess.CompletedProcess([], 1, b'', b'permission denied'))
-        with self.assertRaisesRegex(RuntimeError, 'Retail-file test failed'):
-            probe.remote_sha('/sdcard/Android/data/com.darkmatter.opend3.emulator/files/q4base/pak001.pk4')
-
-    def test_emulator_preflight_rejects_gles2_before_install_or_data_writes(self) -> None:
-        probe = android_emulator_smoke.Probe.__new__(android_emulator_smoke.Probe)
-        probe.report = {}
-        properties = {
-            'ro.kernel.qemu': b'1', 'sys.boot_completed': b'1',
-            'ro.product.cpu.abi': b'x86_64', 'ro.opengles.version': b'131072',
-            'ro.build.version.sdk': b'24', 'ro.build.version.release': b'7.0',
-            'ro.build.fingerprint': b'API24 fixture',
-        }
-        calls = []
-
-        def adb(*args, **kwargs):
-            calls.append(args)
-            if args[:2] == ('shell', 'getprop'):
-                output = properties[args[2]]
-            elif args == ('shell', 'id'):
-                output = b'uid=0(root)'
-            elif args in (('shell', 'pidof', android_emulator_smoke.PACKAGE), ('root',)):
-                output = b''
-            else:
-                self.fail(f'Unexpected operation on an unsupported image: {args}')
-            return subprocess.CompletedProcess([], 0, output, b'')
-
-        probe.adb = adb
-        with self.assertRaisesRegex(ValueError, 'required OpenGL ES 3.0'):
-            probe.run()
-        self.assertEqual(probe.report['ro.opengles.version'], '131072')
-        self.assertNotIn('install', [args[0] for args in calls])
-
-    def test_emulator_memory_assessment_reads_trims_budgets_and_clock(self) -> None:
-        """--mode memory (AUD-03): the engine's own report lines decide the checks."""
-        def memory(refused: int = 0) -> str:
-            return ('AUDIO_MEMORY_CLASS class=constrained-mobile source=detected ramMB=3923 payloadMB=192 decodeMB=48 '
-                    'streamMB=24 providerMB=48 classPayloadMB=192 classDecodeMB=48 classStreamMB=24\n'
-                    f'Audio admission: reserved=90000 KiB peak=95000 KiB budget=192 MiB refused={refused} fixed=20480 KiB (x)\n'
-                    'Vorbis admission: pending=0 KiB peak=9000 KiB budget=48 MiB waits=0 (x)\n'
-                    'Vorbis streaming: reserved=4896 KiB peak=4896 KiB budget=24 MiB rejected=0 decode=4096 frames\n'
-                    'Process memory: private=1400000 KiB resident=1500000 KiB\n')
-        def voice(offset: float, streamed: int = 1) -> str:
-            return f'SOUND_VOICE source=7 state=playing routed=0 queued={streamed} serial=3 offsetMs={offset} sample=sound/music.ogg\n'
-        def trim(idle: int, level: int, loading: int, active: int = 9) -> str:
-            return (f'AUDIO_TRIM reason=os low-memory idle={idle} freed=3 freedKiB=900 copies=0 copyKiB=0 '
-                    f'active={active} level={level} loading={loading}\n')
-        def world(time_ms: int, now: int) -> str:
-            return f'SOUND_WORLD id=1 paused=0 time={time_ms} active=1 channels=4 stamp=0 now={now}\n'
-        def playing(pitch: float) -> str:
-            return f'Audible OpenAL voices\n  0     12  0.800  {pitch:.3f} sound/ambience.ogg\n  1     14  0.500  {pitch:.3f} sound/hum.wav\n'
-        log = ('48000 msec to load game/hangar1\n'
-               'EMULATOR_GAMEPLAY_READY\nEMULATOR_MEMORY_BASELINE\n' + memory() + voice(500.0) +
-               'EMULATOR_TRIM_REQUEST_RUNNING_MODERATE\n' + trim(-1, 5, 0) + 'EMULATOR_MEMORY_AFTER_MODERATE\n' +
-               'EMULATOR_TRIM_REQUEST_RUNNING_CRITICAL\n' + trim(0, 15, 0) + 'EMULATOR_MEMORY_AFTER_CRITICAL\n' + memory() +
-               voice(9000.0) + 'EMULATOR_CLOCK_FULL\n' + world(1000, 5000) + playing(1.0) + world(5000, 9000) +
-               'EMULATOR_CLOCK_HALF\n' + world(5000, 9000) + playing(0.5) + world(9000, 13000) + 'EMULATOR_CLOCK_END\n'
-               'EMULATOR_MEMORY_LOAD_START\n' + trim(-1, 20, 1) + trim(0, 80, 1) + '52000 msec to load game/airdefense1\n'
-               'EMULATOR_MEMORY_SECOND_READY\n' + memory() + voice(800.0) +
-               'EMULATOR_SAVE_RESTORED\nEMULATOR_MEMORY_RESTORED\n' + voice(12000.0) + memory() + 'EMULATOR_SMOKE_COMPLETE\n')
-        with tempfile.TemporaryDirectory(dir=ROOT / '.tmp') as directory:
-            probe = android_emulator_smoke.Probe.__new__(android_emulator_smoke.Probe)
-            probe.out, probe.pid, probe.report = Path(directory), '4242', {'ro.build.version.sdk': '35'}
-            probe.trims = [{'level': 'COMPLETE', 'when': 'background, map loading', 'loaded_while_away': False,
-                            'answered_in_background': trim(0, 80, 1).strip()}]
-            (probe.out / 'exit-info.txt').write_text('pid=4242 realUid=10123\n  reason=1 (EXIT_SELF) status=0\n')
-            (probe.out / 'opend3.log').write_text(log)
-            probe.assess_memory()
-            self.assertEqual(probe.report['status'], 'pass')
-            self.assertEqual(probe.report['pitch_ratio_half_to_full'], [0.5, 0.5])
-            self.assertEqual([t['level'] for t in probe.report['system_hidden_notice']], [20])
-            # A refused payload, a trim answered only on return, or a doubled notice fails.
-            for broken in (log.replace('refused=0', 'refused=2', 1), log.replace(trim(0, 15, 0), trim(0, 15, 0) * 2),
-                           log.replace(playing(0.5), playing(1.0))):
-                (probe.out / 'opend3.log').write_text(broken)
-                with self.assertRaisesRegex(ValueError, 'Memory checks failed'):
-                    probe.assess_memory()
-            (probe.out / 'opend3.log').write_text(log)
-            probe.trims[0]['answered_in_background'] = None
-            with self.assertRaisesRegex(ValueError, 'background_notice_answered_while_away'):
-                probe.assess_memory()
-
-    def test_emulator_pose_reader_allows_draw_messages_but_not_later_measurements(self) -> None:
-        sample = 'origin: (-5122.8 2847.2 -5819.8) angles: (4.3 -7.2 0.0)\n'
-        log = 'EMULATOR_SAVE_RESTORED \nDeferred GenerateAllInteractions (RunFrame)\n' + sample + 'EMULATOR_SMOKE_COMPLETE\n'
-        expected = [-5122.8, 2847.2, -5819.8, 4.3, -7.2, 0.0]
-        self.assertEqual(android_emulator_smoke.pose_after_marker(log, 'SAVE_RESTORED'), expected)
-        self.assertEqual(android_emulator_smoke.pose_after_marker(log + sample, 'SAVE_RESTORED'), expected)
-        for bad in (log.replace(sample, ''),
-                    log.replace(sample, sample * 2), log.replace('-5122.8', 'nan')):
-            with self.assertRaises(ValueError):
-                android_emulator_smoke.pose_after_marker(bad, 'SAVE_RESTORED')
-        with self.assertRaises(ValueError):
-            android_emulator_smoke.pose_after_marker('EMULATOR_SAVE_RESTORED\nEMULATOR_OTHER\n' + sample,
-                                                    'SAVE_RESTORED')
-        self.assertEqual(android_emulator_smoke.pose_after_marker(
-            'EMULATOR_GAMEPLAY_READY\n(1.00 -2.50 3.00) 352.8\nEMULATOR_TOUCH_RELEASED\n',
-            'GAMEPLAY_READY', 'mp'), [1.0, -2.5, 3.0, 352.8])
-
-    def test_emulator_abort_reader_names_the_engine_process_only(self) -> None:
-        # The 12 November quit: HWUI's pool threads abort although the
-        # activity manager records EXIT_SELF status 0.
-        logcat = (
-            '11-12 22:25:22.243  2401  2421 I openD3  : --------------- BSE Shutdown ----------------\n'
-            '11-12 22:25:22.440  2401  2424 F libc    : FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x7848df202ab8)\n'
-            '11-12 22:25:22.482  2401  2424 F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 2424 (hwuiTask1), pid 2401 (SDLActivity)\n'
-            '11-12 22:25:22.500  3111  3111 F libc    : Fatal signal 11 (SIGSEGV) in tid 3111 (other), pid 3111 (other)\n'
-            '11-12 22:25:24.388   395   395 I Zygote  : Process 2401 exited cleanly (0)\n')
-        aborts = android_emulator_smoke.native_aborts(logcat, ['2401'])
-        self.assertEqual(len(aborts), 2)
-        self.assertIn('destroyed mutex', aborts[0])
-        self.assertIn('hwuiTask1', aborts[1])
-        self.assertEqual(android_emulator_smoke.native_aborts(logcat, ['3112']), [])
-        self.assertEqual(android_emulator_smoke.native_aborts(logcat.replace(' F libc', ' I libc'), ['2401']), [])
 
     def test_android_quit_leaves_without_static_destructors(self) -> None:
         # exit() would destroy libhwui's CommonPool mutex under its worker
@@ -494,31 +360,6 @@ class AndroidBuildTests(unittest.TestCase):
                 with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, 'Only the diagnostic emulator APK'):
                     verify_android_apk.verify_payload(apk, stage, '0.14.000', variant, runtime)
 
-    def test_emulator_vr_mode_engine_and_runtime_scripts_agree(self) -> None:
-        smoke = android_emulator_smoke
-        scripts = smoke.scripts_for_mode('vr')
-        files = smoke.vr_runtime_files()
-        autoexec, gameplay = scripts['autoexec.cfg'], scripts['emulator_smoke.cfg']
-        # the Quest flavor's start, against the emulator's runtime manifest
-        for line in ('set vr_enable 1', 'set in_touchControls 0', 'set vr_refreshRate 90', 'set vr_performanceLevel 3',
-                     f'set vr_runtimeJson {smoke.XR_DIR}/opend3_xr_test_runtime.json', 'devmap game/airdefense1'):
-            self.assertIn(line + '\n', autoexec)
-        self.assertNotIn('in_touchControls 1', autoexec)
-        self.assertLess(autoexec.index('set vr_runtimeJson'), autoexec.index('set vr_enable 1'))
-        manifest = json.loads(files[smoke.XR_DIR + '/opend3_xr_test_runtime.json'])
-        self.assertEqual(manifest['runtime']['library_path'], verify_android_apk.XR_TEST_RUNTIME)
-        environment = dict(line.split('=', 1) for line in files[smoke.XR_ENV].splitlines() if line)
-        self.assertEqual(environment['OPEND3_XR_TEST_PERF_SETTINGS'], '1')
-        self.assertNotEqual(environment['OPEND3_XR_TEST_RATE'], '90')	# asking for 90 must be a change
-        self.assertIn('90', environment['OPEND3_XR_TEST_REFRESH_RATES'].split(','))
-        self.assertIn('72', environment['OPEND3_XR_TEST_REFRESH_RATES'].split(','))
-        # every marker the runtime waits for is one the engine writes, in order
-        runtime = files[smoke.XR_DIR + '/xr_script.txt']
-        waited = [line.split()[1] for line in runtime.splitlines() if line.startswith('when ')]
-        written = [f'{smoke.XR_PRIVATE_SAVE}/{line.split()[1]}' for line in gameplay.splitlines() if line.startswith('condump ')]
-        self.assertEqual(sorted(set(waited)), sorted(written))
-        self.assertLess(gameplay.index('condump vr_marker_turn.txt'), gameplay.index('set vr_refreshRate 72'))
-
     def test_quest_gradle_flavor_declares_what_the_verifier_requires(self) -> None:
         gradle = (ROOT / 'mobile/android/app/build.gradle').read_text(encoding='utf-8')
         # The generated headset manifest carries every declaration the Quest check requires.
@@ -712,6 +553,9 @@ class AndroidBuildTests(unittest.TestCase):
                 shutil.copy2(ROOT / "tools/build" / filename, scripts / filename)
             (game / "src/game").mkdir(parents=True)
             (game / "src/game/Game_local.cpp").write_text("// game\n", encoding="utf-8")
+            # openD3's game library has two in-tree trees, Doom 3 and Resurrection of Evil
+            (game / "src/d3xp").mkdir(parents=True)
+            (game / "src/d3xp/Game_local.cpp").write_text("// d3xp\n", encoding="utf-8")
             (build / "meson-private").mkdir(parents=True)
             (build / "meson-info").mkdir()
             (build / "meson-private/coredata.dat").touch()

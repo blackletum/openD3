@@ -63,7 +63,11 @@ struct Session {
     bool IsMultiplayer(){return mp;}
 } sessLocal,*session=&sessLocal;
 struct Console {bool active=false;bool Active(){return active;}} consoleValue,*console=&consoleValue;
-struct Game {bool cinematic=false;bool InCinematic(){return cinematic;}} gameValue,*game=&gameValue;
+struct Game {bool cinematic=false;} gameValue,*game=&gameValue;
+// openD3 asks src/framework/Doom3GameCompat.h, whose Doom 3 game reports no
+// cinematics (it returns false); the fixture drives the query to cover the
+// touch routing's cinematic branch.
+static bool Doom3Game_InCinematic(){return gameValue.cinematic;}
 static bool retainedOpen=false,loading=false;
 static bool RetainedUI_IsOpen(){return retainedOpen;}
 static bool openD3_AcceptingLoadingContinueInput(){return loading;}

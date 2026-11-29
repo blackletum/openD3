@@ -9,8 +9,9 @@ shares with the engine and the renderer included, and its ShutdownAfterDecls
 clears only the CVAR_GAME ones. After reloadGameModule swapped game_sp for
 game_mp, bot_showstate, bot_pathdebug and four g_render* cvars, which game-sp
 declares without CVAR_GAME and game-mp does not declare at all, kept
-completions inside the unloaded game-sp. The console calls a cvar's completion
-while its name and a space are typed.
+completions inside the unloaded game-sp (in upstream; openD3 swaps game and
+game-d3xp the same way). The console calls a cvar's completion while its name
+and a space are typed.
 
 The engine captures the completions as soon as it has loaded a game module
 and puts them back before it unloads it, so a declaration that leaves out
@@ -121,10 +122,12 @@ def validate_every_unload_restores() -> None:
     )
     # nothing was registered when the binary failed to load
     reject(braced_block(load, "if ( !gameDLL ) {"), "gameModuleCompletions", context)
+    # openD3's loader also refuses an export table without its game or gameEdit.
     for marker in (
         "if ( !GetGameAPI ) {",
         "if ( gameExportPtr == NULL ) {",
         "if ( gameExport.version != GAME_API_VERSION ) {",
+        "if ( gameExport.game == NULL || gameExport.gameEdit == NULL ) {",
     ):
         require_ordered(braced_block(load, marker), (UNLOAD_CALL, "gameDLL = NULL;"), f"{context} {marker}")
 
@@ -135,8 +138,8 @@ def validate_every_unload_restores() -> None:
     for call in calls:
         if call != UNLOAD_CALL:
             raise AssertionError(f"{COMMON} unloads a game module with a snapshot it did not capture: {call}")
-    if len(calls) != 4:
-        raise AssertionError(f"expected 4 game module unloads (three failed loads and UnloadGameDLL), found {len(calls)}")
+    if len(calls) != 5:
+        raise AssertionError(f"expected 5 game module unloads (four failed loads and UnloadGameDLL), found {len(calls)}")
 
     # the snapshot belongs to the loaded module: one capture, spent only by
     # the unload helper

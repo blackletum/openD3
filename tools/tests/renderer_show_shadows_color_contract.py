@@ -175,14 +175,10 @@ def validate_shadow_pass() -> None:
 
 
 def validate_registration() -> None:
+    # openD3 has no GitHub workflows (openQ4's were removed); the validation
+    # runner is the one registration point.
     validator = read("tools/validation/opend3_validate.py")
     require(validator, '"renderer_show_shadows_color_contract.py"', "opend3_validate.py")
-    for workflow in (".github/workflows/commit-validation.yml", ".github/workflows/push-verification.yml"):
-        require(
-            read(workflow),
-            "python tools/tests/renderer_show_shadows_color_contract.py",
-            workflow,
-        )
 
 
 def main() -> None:

@@ -508,14 +508,8 @@ def validate_backend_execution_and_cpu_invariants() -> None:
 def validate_runtime_commands_matrix_and_docs() -> None:
     render_init = read(RENDERER / "RenderSystem_init.cpp")
     matrix = read(ROOT / "tools" / "tests" / "renderer_validation_matrix.py")
-    docs = {
-        "roadmap": read(ROOT / "docs" / "dev" / "archive" / "2026-10-18" / "idtech5-modernization-roadmap.md"),
-        "capability matrix": read(ROOT / "docs" / "dev" / "engine-capability-matrix.md"),
-        "GPU modernization": read(ROOT / "docs" / "dev" / "gpu-skinning-modernization.md"),
-        "validation matrix": read(ROOT / "docs" / "dev" / "renderer-validation-matrix.md"),
-        "release completion": read(ROOT / "docs" / "dev" / "release-completion.md"),
-        "release notes": read(ROOT / "docs" / "dev" / "releases" / "v0.12.0.md"),
-    }
+    # upstream's roadmap, capability matrix, GPU modernization, validation
+    # matrix and release documents are not part of openD3's documentation
     require_all(
         render_init,
         (
@@ -546,24 +540,6 @@ def validate_runtime_commands_matrix_and_docs() -> None:
         ),
         "renderer validation matrix GPU contract coverage",
     )
-    doc_tokens = {
-        "roadmap": ("Milestone C", "four-weight", "CPU fallback", "complete"),
-        "capability matrix": ("GPU", "skinning", "OpenGL", "Vulkan"),
-        "GPU modernization": (
-            "r_gpuSkinning=0",
-            "r_gpuSkinning=1",
-            "--shadow-presets stencil",
-            "--shadow-presets mapped",
-            "collision",
-            "stencil",
-            "gpu_skinning_evidence.py",
-        ),
-        "validation matrix": ("GPU animation", "r_gpuSkinning 0", "r_gpuSkinning 1"),
-        "release completion": ("GPU", "skinning", "four-weight"),
-        "release notes": ("GPU animation", "r_gpuSkinning 1", "collision"),
-    }
-    for name, tokens in doc_tokens.items():
-        require_all(docs[name], tokens, name)
 
 
 def validate_source_discovery() -> None:
@@ -596,22 +572,8 @@ def validate_source_discovery() -> None:
 def validate_paired_evidence_verifier() -> None:
     verifier = ROOT / "tools" / "validation" / "gpu_skinning_evidence.py"
     source = read(verifier)
-    # The verifier rejects every report whose schema it does not know, so a
-    # benchmark schema bump without it silently disables the promotion gate.
-    benchmark = read(ROOT / "tools" / "tests" / "renderer_gameplay_benchmark.py")
-    schema = re.compile(r"^REPORT_SCHEMA_VERSION = (\d+)$", re.MULTILINE)
-    verifier_schema = schema.search(source)
-    benchmark_schema = schema.search(benchmark)
-    if (
-        verifier_schema is None
-        or benchmark_schema is None
-        or verifier_schema.group(1) != benchmark_schema.group(1)
-    ):
-        raise AssertionError(
-            "GPU skinning evidence verifier and gameplay benchmark report schemas differ: "
-            f"{verifier_schema and verifier_schema.group(1)!r} vs "
-            f"{benchmark_schema and benchmark_schema.group(1)!r}"
-        )
+    # The verifier pairs gameplay-benchmark reports; that benchmark runs Prey
+    # maps and is retired, so its report schema is not compared here.
     require_all(
         source,
         (

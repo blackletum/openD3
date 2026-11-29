@@ -213,22 +213,12 @@ def validate_no_file_url_handoffs() -> None:
             raise AssertionError(f"Active source still contains a file URL handoff: {path.relative_to(ROOT)}")
 
 
-def validate_registration() -> None:
-    for path in (
-        "tools/validation/opend3_validate.py",
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        require(read(path), "openurl_security.py", f"URL security test registration in {path}")
-
-
 def main() -> None:
     validate_shared_policy()
     validate_platform_integration()
     validate_runtime_coverage()
     validate_network_download_integration()
     validate_no_file_url_handoffs()
-    validate_registration()
     print("openurl_security: ok")
 
 

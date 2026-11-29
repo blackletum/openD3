@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Regression checks for the SP loading-screen continue gate input on Linux/macOS."""
+"""Regression checks for the SP loading-screen continue gate input on Linux/macOS.
+
+The gate is off by default in openD3 (com_skipLoadingContinue 1); capture
+workflows turn it on to hold a level's loading screen. Doom 3 ships none of
+Quake 4's stock loading GUIs (guis/loading/generic.gui, intro.gui), so the
+sound checks cover the session's side only: the retained loading screen's
+completion and press sounds and their order around the gate."""
 
 from pathlib import Path
 
@@ -165,14 +171,9 @@ def validate_platform_sources() -> None:
 
 
 def validate_loading_screen_sounds() -> None:
-    """The stock screens' load_screen_ready and load_screen_click are "play"
-    menu commands that the gate never dispatches, and the retained screen has no
-    scripts, so the session plays each one once per gate (menu-sounds.md)."""
-    for gui in ("generic", "intro"):
-        text = read(f"content/baseod3/pak0/guis/loading/{gui}.gui")
-        require_order(text, "onNamedEvent FinishedLoading", 'set "cmd" "play load_screen_ready"', f"stock {gui}.gui completion sound")
-        require_order(text, "onAction", 'set "cmd" "play load_screen_click"', f"stock {gui}.gui press sound")
-
+    """The retained loading screen has no scripts and the gate dispatches no
+    "play" menu commands, so the session plays the completion and press sounds
+    itself, once per gate (menu-sounds.md)."""
     source = read("src/framework/Session.cpp")
     for shader in ("load_screen_ready", "load_screen_click"):
         count = source.count(f'"{shader}"')
@@ -180,9 +181,7 @@ def validate_loading_screen_sounds() -> None:
             raise AssertionError(f"Expected one session play of {shader}, found {count}")
 
     chooser = function_body(source, "static bool Session_LoadingScreenPlaysStockSounds(")
-    require(chooser, "retained ||", "retained loading screen sounds")
-    require(chooser, '"guis/loading/generic.gui"', "stock generic loading screen sounds")
-    require(chooser, '"guis/loading/intro.gui"', "stock intro loading screen sounds")
+    require(chooser, "return retained ||", "retained loading screen sounds")
     player = function_body(source, "static void Session_PlayLoadingScreenSound(")
     require(player, "soundSystem->GetPlayingSoundWorld()", "loading screen sounds play in the playing world")
     require(player, "PlayShaderDirectly( shader, 1 )", "loading screen sounds use the menu channel")
@@ -208,12 +207,8 @@ def validate_loading_screen_sounds() -> None:
 
 
 def validate_ci_smoke() -> None:
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
+    # openD3 has no GitHub workflows; the local validator runs this check.
     runner = read("tools/validation/opend3_validate.py")
-
-    require(push, "python tools/tests/loading_continue_input.py", "push script-smoke regression check")
-    require(commit, "python tools/tests/loading_continue_input.py", "commit script-smoke regression check")
     require(runner, "loading_continue_input.py", "validation Python tests")
 
 

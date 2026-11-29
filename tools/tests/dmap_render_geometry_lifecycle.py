@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TEST_PATH = "tools/tests/dmap_render_geometry_lifecycle.py"
 
 
 def read(relative_path: str) -> str:
@@ -97,6 +97,14 @@ def validate_engine_tool_lifetime() -> None:
         raise AssertionError("Common must not initialize render geometry before renderer allocation hooks")
 
     init_game = braced_body(common, "void idCommonLocal::InitGame( void )", "game initialization")
+    # Module-only renderer builds also initialize the engine copy before the decl
+    # manager parses (the commonOwnsRenderGeoTriSurfData block that came with
+    # openPREY's engine layer). R_InitTriSurfData is idempotent, so the call
+    # after renderSystem->Init() is the one every build relies on.
+    module_only = re.search(r"#ifdef OPEND3_RENDERER_MODULE_ONLY.*?#endif", init_game, flags=re.S)
+    if module_only is None or "commonOwnsRenderGeoTriSurfData = true;" not in module_only.group(0):
+        raise AssertionError("module-only builds must record that Common owns the engine TriSurf copy it initialized")
+    init_game = init_game.replace(module_only.group(0), "", 1)
     require_order(
         init_game,
         ("renderSystem->Init();", "R_InitTriSurfData();", "cmdSystem->ExecuteCommandBuffer();"),
@@ -181,15 +189,8 @@ def validate_build_and_ci_wiring() -> None:
     validator = read("tools/validation/opend3_validate.py")
     if validator.count("dmap_render_geometry_lifecycle.py") != 1:
         raise AssertionError("Local validation must register the dmap render-geometry test exactly once")
-
-    for workflow_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(workflow_path)
-        if workflow.count(TEST_PATH) != 2:
-            raise AssertionError(f"{workflow_path} must compile and run {TEST_PATH}")
-        require(workflow, f"python {TEST_PATH}", workflow_path)
+    # openQ4's commit and push workflows were removed from openD3 (no CI yet,
+    # roadmap QA-01); the validator registration above is the remaining wiring.
 
 
 def validate_compiled_map_metadata() -> None:

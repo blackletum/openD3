@@ -14,6 +14,9 @@ bool idKeyInput::down[K_LAST_KEY]={};
 struct KeySlot{bool& down;};
 static constexpr int MAX_KEYS=K_LAST_KEY;
 static bool Key_IsControllerKey(int){return false;}
+static bool Key_IsMouseKey(int keynum){return keynum>=K_MOUSE1&&keynum<=K_MWHEELUP;}
+static bool VR_HasInputFocus(){return false;}
+static bool Session_KeyBoundToMenu(int){return false;}
 static int key_lastInputFamily=0;static constexpr int KEY_INPUT_FAMILY_CONTROLLER=1,KEY_INPUT_FAMILY_DESKTOP=2;
 struct KeySlots{bool operator!=(std::nullptr_t)const{return true;}KeySlot operator[](int key){return {idKeyInput::down[key]};}} keys;
 struct Commands {

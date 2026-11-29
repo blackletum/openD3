@@ -67,7 +67,16 @@ struct idSoundSystemLocal { idSoundHardware_OpenAL hardware; bool muted=false,ne
 	bool IsMuted() const{return muted;} void Render(); void Restart(){++restarts;}
 	int RealSoundTime() const; void MixCapture(bool){CHECK(false);}
 	// Envelope jobs of tracks loaded outside a level load (LoadSampleOutsideLevelLoad): none here, so Render joins nothing.
-	bool insideLevelLoad=false; List<int> decodingSamples; void FinishSampleDecodes(bool){CHECK(false);} };
+	bool insideLevelLoad=false; List<int> decodingSamples; void FinishSampleDecodes(bool){CHECK(false);}
+	// Render's caption steps (the subtitle layer that came with openPREY's engine layer) sit
+	// outside the settings transaction; audio_subtitles.py covers the cue selection.
+	void CollectActiveSubtitles(){} void PruneExpiredSubtitles(){} void PresentSubtitles(){} void ClearSubtitleRuntimeQueue(){}
+	float LoadingMusicGain() const{return 1.0f;} };
+idCVar g_subtitles;
+// The legacy volume cvars' sync and the loading-screen music are outside the transaction too.
+static void SyncVolumeCompatibilityCVars(){}
+static bool SoundLoadingMusic_IsActive(){return false;}
+static void SoundLoadingMusic_SetGain(float){CHECK(false);}
 idSoundSystemLocal soundSystemLocal; idSoundSystemLocal* soundSystem=&soundSystemLocal;
 struct Session {World* sw=nullptr;} sessionValue; Session* session=&sessionValue;
 static void Sound_UpdateControllerRumble(float){}

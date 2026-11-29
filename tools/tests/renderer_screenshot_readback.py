@@ -99,8 +99,10 @@ def test_vulkan_capture_resumes_the_acquired_back_buffer() -> None:
 
 def test_vulkan_swapchain_preserves_legacy_sdr_code_values() -> None:
     device_cpp = read("src/renderer/Vulkan/VulkanDevice.cpp")
+    # VK_Device_CreateSwapchain retries an HDR swapchain the device refuses
+    # as SDR; the format selection is in the one attempt it makes each time
     create_swapchain = function_body(
-        device_cpp, "static bool VK_Device_CreateSwapchain( void )"
+        device_cpp, "static bool VK_Device_CreateSwapchainOnce( void ) {"
     )
     selection = function_body(
         read("src/renderer/Vulkan/VulkanDeviceSelection.cpp"),

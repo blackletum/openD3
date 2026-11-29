@@ -11,7 +11,8 @@ errored out or desynchronized the whole restore stream, leaving the game
 spinning on a load screen until the OOM killer took it.
 
 The savegame reader/writer pair must therefore never bind a fixed-width read to
-a reference whose width is not that of the reader.
+a reference whose width is not that of the reader. Doom 3's game had the same
+cast; openD3 reads the size into an int in both game trees (src/game, src/d3xp).
 """
 
 import os
@@ -24,11 +25,11 @@ GAME_LIBS_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)).resolve()
 
 SCRIPT_PROGRAM_SOURCES = (
     "src/game/script/Script_Program.cpp",
-    "src/game/script/Script_Program.cpp",
+    "src/d3xp/script/Script_Program.cpp",
 )
 
-# Directories whose save/restore code the check sweeps.
-SWEPT_GAME_DIRS = ("src/game",)
+# Directories whose save/restore code the check sweeps: both game trees.
+SWEPT_GAME_DIRS = ("src/game", "src/d3xp")
 
 # Casting a fixed-width read onto a reference is only width-safe when the cast
 # type is itself that width.  Anything wider (or pointer-sized) silently leaves
@@ -69,6 +70,21 @@ def read(relative_path: str) -> str:
     return (ROOT / relative_path).read_text(encoding="utf-8")
 
 
+def function_body(source: str, signature: str, context: str) -> str:
+    start = source.find(signature)
+    if start < 0:
+        raise AssertionError(f"Missing {signature!r} in {context}")
+    depth = 0
+    for index in range(source.index("{", start), len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : index + 1]
+    raise AssertionError(f"Unterminated {signature!r} in {context}")
+
+
 def validate_script_object_size_contract() -> None:
     for relative_path in SCRIPT_PROGRAM_SOURCES:
         source = read_game_libs(relative_path)
@@ -78,18 +94,26 @@ def validate_script_object_size_contract() -> None:
         reject(source, "(int &)size", context)
         reject(source, "(int&)size", context)
 
-        require(source, "int savedSize;", context)
-        require(source, "savefile->ReadInt( savedSize );", context)
+        restore = function_body(source, "void idScriptObject::Restore( idRestoreGame *savefile ) {", context)
+        # the saved size is read into an int, the width ReadInt writes
+        if re.search(r"^\s*int\s+size\s*;", restore, re.MULTILINE) is None:
+            raise AssertionError(f"Missing an int size declaration in {context}")
+        require(restore, "savefile->ReadInt( size );", context)
+        # A size that differs from the type's, a negative one included, is an
+        # error before Read() uses it.
         require(
-            source,
-            "if ( savedSize < 0 ) {",
-            f"{context} (a negative saved size must not reach Read())",
+            restore,
+            "if ( size != (int)type->Size() ) {",
+            f"{context} (the saved size must equal the type size before Read())",
         )
-        require(
-            source,
-            "static_cast<size_t>( savedSize ) != type->Size()",
-            f"{context} (width-explicit comparison against the type size)",
-        )
+        compare = restore.index("if ( size != (int)type->Size() ) {")
+        if restore.index("savefile->Read( data, size );") < compare:
+            raise AssertionError(f"{context}: Read() runs before the size check")
+
+        save = function_body(source, "void idScriptObject::Save( idSaveGame *savefile ) const {", context)
+        if re.search(r"^\s*int\s+size\s*;", save, re.MULTILINE) is None:
+            raise AssertionError(f"Missing an int size declaration in {context} (the writer)")
+        require(save, "savefile->WriteInt( size );", f"{context} (the writer stores an int)")
 
 
 def validate_no_wide_reference_casts() -> None:
@@ -121,16 +145,10 @@ def validate_no_wide_reference_casts() -> None:
 
 
 def validate_ci_smoke() -> None:
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
+    # openD3 has no CI workflows yet (openQ4's were removed); local validation
+    # is the registration that remains.
     runner = read("tools/validation/opend3_validate.py")
-
-    for source, context in (
-        (push, "push verification workflow"),
-        (commit, "commit validation workflow"),
-        (runner, "validation runner"),
-    ):
-        require(source, "savegame_pointer_width_safety.py", context)
+    require(runner, "savegame_pointer_width_safety.py", "validation runner")
 
 
 def main() -> None:

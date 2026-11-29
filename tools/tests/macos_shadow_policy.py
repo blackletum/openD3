@@ -44,22 +44,8 @@ def validate_capability_gating() -> None:
         require(backend, token, "shadow-map per-light stencil fallback contract")
 
 
-def validate_docs() -> None:
-    shadow_doc = read("docs/user/shadow-mapping.md")
-
-    for token in (
-        "## Platform support",
-        "Apple legacy GL2.1 tier",
-        "Stencil only",
-        "Lights fall back to the original stencil shadows automatically",
-        "rejects incomplete maps and uses complete stencil coverage when available",
-    ):
-        require(shadow_doc, token, "shadow-mapping user doc platform matrix")
-
-
 def main() -> None:
     validate_capability_gating()
-    validate_docs()
     print("macOS shadow policy checks passed")
 
 

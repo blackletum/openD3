@@ -355,7 +355,10 @@ def test_clustered_decal_executor_is_atomic_and_exact() -> None:
 
     classic = read("src/renderer/draw_common.cpp")
     for token in (
-        "RB_STD_DrawShaderPasses( drawSurfs, processed, RB_DrawSurfIsPreFogMaterialPass )",
+        # ordered 2D views pick their own pass filter (from openPREY's engine
+        # layer); world views keep the pre-fog pass
+        "RB_STD_DrawShaderPasses( drawSurfs, processed, ordered2DView\n"
+        "\t\t\t? RB_DrawSurfIsOrdered2DMaterialPass : RB_DrawSurfIsPreFogMaterialPass );",
         "R_ModernGLExecutor_SubmitForwardPlusDecalSurface",
     ):
         require(classic, token, "ordered one-for-one clustered-decal replacement")
@@ -438,16 +441,7 @@ def test_validation_entry_points_include_this_contract() -> None:
     validator = read("tools/validation/opend3_validate.py")
     if validator.count('root / "tools" / "tests" / "renderer_advanced_lighting.py"') != 1:
         raise AssertionError("local validation must include this contract exactly once")
-
-    for workflow_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(workflow_path)
-        if workflow.count("tools/tests/renderer_advanced_lighting.py") != 2:
-            raise AssertionError(
-                f"{workflow_path} must syntax-check and execute this contract exactly once"
-            )
+    # openD3 has no GitHub workflows; the validation runner is the only entry point
 
 
 def test_parity_stays_unpromoted_and_follow_ons_have_separate_gates() -> None:
@@ -461,21 +455,9 @@ def test_parity_stays_unpromoted_and_follow_ons_have_separate_gates() -> None:
             "MODERN_LIGHTING_PARITY_PROVEN_DOMAINS must have one declaration equal to 0"
         )
 
-    docs = "\n".join(
-        (
-            read("docs/dev/engine-capability-matrix.md"),
-            read("docs/dev/archive/2026-10-18/idtech5-modernization-roadmap.md"),
-            read("docs/dev/renderer-validation-matrix.md"),
-        )
-    )
-    for feature in ("Froxel", "SSR", "SSGI"):
-        require(docs, feature, "separate advanced-lighting follow-on documentation")
-    if not re.search(
-        r"Froxel[^\n]*(?:SSR[^\n]*SSGI|volumetrics)[^\n]*(?:separate|independent)",
-        docs,
-        re.IGNORECASE,
-    ):
-        raise AssertionError("froxel, SSR, and SSGI must remain independently gated")
+    # upstream's capability matrix, modernization roadmap and renderer
+    # validation matrix are not part of openD3's documentation, so the
+    # follow-on gating is checked in the source below only
 
     temporal = read("src/renderer/TemporalPresentation.cpp")
     for feature, symbol in (

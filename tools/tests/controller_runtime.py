@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Controller runtime checks (PAD-01, PAD-02) with SDL virtual controllers.
+"""Controller runtime checks with SDL virtual controllers.
 
-Launches the staged client with a hidden window on a single-player map and
-drives the cheat-gated `virtualController` command from an after-load config.
-The virtual pads exist only inside that process's SDL: no operating-system
-input is synthesised and nothing reaches another window. Needs an installed
-Quake 4 (--retail); all writable data stays under .tmp.
+Launches the staged client with a hidden window on a Doom 3 single-player map
+(devmap, so cheats are on) and runs the cheat-gated `virtualController`
+command from a config executed once the level is in. The virtual pads exist
+only inside that process's SDL: no operating-system input is synthesised and
+nothing reaches another window. Needs an installed Doom 3 (--basepath or
+$OPEND3_DOOM3_BASEPATH); all writable data stays under .tmp.
+
+Every chosen scenario runs in one launch, in the order below, each starting
+with no pad attached; --separate gives each its own launch.
 
 Scenarios:
+  layout    openD3's layouts (Classic, Bumper Jumper, One-Handed) and
+            Custom, Reset Controller and Reset Keyboard and Mouse each
+            leaving the other device alone, and quick save and quick load
+            on A and X while the View (PDA) button is held
   handover  two pads connect, use moves charge once the pad in charge has
             been put down (never while it holds something), held buttons
             release on handover, an inactive and the active pad go away, a
@@ -16,36 +24,20 @@ Scenarios:
             with its own stick curve beside the physical pad): moving both
             keeps charge where it is and the turn rate that of the pad alone;
             the race after a rest moves charge once and marks the pair
-  pause     losing the pad in use during single-player play opens the pause
-            menu; reconnecting does not resume
   battery   one notice at the low-battery threshold, one when charging starts
   turnrate  full-stick turn rate in degrees per second, unchanged by walking,
             and the Dynamic preset's boosted half turn
-  gyro      (PAD-04) a quarter turn of the controller turns the view by the
-            gyro's own ratio whatever the mouse settings, Player Space with
-            the controller tilted, calibration removing an injected bias, and
-            the activation modes with the ratchet
-  feedback  (PAD-08) shots reach the firing trigger's motor, the light shows
-            health, the pad in use is player 1, a DualSense's trigger takes
-            the weapon's feel, each switch turns its feature off, and a pad
-            that is not a DualSense gets no trigger effect
-  layout    (PAD-06) the layout presets and Custom, Reset Controller and
-            Reset Keyboard and Mouse each leaving the other device alone, and
-            quick save on the held objectives button instead of a jump
-  assist    (PAD-03) aim assistance slows the stick with a live enemy under
-            the crosshair, by more at a higher strength, not at all when off,
-            and never for the allies standing around the player
-  menu      the Controller and Aim tabs of Settings > Controls: a preset, aim
-            assist and a layout chosen from their rows take effect, and the
-            Reset Controller button restores the controller alone
-  keyboard  (PAD-05) the on-screen keyboard: it shows when the save name's
-            edit opens, types capitals, an accented letter and a Cyrillic one
-            from its layers, DONE commits the name and closes it, and the game
-            saves under the name typed
-  testpanel (PAD-07) the CONTROLLER TEST panel: a controller's first
-            connection is announced once, the panel opens from its row, a
-            held button lights, a trigger fills its bar, Accept runs each
-            motor in turn and Back closes it
+  gyro      a quarter turn of the controller turns the view by the gyro's own
+            ratio whatever the mouse settings, Player Space with the
+            controller tilted, calibration removing an injected bias, and the
+            activation modes with the ratchet
+  pause     losing the pad in use during single-player play opens the pause
+            menu; reconnecting does not resume
+
+Upstream's feedback, assist, menu, keyboard and testpanel scenarios are not
+here: they need game-side rumble and aim assist (roadmap GAME-05, GAME-06),
+controller rows on the Controls page (MENU-03) and an on-screen keyboard
+document (MENU-01), none of which openD3 has yet.
 """
 
 from __future__ import annotations
@@ -58,6 +50,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from doom3_install import find_basepath
 
 ROOT = Path(__file__).resolve().parents[2]
 ERROR = re.compile(r"(?mi)^(?:\^\d)?(?:ERROR:|FATAL ERROR:).*$")
@@ -94,56 +88,6 @@ def mirrored(name: str, pads: dict[int, tuple[float, float]], frames: int = 40) 
             lines += [f"virtualController axis {slot} rightx {values[frame % 2]}", "waitMsec 20"]
     return lines + [*step(name + "_b"), "getviewpos"]
 
-
-def press(direction: str) -> list[str]:
-    """One semantic menu input (no device): accept, right and so on."""
-    return [f"opend3_retainedGui menu {direction} 1", f"opend3_retainedGui menu {direction} 0", "waitMsec 400"]
-def inspect(*nodes: str) -> list[str]:
-    """Each node's bounds, opacity and display, as the page presents them."""
-    return [f'opend3_retainedGui inspect "{node}"' for node in nodes]
-
-
-def keyboard_layers() -> list[str]:
-    """The on-screen keyboard's layers, each its 44 characters in key order (OnScreenKeyboard.h)."""
-    header = (ROOT / "src" / "framework" / "OnScreenKeyboard.h").read_text(encoding="ascii")
-    layers = [literal.encode("ascii").decode("unicode_escape") for literal in re.findall(r'^\t\tU"(.*)",\t// \w+$', header, re.M)]
-    assert len(layers) == 5 and all(len(layer) == 44 for layer in layers), [len(layer) for layer in layers]
-    return layers
-
-
-def keyboard_type(text: str) -> list[str]:
-    """The keys that type `text` from the Latin layer, and back to it: the
-    layer key as often as a character needs, shift before a capital."""
-    layers, lines, layer = keyboard_layers(), [], 0
-    for character in text:
-        if character == " ":
-            lines.append("opend3_onScreenKeyboard space")
-            continue
-        lower = character.lower()
-        target = next(index for offset in range(len(layers)) for index in [(layer + offset) % len(layers)] if lower in layers[index])
-        while layer != target:
-            lines.append("opend3_onScreenKeyboard layer")
-            layer = (layer + 1) % len(layers)
-        if character != lower:
-            lines.append("opend3_onScreenKeyboard shift")
-        lines.append(f"opend3_onScreenKeyboard key {layers[layer].index(lower)}")
-    while layer != 0:
-        lines.append("opend3_onScreenKeyboard layer")
-        layer = (layer + 1) % len(layers)
-    return lines
-
-
-KEYBOARD_NAME = "Pad 7 \u00e9\u0416"      # a capital, a space, a digit, e-acute and a capital Cyrillic zhe: 11 bytes of UTF-8
-SWEEP_SAMPLES = 14
-MOTOR_SAMPLES = 32      # 100 ms apart: the rumble test's four turns of 600 ms, and its end
-
-
-def sweep(name: str, stick: float) -> list[str]:
-    """Tip the view steadily (down for a positive stick) and sample in_aimAssistSlow as it goes."""
-    lines = [f"virtualController axis 0 righty {stick}"]
-    for index in range(SWEEP_SAMPLES):
-        lines += ["waitMsec 100", "in_aimAssistSlow", f"echo PAD_STEP {name}_{index}"]
-    return lines + ["virtualController axis 0 righty 0", "waitMsec 200"]
 
 SCENARIOS = {
     # nothing but a map load and a quit: the reference for the exit code
@@ -221,6 +165,7 @@ SCENARIOS = {
         'set in_joystickPowerProbe "battery 11"', WAIT, *step("still_low"),
         'set in_joystickPowerProbe "charging 11"', WAIT, *step("charging"),
         'set in_joystickPowerProbe "charging 20"', WAIT, *step("still_charging"),
+        'set in_joystickPowerProbe ""', WAIT,
     ],
     "turnrate": [
         "virtualController attach xbox", WAIT,
@@ -294,31 +239,14 @@ SCENARIOS = {
         "listControllers",
         *step("end"),
     ],
-    "feedback": [
-        "virtualController attach playstation", "waitMsec 1000", *step("idle"),
-        "set in_presentationViewProbeAttack 1", "waitMsec 1200", "set in_presentationViewProbeAttack 0", "waitMsec 400", *step("fired"),
-        # each feature has its own switch
-        "set in_joystickTriggerRumble 0", WAIT, "set in_presentationViewProbeAttack 1", "waitMsec 1200", "set in_presentationViewProbeAttack 0", "waitMsec 400", *step("trigger_off"),
-        "set in_joystickTriggerRumble 1", "set in_joystickAdaptiveTriggers 0", "waitMsec 400", *step("feel_off"),
-        "set in_joystickAdaptiveTriggers 1", "waitMsec 400", *step("feel_on"),
-        # the Rumble master stops the haptics; the light stays
-        "set in_joystickRumble 0", WAIT, "set in_presentationViewProbeAttack 1", "waitMsec 1200", "set in_presentationViewProbeAttack 0", "waitMsec 400", *step("master_off"),
-        "set in_joystickRumble 1", WAIT,
-        "set in_joystickPlayerLight 0", "waitMsec 400", *step("player_light_off"),
-        "set in_joystickPlayerLight 1", "waitMsec 400",
-        # a pad that is not a DualSense: the same shots, no trigger effect
-        "virtualController attach xbox", WAIT, "virtualController button 1 dpup 1", WAIT, "virtualController button 1 dpup 0", "waitMsec 600",
-        *step("xbox_idle"), "set in_presentationViewProbeAttack 1", "waitMsec 1200", "set in_presentationViewProbeAttack 0", "waitMsec 400", *step("xbox_fired"),
-        "listControllers", *step("end"),
-    ],
     "layout": [
         "virtualController attach xbox", WAIT,
         "in_joystickLayout", "bind JOY1", *step("fresh"),
-        "controllerLayout bumperjumper", WAIT, "bind JOY1", "bind JOY3", "in_joystickLayout", *step("bumper"),
+        "controllerLayout bumperjumper", WAIT, "bind JOY1", "bind JOY2", "bind JOY3", "in_joystickLayout", *step("bumper"),
         # any rebinding shows Custom
         "bind JOY1 _weaponWheel", WAIT, "in_joystickLayout", *step("custom"),
         # the menu's chooser applies a layout, with the few settings it carries
-        "set in_joystickLayout 4", WAIT, "bind JOY2", "bind JOY1", "in_toggleZoom", "in_joystickLayout", *step("onehanded"),
+        "set in_joystickLayout 4", WAIT, "bind JOY2", "bind JOY14", "in_toggleCrouch", "in_joystickLayout", *step("onehanded"),
         "set in_joystickLayout 1", WAIT, "bind JOY1", "bind JOY2", "in_joystickLayout", *step("classic"),
         "set in_toggleZoom 0", "set in_toggleCrouch 0",
         # each reset restores its own device and leaves the other alone
@@ -343,93 +271,34 @@ SCENARIOS = {
         "set in_joystickContextActions 0", "virtualController button 0 back 1", WAIT,
         "virtualController context JOY3", *step("context_off"),
         "virtualController button 0 back 0", "set in_joystickContextActions 1", WAIT,
-    ],
-    "assist": [
-        "virtualController attach xbox", WAIT, "god", "notarget", "set pm_showAimAssist 1",
-        # the level starts among friendly marines: allies are never a target
-        "set in_aimAssist 3", "waitMsec 500", "in_aimAssistSlow", *step("allies"),
-        # an enemy, frozen where it spawns: at the player's feet, 80 units ahead
-        "set ai_freeze 1", "spawn monster_grunt", "waitMsec 500",
-        # sweep the crosshair down across it and back, sampling the stick's speed scale
-        *sweep("high", 0.4), "set in_aimAssist 1", "waitMsec 300", *sweep("low", -0.4),
-        "set in_aimAssist 0", "waitMsec 300", *sweep("off", 0.4), "in_aimAssistYaw", *step("off_end"),
-    ],
-    "menu": [
-        "opend3_assertMenuActivation 10000", "waitMsec 1500",
-        "opend3_retainedGui focus nav_settings", *press("accept"), "waitMsec 1500",
-        "opend3_retainedGui focus controls", *press("accept"), "waitMsec 2000",
-        "opend3_retainedGui event tab_controller", "waitMsec 600", "opend3_retainedGui focus controls_layout", "waitMsec 300",
-        "opend3_retainedGui report", 'screenshot "screenshots/controls-controller.tga"', *step("controller_tab"),
-        # Button Layout: Classic to Bumper Jumper
-        *press("right"), "waitMsec 500", "in_joystickLayout", "bind JOY1", *step("layout_chosen"),
-        "opend3_retainedGui event tab_aim", "waitMsec 600", "opend3_retainedGui focus controls_response", "waitMsec 300",
-        "opend3_retainedGui report", 'screenshot "screenshots/controls-aim.tga"', *step("aim_tab"),
-        # Response: Classic to Precise
-        *press("right"), "waitMsec 500", "in_joystickResponse", "in_joystickLookDeadZone", "in_joystickLookCurve", *step("preset_chosen"),
-        "opend3_retainedGui focus controls_aimassist", *press("right"), "waitMsec 500", "in_aimAssist", *step("assist_chosen"),
-        "opend3_retainedGui focus controls_gyrospace", "waitMsec 300", "opend3_retainedGui report",
-        'screenshot "screenshots/controls-aim-gyro.tga"', *step("gyro_column"),
-        # Reset Controller puts all three back and leaves the keyboard alone
-        "bind w _back", "opend3_retainedGui event tab_controller", "waitMsec 600",
-        "opend3_retainedGui focus controls_resetcontroller", *press("accept"), "waitMsec 800",
-        "in_joystickLayout", "bind JOY1", "in_joystickResponse", "in_aimAssist", "bind w", *step("reset"),
-    ],
-    "keyboard": [
-        # always: a hidden window has no controller press for "the last input was a controller" to follow
-        "set ui_onScreenKeyboard 2", "opend3_assertMenuActivation 10000", "waitMsec 1500",
-        "opend3_retainedGui focus nav_savegame", *press("accept"), "waitMsec 2000",
-        'opend3_retainedGui focus "save-name"', "waitMsec 300", "opend3_retainedGui report", "opend3_onScreenKeyboard report", *step("focused"),
-        # Accept opens the field's edit, and the keyboard with it
-        *press("accept"), "waitMsec 300", "opend3_onScreenKeyboard report", *step("editing"),
-        # whatever name the page offered goes, then the name is typed from three layers
-        *["opend3_onScreenKeyboard delete"] * 40, 'opend3_retainedGui widget "save-name"', *step("cleared"),
-        *keyboard_type(KEYBOARD_NAME), "waitMsec 300",
-        'opend3_retainedGui widget "save-name"', "opend3_onScreenKeyboard report", 'screenshot "screenshots/keyboard.tga"', *step("typed"),
-        # the caret moves and DELETE takes the character before it; then it is typed again
-        "opend3_onScreenKeyboard left", "opend3_onScreenKeyboard delete", 'opend3_retainedGui widget "save-name"', *step("edited"),
-        *keyboard_type("\u00e9"), "opend3_onScreenKeyboard right", 'opend3_retainedGui widget "save-name"', *step("retyped"),
-        "opend3_onScreenKeyboard shift", "opend3_onScreenKeyboard report", *step("shifted"), "opend3_onScreenKeyboard shift",
-        # DONE commits the name as Enter does, which on this page saves under it, and closes the keyboard
-        "opend3_onScreenKeyboard done", "waitMsec 3000", "opend3_retainedGui report", "opend3_onScreenKeyboard report", *step("done"),
-    ],
-    "testpanel": [
-        "virtualController attach playstation", WAIT,
-        "virtualController button 0 dpup 1", WAIT, "virtualController button 0 dpup 0", WAIT, *step("connected"),
-        "opend3_assertMenuActivation 10000", "waitMsec 1500",
-        "opend3_retainedGui focus nav_settings", *press("accept"), "waitMsec 1500",
-        "opend3_retainedGui focus controls", *press("accept"), "waitMsec 2000",
-        "opend3_retainedGui event tab_controller", "waitMsec 600", "opend3_retainedGui focus controls_test", "waitMsec 300",
-        "opend3_retainedGui report", *inspect("controllerTestModal"), *step("row"),
-        *press("accept"), "waitMsec 900",
-        "opend3_retainedGui report", *inspect("controllerTestModal", "test-gyro", "test-button-6", "test-button-16", "test-lt-fill"),
-        *step("opened"),
-        # the left stick up and to the right, the left trigger most of the way, the west button held
-        "virtualController axis 0 leftx 0.5", "virtualController axis 0 lefty -1", "virtualController axis 0 lefttrigger 0.8",
-        "virtualController button 0 west 1", "waitMsec 500",
-        *inspect("controllerTestModal", "test-button-6", "test-button-16", "test-button-5", "test-lt-fill"),
-        'screenshot "screenshots/controller-test.tga"', *step("held"),
-        "virtualController axis 0 leftx 0", "virtualController axis 0 lefty 0", "virtualController axis 0 lefttrigger 0",
-        "virtualController button 0 west 0", "waitMsec 500", *inspect("test-button-6", "test-button-16", "test-lt-fill"), *step("released"),
-        # Accept: TEST RUMBLE has the focus, and each motor takes its turn. (The page takes a
-        # device's buttons only in a focused window, which a hidden harness window is not;
-        # the semantic input stands in for the press, the state above came from the device.)
-        "opend3_retainedGui menu accept 1", "opend3_retainedGui menu accept 0",
-        *[line for index in range(MOTOR_SAMPLES) for line in ("waitMsec 100", *step(f"motor_{index}"))],
-        *inspect("controllerTestModal"), *step("motors_done"),
-        # Back closes the panel and leaves the page
-        *press("back"), "waitMsec 900",
-        "opend3_retainedGui report", *inspect("controllerTestModal"), *step("closed"),
+        # Doom 3's View button is the PDA (_impulse19), a toggle: the three presses
+        # above left it open, and an open PDA holds the view still. A fourth closes it.
+        "virtualController button 0 back 1", WAIT, "virtualController button 0 back 0", "waitMsec 1000",
     ],
 }
 
 
-def launch(args, name: str) -> tuple[str, object]:
-    home = task_path(args.output / name)
+ORDER = ("layout", "handover", "twins", "battery", "turnrate", "gyro", "pause")
+
+
+def scenario_lines(names: tuple[str, ...]) -> list[str]:
+    lines = ["waitMsec 2500"]
+    for name in names:
+        # Every scenario starts with no pad attached. Losing the pad in use
+        # pauses single-player play (the pause scenario's subject), so the pause
+        # page's Back resumes it before the next scenario starts.
+        lines += ["virtualController detach all", "waitMsec 2500", "opend3_retainedGui event onBack", "waitMsec 1000",
+                  f"echo PAD_SCENARIO {name}", *SCENARIOS[name], f"echo PAD_SCENARIO_DONE {name}"]
+    return lines
+
+
+def launch(args, label: str, names: tuple[str, ...]) -> tuple[str, object]:
+    home = task_path(args.output / label)
     game = home / "baseod3"
     game.mkdir(parents=True, exist_ok=True)
-    lines = ["waitMsec 2500", *SCENARIOS[name], f"echo PAD_RUNTIME_DONE {name}", "waitMsec 250", "quit"]
+    lines = [*scenario_lines(names), "echo PAD_RUNTIME_DONE", "waitMsec 250", "quit"]
     (game / "controller_runtime.cfg").write_text("\n".join(lines) + "\n", encoding="ascii")
-    log_relative = f"logs/controller_{name}.log"
+    log_relative = f"logs/controller_{label}.log"
     log_path = game / log_relative
     if log_path.exists():
         log_path.unlink()
@@ -445,18 +314,18 @@ def launch(args, name: str) -> tuple[str, object]:
         "r_fullscreenDesktop": "0", "r_borderless": "0", "r_borderlessDefaultMigrated": "1",
         "s_noSound": "1", "logFile": "2", "logFileName": log_relative,
         "in_mouse": "0", "in_joystick": "1", "in_presentationView": "0",
-        "developer": "1", "sv_cheats": "1", "com_skipLoadingContinue": "1", "g_autoSkipCinematics": "1",
-        "fs_basepath": str(args.retail.resolve(strict=True)), "fs_savepath": str(home),
-        "fs_devpath": str(home), "fs_cachepath": str(home / "cache"),
-        "fs_game": "baseod3", "si_gameType": "singleplayer", "ui_autoJoin": "1", "ui_retained": "1",
-        "r_renderApi": args.renderer, "g_autoExecAfterMapLoad": "controller_runtime.cfg",
-        "g_autoExecAfterMapLoadDelayMs": "500",
+        "developer": "1", "com_skipLoadingContinue": "1",
+        "fs_basepath": str(args.basepath.resolve(strict=True)), "fs_savepath": str(home),
+        "fs_cachepath": str(home / "cache"),
+        "fs_game": "baseod3", "ui_retained": "1", "r_renderApi": args.renderer,
     }
     command = [str(exe)]
     for key, value in settings.items():
         command += ["+set", key, value]
-    command += ["+map", "game/" + args.map]
-    stdout_path = game / "logs" / f"controller_{name}.stdout"
+    # Doom 3's game has no command to run after a map load: wait for the
+    # level, then run the scenarios.
+    command += ["+devmap", "game/" + args.map, "+waitMsec", str(args.settle_ms), "+exec", "controller_runtime.cfg"]
+    stdout_path = game / "logs" / f"controller_{label}.stdout"
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     with stdout_path.open("w", encoding="utf-8") as output:
         options = {}
@@ -470,11 +339,20 @@ def launch(args, name: str) -> tuple[str, object]:
         try:
             code = process.wait(timeout=args.timeout)
         except subprocess.TimeoutExpired:
+            # this run's own process only, never another session's client
             process.kill()
             process.wait()
             code = "timeout"
     log = log_path.read_text(encoding="latin1") if log_path.exists() else ""
     return log, code
+
+
+def scenario_logs(log: str) -> dict[str, str]:
+    """Each scenario's part of the log, from its start marker to its end marker."""
+    parts: dict[str, str] = {}
+    for match in re.finditer(r"(?ms)^PAD_SCENARIO (\S+)\s*$(.*?)^PAD_SCENARIO_DONE \1\s*$", log):
+        parts[match.group(1)] = match.group(2)
+    return parts
 
 
 class Steps:
@@ -671,55 +549,9 @@ def check_gyro(steps: Steps, failures: list[str]) -> dict:
     return measured
 
 
-def check_feedback(steps: Steps, failures: list[str]) -> dict:
-    idle, fired = steps["idle"]["pads"][0], steps["fired"]["pads"][0]
-    expect(idle["player"] == 0, f"the pad in use is player 1: {idle['player']}", failures)
-    expect(idle["led"] >= 1 and idle["led_rgb"][1] > idle["led_rgb"][0], f"the light shows full health as green: {idle['led_rgb']}", failures)
-    expect(idle["trigger"] == 0, "no trigger motor before a shot", failures)
-    expect(fired["rumble"] > idle["rumble"], "shots rumble the motors", failures)
-    expect(fired["trigger"] > 0, f"shots reach the trigger motors: {fired['trigger']}", failures)
-    expect(fired["effect"] >= 1 and fired["effect_bytes"] == 47, f"a DualSense's trigger takes the weapon's feel: {fired['effect']} calls of {fired['effect_bytes']} bytes", failures)
-    off = steps["trigger_off"]["pads"][0]
-    expect(off["trigger"] == fired["trigger"], f"Trigger Rumble off: no more trigger pulses ({fired['trigger']} -> {off['trigger']})", failures)
-    expect(off["rumble"] > fired["rumble"], "the motors still rumble with Trigger Rumble off", failures)
-    feel_off, feel_on = steps["feel_off"]["pads"][0], steps["feel_on"]["pads"][0]
-    expect(feel_off["effect"] == off["effect"] + 1, f"Adaptive Triggers off clears the effect once ({off['effect']} -> {feel_off['effect']})", failures)
-    expect(feel_off["effect_sum"] != fired["effect_sum"], "the cleared effect differs from the weapon's", failures)
-    expect(feel_on["effect"] == feel_off["effect"] + 1 and feel_on["effect_sum"] == fired["effect_sum"], "Adaptive Triggers on restores the weapon's feel", failures)
-    master = steps["master_off"]["pads"][0]
-    expect(master["trigger"] == feel_on["trigger"] or (master["trigger_left"] == 0 and master["trigger_right"] == 0),
-           "Rumble off: the trigger motors are silent", failures)
-    expect(master["rumble_low"] == 0 and master["rumble_high"] == 0, "Rumble off: the motors are silent", failures)
-    expect(master["effect"] == feel_on["effect"] + 1, "Rumble off: the trigger goes slack", failures)
-    expect(steps["player_light_off"]["pads"][0]["player"] == -1, "Player Light off clears the player number", failures)
-    xbox_idle, xbox = steps["xbox_idle"]["pads"][1], steps["xbox_fired"]["pads"][1]
-    expect(xbox["active"] and xbox["player"] == 0, "the second pad took charge and is player 1", failures)
-    expect(steps["xbox_fired"]["pads"][0]["player"] == -1, "the pad that gave up charge is no longer player 1", failures)
-    expect(xbox["effect"] == 0, f"no trigger effect on a pad that is not a DualSense: {xbox['effect']}", failures)
-    expect(xbox["trigger"] > xbox_idle["trigger"], "its trigger motors pulse with shots", failures)
-    expect("haptics and lights: rumble=yes triggerMotors=yes adaptiveTriggers=no light=yes" in steps["end"]["since"],
-           "listControllers reports what the controller can do", failures)
-    return {"shots_trigger_pulses": fired["trigger"], "effect_calls": fired["effect"], "light": idle["led_rgb"]}
-
-
 def cvar_value(state: dict, name: str) -> float | None:
     match = re.search(r'"%s" is:"([-\d.e]+)"' % re.escape(name), state["since"])
     return float(match.group(1)) if match else None
-
-
-def check_assist(steps: Steps, failures: list[str]) -> dict:
-    def lowest(name: str) -> float:
-        values = [cvar_value(steps[f"{name}_{index}"], "in_aimAssistSlow") for index in range(SWEEP_SAMPLES)]
-        return min(value for value in values if value is not None)
-    values = {"allies": cvar_value(steps["allies"], "in_aimAssistSlow"), "high": lowest("high"), "low": lowest("low"), "off": lowest("off")}
-    expect("spawned entity" in steps.log, "the enemy spawned", failures)
-    expect(values["allies"] == 1.0, f"allies are never a target: {values['allies']}", failures)
-    # with the crosshair on a live enemy the stick runs at the strength's own scale
-    expect(abs(values["high"] - 0.45) < 0.005, f"High slows the stick to 0.45 on a live enemy: {values['high']}", failures)
-    expect(abs(values["low"] - 0.75) < 0.005, f"Low slows it to 0.75: {values['low']}", failures)
-    expect(values["off"] == 1.0, f"Off assists nothing: {values['off']}", failures)
-    expect(cvar_value(steps["off_end"], "in_aimAssistYaw") == 0.0, "Off follows nothing", failures)
-    return values
 
 
 def said(state: dict, text: str) -> bool:
@@ -729,13 +561,14 @@ def said(state: dict, text: str) -> bool:
 def check_layout(steps: Steps, failures: list[str]) -> dict:
     s = steps
     expect(said(s["fresh"], '"in_joystickLayout" is:"1"') and said(s["fresh"], '"JOY1" = "_weaponWheel"'), "a fresh profile has the classic layout", failures)
-    expect(said(s["bumper"], '"JOY1" = "_moveup"') and said(s["bumper"], '"JOY3" = "_weaponWheel"') and said(s["bumper"], '"in_joystickLayout" is:"2"'),
-           "Bumper Jumper puts jump on the left bumper", failures)
+    expect(said(s["bumper"], '"JOY1" = "_moveup"') and said(s["bumper"], '"JOY2" = "_weaponWheel"') and
+           said(s["bumper"], '"JOY3" = "_impulse11"') and said(s["bumper"], '"in_joystickLayout" is:"2"'),
+           "Bumper Jumper puts jump on the left bumper, the wheel on the right and the flashlight on A", failures)
     expect(said(s["custom"], '"in_joystickLayout" is:"0"'), "any rebinding shows Custom", failures)
-    expect(said(s["onehanded"], '"JOY2" = "_forward"') and said(s["onehanded"], '"JOY1" is not bound') and
-           said(s["onehanded"], '"in_toggleZoom" is:"1"') and said(s["onehanded"], '"in_joystickLayout" is:"4"'),
-           "One-Handed (Right) applies from the chooser, with its toggles, and unbinds the left side", failures)
-    expect(said(s["classic"], '"JOY1" = "_weaponWheel"') and said(s["classic"], '"JOY2" = "_impulse51"') and said(s["classic"], '"in_joystickLayout" is:"1"'),
+    expect(said(s["onehanded"], '"JOY2" = "_forward"') and said(s["onehanded"], '"JOY14" = "_impulse11"') and
+           said(s["onehanded"], '"in_toggleCrouch" is:"1"') and said(s["onehanded"], '"in_joystickLayout" is:"4"'),
+           "One-Handed (Right) applies from the chooser, with its crouch toggle and the flashlight on the right stick", failures)
+    expect(said(s["classic"], '"JOY1" = "_weaponWheel"') and said(s["classic"], '"JOY2" = "_impulse11"') and said(s["classic"], '"in_joystickLayout" is:"1"'),
            "Classic restores the shipped buttons", failures)
     reset = s["controller_reset"]
     expect(said(reset, '"JOY3" = "_moveup"') and said(reset, '"in_joystickLayout" is:"1"'), "Reset Controller restores the controller's buttons", failures)
@@ -758,178 +591,55 @@ def check_layout(steps: Steps, failures: list[str]) -> dict:
     return {"layouts": 4}
 
 
-OUTPUT_DIR = ROOT / ".tmp/controller-runtime"
-
-def check_menu(steps: Steps, failures: list[str]) -> dict:
-    s = steps
-    expect("path=guis/menu/settings/controls" in s["controller_tab"]["since"] and "focus=controls_layout" in s["controller_tab"]["since"],
-           "the Controller tab opens with the Button Layout row", failures)
-    expect(said(s["layout_chosen"], '"in_joystickLayout" is:"2"') and said(s["layout_chosen"], '"JOY1" = "_moveup"'),
-           "Button Layout chosen from its row rebinds the buttons", failures)
-    expect("focus=controls_response" in s["aim_tab"]["since"], "the Aim tab opens with the Response row", failures)
-    expect(said(s["preset_chosen"], '"in_joystickResponse" is:"2"') and said(s["preset_chosen"], '"in_joystickLookDeadZone" is:"0.1"') and
-           said(s["preset_chosen"], '"in_joystickLookCurve" is:"1.8"'), "Response chosen from its row sets the preset's values", failures)
-    expect(said(s["assist_chosen"], '"in_aimAssist" is:"1"'), "Aim Assist chosen from its row", failures)
-    expect("focus=controls_gyrospace" in s["gyro_column"]["since"], "the gyro rows stand on the Aim tab", failures)
-    reset = s["reset"]
-    expect(said(reset, '"in_joystickLayout" is:"1"') and said(reset, '"JOY1" = "_weaponWheel"') and
-           said(reset, '"in_joystickResponse" is:"1"') and said(reset, '"in_aimAssist" is:"0"'),
-           "Reset Controller restores the controller's buttons and settings", failures)
-    expect(said(reset, '"w" = "_back"'), "Reset Controller leaves the keyboard alone", failures)
-    shots = [name for name in ("controls-controller", "controls-aim", "controls-aim-gyro")
-             if (OUTPUT_DIR / "menu" / "baseod3" / "screenshots" / f"{name}.tga").is_file()]
-    expect(len(shots) == 3, f"the three captures were written: {shots}", failures)
-    return {"captures": len(shots)}
-
-
-def node(state: dict, ident: str) -> dict | None:
-    """The last inspection of `ident` before this step: bounds, opacity, display."""
-    found = re.findall(rf"RETAINED_GUI_NODE id={re.escape(ident)} bounds=([-0-9.e,+]+) opacity=([-0-9.e+]+) display=(\w+)", state["since"])
-    if not found:
-        return None
-    bounds, opacity, display = found[-1]
-    return {"bounds": [float(value) for value in bounds.split(",")], "opacity": float(opacity), "display": display}
-
-
-def keyboard(state: dict) -> dict | None:
-    """The last on-screen keyboard report before this step."""
-    found = re.findall(r"ON_SCREEN_KEYBOARD shown=(\d) layer=(\d) shift=(\d) edit=(\d) top=(\d) focus=(\S*)", state["since"])
-    if not found:
-        return None
-    shown, layer, shift, edit, top, focus = found[-1]
-    return {"shown": shown == "1", "layer": int(layer), "shift": shift == "1", "edit": int(edit), "top": top == "1", "focus": focus}
-
-
-def field(state: dict, ident: str) -> dict | None:
-    """The last report of a field's edit before this step: active, bytes, caret."""
-    found = re.findall(rf"RETAINED_GUI_NUMBER id={re.escape(ident)} active=(\d) bytes=(\d+) anchor=(\d+) caret=(\d+)", state["since"])
-    if not found:
-        return None
-    active, size, _anchor, caret = found[-1]
-    return {"active": active == "1", "bytes": int(size), "caret": int(caret)}
-
-
-def check_keyboard(steps: Steps, failures: list[str]) -> dict:
-    s = steps
-    name_bytes = len(KEYBOARD_NAME.encode("utf-8"))
-    focused = keyboard(s["focused"])
-    expect("path=guis/menu/savegame" in s["focused"]["since"] and "focus=save-name" in s["focused"]["since"], "the Save Game page's name field has the focus", failures)
-    expect(focused is not None and not focused["shown"] and focused["edit"] == 0, f"focus alone shows no keyboard: {focused}", failures)
-    editing = keyboard(s["editing"])
-    expect(editing is not None and editing["shown"] and editing["edit"] == 1 and editing["layer"] == 0 and not editing["shift"],
-           f"Accept opens the edit and the keyboard, on Latin: {editing}", failures)
-    expect(editing is not None and editing["focus"] == "osk-key-27", f"its middle key has the focus: {editing}", failures)
-    expect(editing is not None and editing["top"], f"the save name is low on the page, so the keyboard stands at the head: {editing}", failures)
-    cleared = field(s["cleared"], "save-name")
-    expect(cleared is not None and cleared["active"] and cleared["bytes"] == 0, f"DELETE empties the field: {cleared}", failures)
-    typed, typed_keyboard = field(s["typed"], "save-name"), keyboard(s["typed"])
-    expect(typed is not None and typed["bytes"] == name_bytes and typed["caret"] == name_bytes,
-           f"the name's {name_bytes} bytes are in the field, the caret after them: {typed}", failures)
-    expect(typed_keyboard is not None and typed_keyboard["shown"] and typed_keyboard["layer"] == 0 and not typed_keyboard["shift"],
-           f"the layers went round to Latin, and shift lasted one letter: {typed_keyboard}", failures)
-    edited = field(s["edited"], "save-name")
-    # the caret stepped back over the two-byte zhe and DELETE took the two-byte e-acute before it
-    expect(edited is not None and edited["bytes"] == name_bytes - 2 and edited["caret"] == name_bytes - 4,
-           f"the caret moves by a character and DELETE takes the one before it: {edited}", failures)
-    retyped = field(s["retyped"], "save-name")
-    expect(retyped is not None and retyped["bytes"] == name_bytes and retyped["caret"] == name_bytes, f"typed again in place: {retyped}", failures)
-    shifted = keyboard(s["shifted"])
-    expect(shifted is not None and shifted["shift"], f"SHIFT holds until a letter: {shifted}", failures)
-    done = keyboard(s["done"])
-    expect(done is not None and not done["shown"] and done["edit"] == 0, f"DONE commits, ends the edit and closes the keyboard: {done}", failures)
-    saves = OUTPUT_DIR / "keyboard" / "baseod3" / "savegames"
-    described = [path.name for path in saves.glob("*.txt") if KEYBOARD_NAME in path.read_text(encoding="utf-8", errors="replace")] if saves.is_dir() else []
-    expect(len(described) == 1, f"the game saved under the typed name: {described} of {[path.name for path in saves.glob('*')] if saves.is_dir() else 'no saves'}", failures)
-    shot = (OUTPUT_DIR / "keyboard" / "baseod3" / "screenshots" / "keyboard.tga").is_file()
-    expect(shot, "the capture was written", failures)
-    return {"bytes": typed["bytes"] if typed else None, "saved": described}
-
-
-def check_testpanel(steps: Steps, failures: list[str]) -> dict:
-    s = steps
-    expect(said(s["connected"], "controller: first playstation controller on this profile"),
-           "a controller family's first connection is announced", failures)
-    row = node(s["row"], "controllerTestModal")
-    expect("focus=controls_test" in s["row"]["since"] and row is not None and row["display"] == "none",
-           f"the Controller tab has the Test Controller row, the panel closed: {row}", failures)
-    opened = node(s["opened"], "controllerTestModal")
-    expect(opened is not None and opened["display"] == "block", f"the row opens the panel: {opened}", failures)
-    expect("focus=controllerTestModal_yes" in s["opened"]["since"], "TEST RUMBLE has the focus as it opens", failures)
-    gyro = node(s["opened"], "test-gyro")
-    expect(gyro is not None and gyro["display"] == "block", f"a controller with a gyro shows its box: {gyro}", failures)
-    idle_fill = node(s["opened"], "test-lt-fill")
-    expect(idle_fill is not None and idle_fill["bounds"][2] < 1, f"a released trigger's bar is empty: {idle_fill}", failures)
-    for key in ("test-button-6", "test-button-16"):
-        dim = node(s["opened"], key)
-        expect(dim is not None and abs(dim["opacity"] - 0.3) < 0.01, f"{key} is dim while released: {dim}", failures)
-    held = {key: node(s["held"], key) for key in ("test-button-6", "test-button-16", "test-button-5", "test-lt-fill", "controllerTestModal")}
-    expect(all(value is not None for value in held.values()), f"the panel answers while buttons are held: {held}", failures)
-    if all(value is not None for value in held.values()):
-        expect(held["controllerTestModal"]["display"] == "block", "a held button leaves the panel open", failures)
-        expect(held["test-button-6"]["opacity"] > 0.99, f"the held west button lights: {held['test-button-6']}", failures)
-        expect(held["test-button-16"]["opacity"] > 0.99, f"the left trigger lights past Trigger Press: {held['test-button-16']}", failures)
-        expect(abs(held["test-button-5"]["opacity"] - 0.3) < 0.01, f"a button not held stays dim: {held['test-button-5']}", failures)
-        expect(abs(held["test-lt-fill"]["bounds"][2] - 0.8 * 195) < 4, f"the trigger's bar follows its travel: {held['test-lt-fill']}", failures)
-    released = node(s["released"], "test-button-6")
-    expect(released is not None and abs(released["opacity"] - 0.3) < 0.01, f"the released button dims again: {released}", failures)
-    def running(name: str) -> tuple:
-        pad = s[name]["pads"][0]
-        return tuple(pad[key] > 0 for key in ("rumble_low", "rumble_high", "trigger_left", "trigger_right"))
-    samples = [running(f"motor_{index}") for index in range(MOTOR_SAMPLES)]
-    expect(all(sum(sample) <= 1 for sample in samples), "no two motors ever run together", failures)
-    motors = []
-    for sample in samples:
-        if any(sample) and (not motors or motors[-1] != sample.index(True)):
-            motors.append(sample.index(True))
-    expect(motors == [0, 1, 2, 3], f"each motor takes its turn: strong, light, left trigger, right trigger: {motors}", failures)
-    expect(not any(running("motors_done")), "and the test ends with every motor still", failures)
-    still_open = node(s["motors_done"], "controllerTestModal")
-    expect(still_open is not None and still_open["display"] == "block", "Accept ran the test and left the panel open", failures)
-    closed = node(s["closed"], "controllerTestModal")
-    expect(closed is not None and closed["display"] == "none" and "path=guis/menu/settings/controls" in s["closed"]["since"],
-           f"Back closes the panel and stays on the page: {closed}", failures)
-    shot = (OUTPUT_DIR / "testpanel" / "baseod3" / "screenshots" / "controller-test.tga").is_file()
-    expect(shot, "the capture was written", failures)
-    return {"motors": motors, "fill": held["test-lt-fill"]["bounds"][2] if held["test-lt-fill"] else None}
-
-
-CHECKS = {"keyboard": check_keyboard, "testpanel": check_testpanel, "menu": check_menu, "assist": check_assist, "layout": check_layout, "feedback": check_feedback, "gyro": check_gyro, "baseline": lambda steps, failures: {}, "handover": check_handover, "twins": check_twins, "pause": check_pause, "battery": check_battery, "turnrate": check_turnrate}
+CHECKS = {"layout": check_layout, "gyro": check_gyro, "handover": check_handover, "twins": check_twins,
+          "pause": check_pause, "battery": check_battery, "turnrate": check_turnrate}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--retail", type=Path, required=True, help="an installed Quake 4")
+    parser.add_argument("--basepath", type=Path, default=None,
+                        help="a Doom 3 install (default: $OPEND3_DOOM3_BASEPATH, then the Steam libraries)")
     parser.add_argument("--exe", type=Path, default=ROOT / ".install/openD3-client_x64.exe")
     parser.add_argument("--output", type=Path, default=ROOT / ".tmp/controller-runtime")
     parser.add_argument("--renderer", choices=("gl", "vulkan"), default="gl")
-    parser.add_argument("--map", default="airdefense1")
-    parser.add_argument("--timeout", type=int, default=240)
-    parser.add_argument("--scenario", choices=tuple(SCENARIOS), action="append")
+    parser.add_argument("--map", default="alphalabs1", help="a single-player map under maps/game/")
+    parser.add_argument("--settle-ms", type=int, default=25000, help="real time between devmap and the scenarios")
+    parser.add_argument("--timeout", type=int, default=420)
+    parser.add_argument("--scenario", choices=ORDER, action="append")
+    parser.add_argument("--separate", action="store_true", help="one launch per scenario")
     args = parser.parse_args()
+    args.basepath = find_basepath(args.basepath)
+    if args.basepath is None:
+        parser.error("no Doom 3 install found; pass --basepath or set OPEND3_DOOM3_BASEPATH")
     args.output = task_path(args.output)
-    global OUTPUT_DIR
-    OUTPUT_DIR = args.output
     args.output.mkdir(parents=True, exist_ok=True)
+    chosen = tuple(name for name in ORDER if name in (args.scenario or ORDER))
+    runs = [(name, (name,)) for name in chosen] if args.separate else [("all", chosen)]
     results = {}
-    for name in args.scenario or tuple(SCENARIOS):
+    for label, names in runs:
         started = time.monotonic()
-        log, code = launch(args, name)
-        failures: list[str] = []
-        details: dict = {}
-        expect(code == 0, f"exit {code}", failures)
-        expect(f"PAD_RUNTIME_DONE {name}" in log, "the scenario did not reach its end", failures)
+        log, code = launch(args, label, names)
+        launch_failures: list[str] = []
+        expect(code == 0, f"exit {code}", launch_failures)
+        expect("PAD_RUNTIME_DONE" in log, "the run did not reach its end", launch_failures)
         errors = ERROR.findall(log)
-        expect(not errors, f"errors: {errors[:2]}", failures)
-        if not failures:
-            try:
-                details = CHECKS[name](Steps(log), failures)
-            except AssertionError as error:
-                failures.append(str(error))
-        results[name] = {"passed": not failures, "failures": failures, "details": details,
-                         "seconds": round(time.monotonic() - started, 1)}
-        print(f"controller {name}: {'PASS' if not failures else 'FAIL'} ({results[name]['seconds']}s) {details}", flush=True)
-        for failure in failures:
-            print(f"  {failure}", flush=True)
+        expect(not errors, f"errors: {errors[:2]}", launch_failures)
+        parts = scenario_logs(log)
+        for name in names:
+            failures = list(launch_failures)
+            details: dict = {}
+            if name not in parts:
+                failures.append("the scenario did not reach its end")
+            if not failures:
+                try:
+                    details = CHECKS[name](Steps(parts[name]), failures)
+                except AssertionError as error:
+                    failures.append(str(error))
+            results[name] = {"passed": not failures, "failures": failures, "details": details}
+            print(f"controller {name}: {'PASS' if not failures else 'FAIL'} {details}", flush=True)
+            for failure in failures:
+                print(f"  {failure}", flush=True)
+        print(f"launch {label}: {round(time.monotonic() - started, 1)}s", flush=True)
     (args.output / "report.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     return 0 if results and all(result["passed"] for result in results.values()) else 1
 

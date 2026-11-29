@@ -2,8 +2,9 @@
 """Pin how a pure lock treats openD3's generated level-load caches.
 
 With com_levelLoadModernization 1 (experimental, off by default) openD3 reads
-derived render-model, render-world and collision caches, and the game modules
-read a derived animation cache, from <fs_savepath>/<gameDir>/generated/. Their
+derived render-model, render-world and collision caches from
+<fs_savepath>/<gameDir>/generated/. (Upstream's game modules also read a derived
+animation cache; Doom 3's game has none, so its links are not checked.) Their
 owners open these files with OpenExplicitFileRead, outside the search paths, so
 the pure directory gate in OpenFileReadSearch never sees them. An entry names
 its source by public pak metadata and binds its payload to nothing, so a forged
@@ -12,15 +13,13 @@ entry passes every load check. The rules that follow, decided on 9 November
 
 * While a pure lock (serverPaks) or fs_restrict holds, the filesystem refuses
   every generated-cache read: GeneratedCacheReadsEnabled answers false for
-  every kind, OpenGeneratedCacheRead returns nothing, and the game's animation
-  reader asks the same gate before it opens a file.
+  every kind and OpenGeneratedCacheRead returns nothing.
 * Entries are not written under a pure lock. Their content key carries the
   lock, and nothing is read while it holds, so they could never be read back.
 * A resident decoded before the lock is derived again from its source at the
   next level load: the model manager purges cache-sourced models (whatever
   reloadable flag the payload carried), the render world is not retained, the
-  collision manager purges cache-sourced models, and the game reloads
-  cache-sourced animations in place.
+  collision manager purges cache-sourced models.
 * The learned manifests stay readable. They only schedule reads, and each entry
   is opened again through the pure search paths and must match its recorded
   identity before its bytes are used.
@@ -54,10 +53,6 @@ SOURCES = {
     "world_ctor": "src/renderer/RenderWorld.cpp",
     "cm_load": "src/cm/CollisionModel_load.cpp",
     "cm_files": "src/cm/CollisionModel_files.cpp",
-    "anim_sp": "src/game/anim/Anim.cpp",
-    "anim_mp": "src/game/anim/Anim.cpp",
-    "game_sp": "src/game/Game_local.cpp",
-    "game_mp": "src/game/Game_local.cpp",
 }
 
 TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[{}]', re.S)
@@ -363,34 +358,8 @@ def check_collision(sources: dict[str, str]) -> None:
                   "models built from the cache are marked")
 
 
-def check_animations(sources: dict[str, str]) -> None:
-    for tree in ("sp", "mp"):
-        anim, game = sources[f"anim_{tree}"], sources[f"game_{tree}"]
-        reader = braced(anim, "bool idMD5Anim::LoadGeneratedAnim(")
-        require_order(reader, "if ( !fileSystem->GeneratedCacheReadsEnabled( GENERATED_CACHE_ANIMATION ) ) {",
-                      "fileSystem->OpenExplicitFileRead( cacheOSPath );", f"{tree}: the animation reader asks the gate first")
-        require_order(reader, "Free();\n\tname = filename;\n\tfromGeneratedCache = true;", "return true;",
-                      f"{tree}: an animation decoded from the cache is marked")
-        require(braced(anim, "void idMD5Anim::Free("), "fromGeneratedCache = false;",
-                f"{tree}: freeing (and so every source parse) clears the provenance")
-        require(braced(anim, "idMD5Anim::idMD5Anim() {"), "fromGeneratedCache = false;",
-                f"{tree}: a new animation holds no cache content")
-        reload = braced(anim, "int idAnimManager::ReloadGeneratedCacheAnims(")
-        require_order(reload, "!( *animptr )->FromGeneratedCache()", "( *animptr )->Reload()",
-                      f"{tree}: only cache-sourced animations are reloaded, in place")
-        load_map = braced(game, "void idGameLocal::LoadMap(")
-        require_order(load_map, "if ( !fileSystem->GeneratedCacheReadsEnabled( GENERATED_CACHE_ANIMATION ) ) {",
-                      "animationLib->ReloadGeneratedCacheAnims();", f"{tree}: LoadMap reloads them once refused")
-        require_order(load_map, "animationLib->ReloadGeneratedCacheAnims();", "collisionModelManager->LoadMap( mapFile, false );",
-                      f"{tree}: animations are re-derived before the map spawns anything")
-    for signature in ("bool idMD5Anim::LoadGeneratedAnim(", "int idAnimManager::ReloadGeneratedCacheAnims(",
-                      "void idMD5Anim::Free("):
-        if braced(sources["anim_sp"], signature) != braced(sources["anim_mp"], signature):
-            raise AssertionError(f"single-player and multiplayer {signature} must stay identical")
-
-
 CHECKS: tuple[Callable[[dict[str, str]], None], ...] = (
-    check_gates, check_reads, check_render_models, check_world, check_collision, check_animations,
+    check_gates, check_reads, check_render_models, check_world, check_collision,
 )
 
 
@@ -433,7 +402,7 @@ MUTATIONS: dict[str, tuple[str, str, str]] = {
     "model provenance not recorded": (
         "model", "\t\tcacheModel->SetGeneratedCacheContent( true );\n", ""),
     "MD5 purge keeps provenance": (
-        "md5", "\tviewEnt = NULL;\n\tgeneratedCacheContent = false;\n", "\tviewEnt = NULL;\n"),
+        "md5", "\tposedBoundsBuilt = false;\n\tgeneratedCacheContent = false;\n", "\tposedBoundsBuilt = false;\n"),
     "MD5R conversion drops provenance": (
         "md5r", "\t// converted data is only as trustworthy as the model it came from\n\tSetGeneratedCacheContent( sourceModel.HoldsGeneratedCacheContent() );\n\n#ifndef", "\n#ifndef"),
     "model purge honours a forged reloadable flag": (
@@ -447,14 +416,6 @@ MUTATIONS: dict[str, tuple[str, str, str]] = {
         "cm_load", "\t\tconst int purged = PurgeGeneratedCacheModels();\n", "\t\tconst int purged = 0;\n"),
     "collision provenance not recorded": (
         "cm_files", "\t\tmodel->fromGeneratedCache = true;\n", ""),
-    "single-player animation reader skips the gate": (
-        "anim_sp", "\tif ( !fileSystem->GeneratedCacheReadsEnabled( GENERATED_CACHE_ANIMATION ) ) {\n\t\treturn false;\n\t}\n\tidStr cachePath;",
-        "\tidStr cachePath;"),
-    "multiplayer animations not reloaded at map load": (
-        "game_mp", "\t\tconst int reloadedAnims = animationLib->ReloadGeneratedCacheAnims();\n", "\t\tconst int reloadedAnims = 0;\n"),
-    "animation reload ignores provenance": (
-        "anim_mp", "\t\tif ( animptr == NULL || *animptr == NULL || !( *animptr )->FromGeneratedCache() ) {",
-        "\t\tif ( animptr == NULL || *animptr == NULL ) {"),
 }
 
 
@@ -476,9 +437,6 @@ MUTATION_OWNERS: dict[str, str] = {
     "world provenance not recorded": "check_world",
     "collision purge removed": "check_collision",
     "collision provenance not recorded": "check_collision",
-    "single-player animation reader skips the gate": "check_animations",
-    "multiplayer animations not reloaded at map load": "check_animations",
-    "animation reload ignores provenance": "check_animations",
 }
 
 

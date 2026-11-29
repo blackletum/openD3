@@ -183,8 +183,10 @@ static void ExerciseCryptoVectors() {
 		requestDigest[index] = static_cast<std::uint8_t>( index + 48 );
 	}
 	idRcon2::ComputeProof( verifier, clientNonce, serverNonce, endpointBinding, requestDigest, proof );
+	// HMAC-SHA256 over "openD3-rcon2-proof-v1", version 1 and the four inputs above,
+	// keyed by the verifier (recomputed with Python's hmac for openD3's domain).
 	ExpectCryptoBytes( proof, sizeof( proof ),
-		"b5a5953f5327179b21f82fb5fe6a158896c82df1126feb48b0c8ce96a2f65c20", "rcon2 proof domain" );
+		"1298f2af1bb45b8b3e6bf81c89cfa7d1f4b65ee34f6ab8c8b5953adec1d80c84", "rcon2 proof domain" );
 	idRcon2::HashRequest( "status", requestDigest );
 	ExpectCryptoBytes( requestDigest, sizeof( requestDigest ),
 		"073c1634c496cdb649d1afe0a312bbb4b7e1741b271542e4a436c3b8824b1761", "rcon2 request digest" );

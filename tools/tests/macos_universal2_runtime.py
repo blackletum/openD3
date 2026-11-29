@@ -25,29 +25,45 @@ def reject(source: str, needle: str, context: str) -> None:
 
 def validate_loader_fallback() -> None:
     common = read("src/framework/Common.cpp")
+    build_start = common.index("static void openD3_BuildGameModuleCandidateList( idStrList &candidates ) {")
+    build_end = common.index("\n}\n", build_start)
+    build = common[build_start:build_end]
     load_start = common.index("void idCommonLocal::LoadGameDLL")
     load_end = common.index("void idCommonLocal::UnloadGameDLL", load_start)
     load = common[load_start:load_end]
 
+    # openD3 builds one ordered candidate list: the architecture-tagged thin
+    # module, the universal2 module on Apple builds, then the bare family name.
+    # The family is game or game-d3xp, so the names do not depend on the mode.
     for token in (
-        "openD3_BuildGameModuleBinaryNameForArch",
         "OPEND3_MODULE_ARCH_TAG",
-        'openD3_BuildGameModuleBinaryNameForArch( "universal2", universalGameModuleBinary );',
-        "fileSystem->FindDLL( universalGameModuleBinary, dllPath, true )",
-        "selectedModuleBinary = universalGameModuleBinary",
+        'va( "%s_%s", family, OPEND3_MODULE_ARCH_TAG )',
         "#if defined( MACOS_X ) || defined( __APPLE__ )",
+        'va( "%s_universal2", family )',
+        "openD3_AddUniqueGameModuleCandidate( candidates, family );",
     ):
-        require(common, token, "macOS universal2 game-module loader")
+        require(build, token, "macOS universal2 game-module candidate list")
+    thin = build.index('va( "%s_%s", family, OPEND3_MODULE_ARCH_TAG )')
+    apple = build.index("#if defined( MACOS_X ) || defined( __APPLE__ )")
+    universal = build.index('va( "%s_universal2", family )')
+    bare = build.index("openD3_AddUniqueGameModuleCandidate( candidates, family );")
+    if not thin < apple < universal < bare:
+        raise AssertionError("universal2 candidate must follow the thin module, be Apple-only and precede the bare family name")
 
-    preferred_lookup = load.index("fileSystem->FindDLL( selectedModuleBinary, dllPath, true )")
-    fallback_guard = load.index("if ( !dllPath[ 0 ] )", preferred_lookup)
-    universal_lookup = load.index("fileSystem->FindDLL( universalGameModuleBinary, dllPath, true )")
-    fatal_guard = load.index("if ( !dllPath[ 0 ] )", universal_lookup)
-    if not preferred_lookup < fallback_guard < universal_lookup < fatal_guard:
-        raise AssertionError("universal2 lookup must follow thin lookup and precede the fatal missing-module guard")
+    for token in (
+        "openD3_BuildGameModuleCandidateList( gameModuleCandidates );",
+        "fileSystem->FindDLL( gameModuleCandidates[i].c_str(), dllPath, true );",
+        "selectedModuleBinary = gameModuleCandidates[i];",
+        "couldn't find unified game dynamic library (tried: %s)",
+    ):
+        require(load, token, "macOS universal2 game-module loader")
+    lookup = load.index("fileSystem->FindDLL( gameModuleCandidates[i].c_str(), dllPath, true );")
+    fatal = load.index("couldn't find unified game dynamic library (tried: %s)")
+    if not lookup < fatal:
+        raise AssertionError("every module candidate must be tried before the fatal missing-module error")
 
     # one module serves both logical modules, so the name no longer depends on the mode
-    reject(load, "openD3_BuildGameModuleBinaryNameForArch( gameModuleBaseName", "mode-specific game module name construction")
+    reject(load, "gameModuleBaseName, OPEND3_MODULE_ARCH_TAG", "mode-specific game module name construction")
 
 
 def validate_bundle_integrity_fallback() -> None:
@@ -114,71 +130,10 @@ def validate_module_search_diagnostics() -> None:
         raise AssertionError("game-module load diagnostic must precede the generic fatal error")
 
 
-def validate_docs_and_wiring() -> None:
-    design = read("docs/dev/macos-universal2-design.md")
-    matrix = read("docs/dev/macos-support-matrix-policy.md")
-    plan = read("docs/dev/archive/2026-10-18/plan/2026-06-30-macos-compatibility-support.md")
-    release_completion = read("docs/dev/release-completion.md")
-    release_notes = read("docs/dev/releases/v0.8.1.md")
-    validator = read("tools/validation/opend3_validate.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
-
-    for token in (
-        "# macOS Universal2 Design",
-        "tools/build/assemble_macos_universal2.py",
-        "game_universal2.dylib",
-        "lipo -create",
-        "exact slice set `arm64 x86_64`",
-        "sign nested modules inside-out",
-        "Publishing `macos-universal2` requires",
-    ):
-        require(design, token, "macOS universal2 design")
-
-    require(matrix, "macos-universal2-design.md", "macOS matrix universal2 design link")
-    require(plan, "universal2 runtime module fallback", "macOS plan universal2 runtime status")
-    require(plan, "fail-closed universal2 merge/assembly job", "macOS plan universal2 assembly status")
-    require(release_completion, "universal2 runtime groundwork", "release completion universal2 entry")
-    require(release_notes, "Universal2 runtime groundwork", "curated release notes universal2 entry")
-
-    for source, context in (
-        (validator, "local validation runner"),
-        (commit, "commit validation workflow"),
-        (push, "push verification workflow"),
-    ):
-        require(source, "macos_universal2_runtime.py", context)
-
-    # Releases are arm64-only, so universal2 assembly runs in the manual
-    # candidate lane rather than on every pull request.
-    require(commit, "Record macOS ARM64 thin-build provenance", "commit validation arm64 thin provenance")
-    reject(commit, "macos-universal2:", "commit validation universal2 scope")
-    candidate = read(".github/workflows/macos-universal2-candidate.yml")
-    for token in (
-        "assemble_macos_universal2.py record",
-        "assemble_macos_universal2.py assemble",
-        "--arch universal2",
-        "python tools/tests/macos_dedicated_server_smoke.py",
-    ):
-        require(candidate, token, "manual universal2 assembly workflow")
-
-    package = read("tools/build/package_nightly.py")
-    manual_release = read(".github/workflows/manual-release.yml")
-    require(package, "macos_expected_lipo_arches(arch)", "exact universal2 package slice validation")
-    require(package, '"universal2": frozenset(("arm64", "x86_64"))', "universal2 package slice mapping")
-    for token in (
-        'universal2) expected_lipo_arches="arm64 x86_64"',
-        "actual_lipo_arches",
-        'otool -arch "${macho_arch}" -D',
-        'otool -arch "${macho_arch}" -L',
-    ):
-        require(manual_release, token, "manual-release exact Mach-O slice validator")
-
-
 def main() -> None:
     validate_loader_fallback()
     validate_bundle_integrity_fallback()
     validate_module_search_diagnostics()
-    validate_docs_and_wiring()
     print("macos_universal2_runtime: ok")
 
 

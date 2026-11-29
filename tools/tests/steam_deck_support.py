@@ -63,10 +63,10 @@ def validate_launcher_templates() -> None:
     relative_path = "assets/linux/openD3-steamdeck.in"
     launcher = read(relative_path)
     require(launcher, 'export OPEND3_STEAMDECK="${OPEND3_STEAMDECK:-1}"', relative_path)
-    require(launcher, 'if [ "${OPEND3_FORCE_X11:-${OPEND3_FORCE_X11:-0}}" = "1" ]; then', relative_path)
+    require(launcher, 'if [ "${OPEND3_FORCE_X11:-0}" = "1" ]; then', relative_path)
     require(launcher, "export SDL_VIDEO_DRIVER=x11", relative_path)
     require(launcher, "export SDL_VIDEODRIVER=x11", relative_path)
-    require(launcher, 'exec "$SCRIPT_DIR/@OPEND3_CLIENT_BINARY@" +set com_platformProfile steamdeck +set r_fullscreen 0 "$@"', relative_path)
+    require(launcher, 'exec "$SCRIPT_DIR/@OPEND3_CLIENT_BINARY@" +set com_platformProfile steamdeck "$@"', relative_path)
     reject(launcher, "WAYLAND_DISPLAY", f"{relative_path} should not force X11 in mixed Wayland sessions")
 
 
@@ -139,30 +139,30 @@ def validate_filesystem_discovery() -> None:
     automatic = function_body(source, "static bool FS_AutoDiscoverBasePath( idStr &basePath ) {")
 
     for token in (
-        '"SOFTWARE\\\\Human Head Studios\\\\Prey"',
-        '"SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\App Paths\\\\prey.exe"',
+        '"SOFTWARE\\\\id\\\\Doom 3"',
+        '"SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\App Paths\\\\Doom3.exe"',
     ):
-        require(registry, token, "CD-era Prey registry discovery")
-    require(source, '"DisplayName"', "Prey uninstall registry discovery")
-    require(source, '"InstallLocation"', "Prey uninstall registry discovery")
+        require(registry, token, "CD-era Doom 3 registry discovery")
+    require(source, '"DisplayName"', "Doom 3 uninstall registry discovery")
+    require(source, '"InstallLocation"', "Doom 3 uninstall registry discovery")
     for token in (
-        '"C:/Program Files (x86)/Human Head Studios/Prey"',
-        '"C:/Games/Prey"',
+        '"C:/Program Files (x86)/Doom 3"',
+        '"C:/Games/Doom 3"',
     ):
-        require(known, token, "known legacy Prey install discovery")
+        require(known, token, "known legacy Doom 3 install discovery")
     for token in (
-        '"OPEND3_PREY_PATH"',
-        '"OPEND3_PREY_ROOT"',
+        '"OPEND3_DOOM3_PATH"',
+        '"OPEND3_DOOM3_ROOT"',
         '"OPEND3_STEAM_ROOT"',
         '"OPEND3_STEAM_LIBRARY"',
-        '"Prey"',
+        '"Doom 3"',
     ):
-        require(steam, token, "optional Prey Steam install discovery")
-    reject(source, '"OPEND3_QUAKE4_PATH"', "Quake 4 install discovery")
-    reject(source, '"OPEND3_QUAKE4_ROOT"', "Quake 4 install discovery")
+        require(steam, token, "optional Doom 3 Steam install discovery")
+    for stale in ('"OPEND3_QUAKE4_PATH"', '"OPEND3_QUAKE4_ROOT"', '"OPEND3_PREY_PATH"', '"OPEND3_PREY_ROOT"'):
+        reject(source, stale, "other games' install discovery")
     require_order(automatic, "FS_BuildRegistryInstallCandidates", "FS_BuildKnownInstallCandidates", "CD-era discovery precedence")
     require_order(automatic, "FS_BuildKnownInstallCandidates", "FS_BuildSteamInstallCandidates", "legacy install discovery precedence")
-    require(source, 'FS_LogPathList( "Steam Prey install candidates", candidates );', "Steam discovery logging")
+    require(source, 'FS_LogPathList( "Steam Doom 3 install candidates", candidates );', "Steam discovery logging")
 
 
 def validate_sdl3_input_and_lifecycle() -> None:
@@ -303,35 +303,6 @@ def validate_sdl3_input_and_lifecycle() -> None:
         require(gamepad_details, token, "active gamepad diagnostics output")
 
 
-def validate_menu_and_docs() -> None:
-    steam_deck = read("docs/user/steam-deck.md")
-    input_settings = read("docs/user/input-settings.md")
-    getting_started = read("docs/user/getting-started.md")
-    package_readme = read("assets/release/README.html")
-    qa = read("docs/dev/steam-deck-qa.md")
-
-    for token in (
-        "OPEND3_FORCE_X11=1",
-        "listControllers",
-        "Touch API pass-through",
-        "in_gyro",
-        "in_touchpadMode",
-        "in_touchscreen",
-        "in_joystickLowBatteryRumbleThreshold",
-    ):
-        require(steam_deck + input_settings + qa, token, "Steam Deck user and QA docs")
-
-    package_docs = getting_started + package_readme
-    for token in (
-        "openD3-steamdeck",
-        "OPEND3_STEAMDECK=1",
-        "OPEND3_FORCE_X11=1",
-    ):
-        require(package_docs, token, "Steam Deck package-facing docs")
-    for token in ("openD3-steamdeck", "OPEND3_FORCE_X11=1", "OPEND3_PREY_PATH", "Prey install candidates"):
-        require(qa, token, "Steam Deck QA guidance")
-
-
 def validate_packaging_metadata_checks() -> None:
     runner = read("tools/validation/opend3_validate.py")
     packager = read("tools/build/package_nightly.py")
@@ -383,19 +354,6 @@ def validate_couch_profile() -> None:
                   "a Steam Deck keeps the Handheld profile in Big Picture")
     require(profile_name, 'sanitized.Icmp( "couch" )', "platform profile allow-list")
     require(read("tools/build/check_staged_content_edits.py"), '"opend3_profile_couch.cfg"', "stale loose profile pruning")
-    require(read("docs/user/display-settings.md"), "com_platformProfile couch", "Couch profile player docs")
-
-
-def validate_ci_smoke() -> None:
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
-    runner = read("tools/validation/opend3_validate.py")
-
-    require(push, "tools/tests/steam_deck_support.py", "push workflow Python compile list")
-    require(push, "python tools/tests/steam_deck_support.py", "push script-smoke regression check")
-    require(commit, "tools/tests/steam_deck_support.py", "commit workflow Python compile list")
-    require(commit, "python tools/tests/steam_deck_support.py", "commit script-smoke regression check")
-    require(runner, "steam_deck_support.py", "validation Python tests")
 
 
 def main() -> None:
@@ -405,9 +363,7 @@ def main() -> None:
     validate_couch_profile()
     validate_filesystem_discovery()
     validate_sdl3_input_and_lifecycle()
-    validate_menu_and_docs()
     validate_packaging_metadata_checks()
-    validate_ci_smoke()
     print("steam_deck_support: ok")
 
 

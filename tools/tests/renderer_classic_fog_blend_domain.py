@@ -261,26 +261,13 @@ def validate_controls_diagnostics_and_build() -> None:
 
 
 def validate_tooling_registration() -> None:
-    benchmark = read("tools/tests/renderer_gameplay_benchmark.py")
+    # the gameplay benchmark runs Prey maps and is retired, and its fog/blend
+    # scene was Quake 4's maps/tools/mv2: its profile checks are gone
     baseline = read("tools/validation/stock_asset_baseline.py")
     baseline_test = read("tools/tests/stock_asset_baseline.py")
     matrix = read("tools/tests/renderer_validation_matrix.py")
     registry = read("tools/validation/opend3_validate.py")
-    for token in (
-        '"fog-blend"',
-        '"sp-mv2-fog-blend"',
-        '"r_rendererSharedWorldFogBlend", "1"',
-        "lights/fog_generic",
-        "lights/fog_ambient",
-        "classicFogBlendDomain requested=",
-        "classicFogBlendDomain backend=",
-        '"owned-skip-blend"',
-        'spec.fog_blend_expectation in ("owned", "owned-skip-blend")',
-        '"sharedFogBlendViews"',
-    ):
-        require(benchmark, token, "controlled stock fog/blend profile")
     for source, context in (
-        (benchmark, "benchmark default isolation"),
         (baseline, "stock baseline default isolation"),
         (baseline_test, "stock baseline unit contract"),
     ):
@@ -297,15 +284,7 @@ def validate_tooling_registration() -> None:
         "validation registry",
     )
 
-    for workflow_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(workflow_path)
-        if workflow.count(TEST_PATH) != 2:
-            raise AssertionError(
-                f"Expected compile and execution registration in {workflow_path}"
-            )
+    # openD3 has no GitHub workflows; the registry above is the wiring
 
 
 def main() -> int:

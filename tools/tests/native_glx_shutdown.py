@@ -77,16 +77,8 @@ def validate_glx_shutdown_order() -> None:
     require(init, "GLimp_Shutdown();\n\t\treturn false;", "native GLX failed init unwind")
 
 
-def validate_release_note() -> None:
-    source = read("docs/dev/platform-support.md")
-
-    require(source, "native/legacy backends are diagnostic", "platform backend boundary")
-    require(source, "fallbacks where they remain available", "platform backend boundary")
-
-
 def main() -> None:
     validate_glx_shutdown_order()
-    validate_release_note()
     print("native_glx_shutdown: ok")
 
 

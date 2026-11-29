@@ -149,10 +149,12 @@ def validate_teardown_call_site() -> None:
     session = read("src/framework/Session.cpp")
 
     unload_map = function_body(session, "void idSessionLocal::UnloadMap() {")
+    # openD3 also requires the game sound world: a renderer ABI rejection can
+    # reach this teardown before InitSound has created SOUNDWORLD_GAME.
     require_ordered(
         unload_map,
         (
-            "if ( soundSystem ) {",
+            "if ( soundSystem && sw ) {",
             "soundSystem->StopAllSounds( SOUNDWORLD_GAME );",
         ),
         "idSessionLocal::UnloadMap sound teardown",
@@ -340,17 +342,10 @@ def validate_renderer_failure_entry_points() -> None:
 
 
 def validate_ci_wiring() -> None:
+    # openQ4's GitHub workflows are not in openD3 (roadmap QA-01); the local
+    # validation runner is the only wiring left to check.
     local_runner = read("tools/validation/opend3_validate.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
-
     require(local_runner, "fatal_error_startup_safety.py", "local validation runner")
-    for source, context in (
-        (commit, "commit validation workflow"),
-        (push, "push verification workflow"),
-    ):
-        require(source, "tools/tests/fatal_error_startup_safety.py", context)
-        require(source, "python tools/tests/fatal_error_startup_safety.py", context)
 
 
 def main() -> None:

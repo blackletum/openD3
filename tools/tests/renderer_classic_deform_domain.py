@@ -649,7 +649,6 @@ def validate_controls_diagnostics_and_tooling() -> None:
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
     scene_packets = read("src/renderer/ScenePackets.cpp")
     modern = read("src/renderer/ModernGLExecutor.cpp")
-    benchmark = read("tools/tests/renderer_gameplay_benchmark.py")
     baseline = read("tools/validation/stock_asset_baseline.py")
     baseline_test = read("tools/tests/stock_asset_baseline.py")
     matrix = read("tools/tests/renderer_validation_matrix.py")
@@ -678,14 +677,6 @@ def validate_controls_diagnostics_and_tooling() -> None:
 
     for source, tokens, context in (
         (
-            benchmark,
-            (
-                'append_set(args, "r_rendererSharedDeform", "0")',
-                '"r_rendererSharedDeform 0"',
-            ),
-            "benchmark default isolation",
-        ),
-        (
             baseline,
             (
                 'add_set(args, "r_rendererSharedDeform", 0)',
@@ -702,85 +693,14 @@ def validate_controls_diagnostics_and_tooling() -> None:
         for token in tokens:
             require(source, token, context)
 
-    require(benchmark, '"sp-mv2-deform":', "controlled deform gameplay scene")
-    deform_profile = braced_body(benchmark, '"deform":', "controlled deform profile")
-    for token in (
-        '"display": ("windowed",)',
-        '("com_fixedTic", "1")',
-        '("g_stopTime", "1")',
-        '("g_stopTime", "0")',
-        '("in_mouse", "0")',
-        '"g_stopTime 1"',
-        '"setviewpos 0 0 256 80 0 0"',
-        '("r_rendererSharedWorldAmbient", "1")',
-        '("r_rendererSharedDeform", "1")',
-        '("r_materialOverride", "shaderDemos/move")',
-        '("r_skipDeforms", "0")',
-    ):
-        require(deform_profile, token, "fixed stock material-deform capture")
-    require(
-        benchmark,
-        "parsed.extra_cvars = profile_cvars + parse_extra_cvars(parsed.set_cvar)",
-        "standard --set-cvar override ordering",
-    )
-    difference_helper = braced_body(
-        benchmark,
-        "def compare_screenshot_difference_if_requested(",
-        "generic feature-delta comparison",
-    )
-    for token in (
-        "controlled feature-on scene",
-        "feature-disabled capture",
-        "interaction shadows, fog/blend, and material deforms",
-    ):
-        require(difference_helper, token, "generic feature-delta comparison")
-    reject(
-        difference_helper,
-        "controlled shadows-on scene",
-        "shadow-only feature-delta documentation",
-    )
-
-    role_start = benchmark.find("def evaluate_role_result(")
-    role_end = benchmark.find("\ndef launch_and_wait(", role_start)
-    if role_start == -1 or role_end == -1:
-        raise AssertionError("Missing evaluate_role_result function boundaries")
-    role_evaluation = benchmark[role_start:role_end]
-    for token in (
-        "is_deform_scene = spec.case_id in DEFORM_SCENES",
-        "difference_reference_dir is not None and difference_feature_case",
-        "difference_reference_case_id = (",
-        "is_deform_scene",
-        "else spec.id_for_shadow_preset(\"unshadowed\")",
-        "if difference_required",
-        'if image_difference.get("pass") is False:',
-        'missing.append(',
-        '"image difference "',
-    ):
-        require(role_evaluation, token, "deform effect-delta gate")
-    require_order(
-        role_evaluation,
-        (
-            "difference_reference_case_id = (",
-            "spec.id",
-            "is_deform_scene",
-            "else spec.id_for_shadow_preset(\"unshadowed\")",
-            "difference_reference_case_id,",
-            "if difference_required",
-        ),
-        "same-run deform difference-reference routing",
-    )
-    require(
-        benchmark,
-        "each eligible interaction-shadow, fog/blend, or material-deform capture must differ from",
-        "generic difference-reference CLI help",
-    )
+    # the gameplay benchmark runs Prey maps and is retired, and its deform
+    # scene was Quake 4's maps/tools/mv2: its checks are gone
 
     if matrix.count("+rendererClassicDeformDomainSelfTest") < 2:
         raise AssertionError("Foundation and Vulkan safe cases must run the deform self-test")
     if matrix.count("RendererClassicDeformDomain self-test passed") < 2:
         raise AssertionError("Foundation and Vulkan safe cases must check the deform marker")
-    require(matrix, '"id": "sp-mv2-deform"', "manual deform validation case")
-    require(matrix, '"profile": "deform"', "deform gameplay harness entry")
+    # the matrix's sp-mv2-deform case ran Quake 4's maps/tools/mv2
     require_count(
         registry,
         '"renderer_classic_deform_domain.py"',
@@ -788,12 +708,7 @@ def validate_controls_diagnostics_and_tooling() -> None:
         "validation registry",
     )
 
-    for workflow_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(workflow_path)
-        require_count(workflow, TEST_PATH, 2, f"{workflow_path} compile/run registration")
+    # openD3 has no GitHub workflows; the registry above is the wiring
 
     require(read("meson.build"), "meson_sources.py", "renderer Meson source discovery")
     require(

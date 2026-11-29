@@ -3,16 +3,12 @@
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
 RENDERER = ROOT / "src" / "renderer"
-GAME_ROOT = Path(
-    os.environ.get("OPEND3_GAMELIBS_REPO", str(ROOT))
-).resolve()
 
 
 def read(path: Path) -> str:
@@ -45,10 +41,9 @@ def function_body(source: str, signature: str) -> str:
 
 
 def main() -> int:
+    # openD3 builds its game in-tree against the one src/renderer/RenderSystem.h,
+    # so upstream's engine/companion header comparison has nothing to compare.
     public_header = read(RENDERER / "RenderSystem.h")
-    companion_header = read(GAME_ROOT / "src" / "renderer" / "RenderSystem.h")
-    if public_header != companion_header:
-        raise AssertionError("engine and companion RenderSystem.h files are not byte-identical")
     for token in (
         "renderPresentationState_s",
         "sceneWidth;",
@@ -61,14 +56,11 @@ def main() -> int:
 
     require(
         read(RENDERER / "RenderModuleAPI.h"),
-        "#define RENDER_API_VERSION\t\t\t39",
-        "renderer ABI v36",
+        "#define RENDER_API_VERSION\t\t\t41",
+        "renderer ABI v41",
     )
-    require(
-        read(GAME_ROOT / "src" / "game" / "Game.h"),
-        "const int GAME_API_VERSION\t\t= 66;",
-        "game ABI v55",
-    )
+    # Upstream's game ABI pin (its SDK's GAME_API_VERSION 66) is gone: openD3's
+    # game API is Doom 3's and carries no temporal presentation state.
 
     render_init = read(RENDERER / "RenderSystem_init.cpp")
     require(
@@ -174,13 +166,8 @@ def main() -> int:
     ):
         require(scene_packets, token, "scene-packet temporal ownership")
 
-    for camera_source in (
-        GAME_ROOT / "src" / "game" / "Camera.cpp",
-        GAME_ROOT / "src" / "game" / "Camera.cpp",
-    ):
-        camera = read(camera_source)
-        require(camera, "view->forceUpdate = prevCut != cut;", "authored camera-cut signal")
-        require(camera, "cameraDef->GetAnim(1)->GetCut( i )", "authored cut traversal")
+    # Upstream's game-side camera-cut signal (its SDK Camera.cpp setting
+    # view->forceUpdate) is not checked: openD3's Doom 3 Camera.cpp has none.
 
     metrics = read(RENDERER / "RendererMetrics.cpp")
     gl_timing = function_body(metrics, "void R_RendererMetrics_BeginGpuBackendFrame(")
@@ -305,7 +292,11 @@ def main() -> int:
     reset = function_body(subview, "static void R_ResetSubviewTemporalState( viewDef_t *parms )")
     for token in ("temporalPrepared = false", "temporalJitterEnabled = false"):
         require(reset, token, "subview temporal reset")
-    if subview.count("R_ResetSubviewTemporalState( parms );") != 4:
+    # Every constructor copies its parent view (*parms = *tr.viewDef). openD3
+    # has six (upstream's four plus the portal and portal-skybox subviews from
+    # the openPREY engine layer), so count copies rather than pin a number.
+    copies = subview.count("*parms = *tr.viewDef;")
+    if copies < 4 or subview.count("R_ResetSubviewTemporalState( parms );") != copies:
         raise AssertionError("every subview constructor must reset inherited temporal state")
     vk_exec = read(RENDERER / "Vulkan" / "vk_GuiExecutor.cpp")
     for token in ("temporalDepthStamps[ VK_TEMPORAL_DEPTH_STAMP_COUNT ]",
@@ -479,29 +470,10 @@ def main() -> int:
                   "texture(objectMotion, closestCameraUV)"):
         require(vk_shader, token, "Vulkan temporal resolve")
 
-    game_local_header = read(GAME_ROOT / "src" / "game" / "Game_local.h")
-    require(game_local_header, "temporalHistoryRT[2]", "game history ping-pong ownership")
-    game_render = read(GAME_ROOT / "src" / "game" / "Game_render.cpp")
-    for token in (
-        "presentation.sceneWidth",
-        "presentation.outputWidth",
-        "blurEnabled || presentation.temporalAARequested",
-        "!presentation.temporalAARequested",
-        "presentation.captureFrozen",
-        "presentation.captureForcedNative",
-        "openD3_ResolveTemporalPresentation(",
-        "gameRender.temporalHistoryReadIndex = historyWriteIndex;",
-    ):
-        require(game_render, token, "game temporal scheduling")
-    game_resolve = function_body(
-        game_render, "static bool openD3_ResolveTemporalPresentation("
-    )
-    call_at = game_resolve.find("renderSystem->ResolveTemporalPresentation(")
-    swap_at = game_resolve.find(
-        "gameRender.temporalHistoryReadIndex = historyWriteIndex;"
-    )
-    if call_at < 0 or swap_at <= call_at:
-        raise AssertionError("game history must swap only after resolve acceptance")
+    # Upstream's game temporal scheduling (its SDK Game_render.cpp and the
+    # temporalHistoryRT ping-pong in Game_local.h) is not checked: openD3's
+    # Doom 3 game has no Game_render.cpp and does not call
+    # renderSystem->ResolveTemporalPresentation.
 
     temporal_content = [
         path

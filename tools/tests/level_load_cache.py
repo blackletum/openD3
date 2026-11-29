@@ -80,14 +80,16 @@ def validate_abi_contract() -> None:
     )
     require(
         read(ROOT, "src/renderer/RenderModuleAPI.h"),
-        "#define RENDER_API_VERSION\t\t\t39",
+        "#define RENDER_API_VERSION\t\t\t41",
         "renderer module ABI",
     )
-    require(
-        read(GAME_ROOT, "src/game/Game.h"),
-        "GAME_API_VERSION\t\t= 66",
-        "game module ABI",
-    )
+    # Doom 3's game API, in both game trees (AGENTS.md: GAME_API_VERSION 8)
+    for tree in ("game", "d3xp"):
+        require(
+            read(GAME_ROOT, f"src/{tree}/Game.h"),
+            "GAME_API_VERSION\t\t= 8;",
+            f"src/{tree} game module ABI",
+        )
 
 
 def validate_manifest_and_envelope_contract() -> None:
@@ -373,13 +375,11 @@ def validate_resource_consumers() -> None:
 
     image = read(ROOT, "src/renderer/ImageManager.cpp")
     sound = read(ROOT, "src/sound/snd_system.cpp")
-    sp_anim = read(GAME_ROOT, "src/game/anim/Anim.cpp")
     require(image, "LEVEL_LOAD_RESOURCE_IMAGE", "image semantic manifest hook")
     require(sound, "LEVEL_LOAD_RESOURCE_SOUND", "sound semantic manifest hook")
-    require(sp_anim, "LEVEL_LOAD_RESOURCE_ANIMATION", "animation semantic manifest hook")
-    require(sp_anim, "GENERATED_ANIM_VERSION = 3", "hardened animation cache v3")
-    require(sp_anim, "OpenExplicitFileRead", "private animation cache read")
-    require(sp_anim, "PromoteFile", "atomic animation cache write")
+    # Upstream's game also records animations and keeps a generated animation
+    # cache (anim/Anim.cpp); Doom 3's game does neither, so no animation hook
+    # is checked.
 
 
 def validate_surface_ids() -> None:

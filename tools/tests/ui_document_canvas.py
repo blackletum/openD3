@@ -5,6 +5,12 @@ import argparse,hashlib,json,os,subprocess,tempfile
 from ui_document_view_projection import project_view
 ROOT=Path(__file__).resolve().parents[2]
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def runtime_library_flag(repository):
+    """The cl C runtime switch the builddir archives use (Meson's b_vscrt and buildtype)."""
+    options={row['name']:row['value'] for row in json.loads((repository/'builddir/meson-info/intro-buildoptions.json').read_text(encoding='utf-8'))}
+    crt,debug=options.get('b_vscrt','from_buildtype'),options.get('buildtype')=='debug'
+    if crt in ('static_from_buildtype','from_buildtype'):crt=('mt' if crt.startswith('static') else 'md')+('d' if debug else '')
+    return {'mt':'/MT','mtd':'/MTd','md':'/MD','mdd':'/MDd'}[crt]
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--repository',type=Path,required=True)
     parser.add_argument('--test-source',type=Path);parser.add_argument('--reuse',type=Path);parser.add_argument('--view',action='store_true');parser.add_argument('--arg',action='append',default=[]);parser.add_argument('--bind-file',action='append',type=Path,default=[])
@@ -30,7 +36,7 @@ def main():
                 expected=record['artifacts'].get(str(obj.relative_to(previous))) if obj.is_relative_to(previous) else record['sources'].get(str(obj))
                 if record['sources'].get(str(source))==sha(source) and obj.is_file() and sha(obj)==expected:reused[source]=obj
         bound+=list(reused.values());before.update({str(p):sha(p) for p in reused.values()})
-    command='cl /nologo /MTd /DNDEBUG /DRMLUI_STATIC_LIB /DRMLUI_NO_THIRDPARTY_CONTAINERS /std:c++20 /EHsc /utf-8 /W3 /WX '
+    command='cl /nologo '+runtime_library_flag(repo)+' /DNDEBUG /DRMLUI_STATIC_LIB /DRMLUI_NO_THIRDPARTY_CONTAINERS /std:c++20 /EHsc /utf-8 /W3 /WX '
     command+=' '.join('/I"'+str(p)+'"' for p in includes)+' /Fo"'+str(out)+'/" '
     command+=' '.join('"'+str(p)+'"' for p in [s for s in sources if s not in reused]+list(reused.values()))
     command+=' /Fe"'+str(out/'test.exe')+'" /link '+' '.join('"'+str(p)+'"' for p in libraries)+' /SUBSYSTEM:CONSOLE user32.lib'

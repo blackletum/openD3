@@ -191,29 +191,26 @@ def test_gles_view_path_records_main_scene_target():
 
 
 def test_postaa_settings_surface_exposes_all_modes():
-    repo_root = Path(__file__).resolve().parents[2]
     init_cpp = read_repo_file(Path("src") / "renderer" / "RenderSystem_init.cpp")
-    system_gui = read_repo_file(Path("content") / "baseod3" / "pak0" / "guis" / "mainmenu" / "mainmenu_options.guifragment")
-    structure_md = read_repo_file(Path("docs/dev") / "settings-menu-structure.md")
-    display_settings_md = read_repo_file(Path("docs/user") / "display-settings.md")
-    registry = json.loads((repo_root / "docs/dev" / "settings-menu-registry.json").read_text(encoding="utf-8"))["settings"]
+    # openD3's System page is the retained document tools/ui/retained_system.py
+    # generates; upstream's menu fragment, settings registry and settings docs
+    # are not part of openD3
+    system_page = read_repo_file(Path("tools") / "ui" / "retained_system.py")
 
     assert_true(
         '"post AA mode: 0 = off, 1 = SMAA 1x medium, 2 = SMAA 1x high, 3 = SMAA 1x ultra, 4 = SMAA 1x colour-edge prototype", 0, 4' in init_cpp,
         "r_postAA should expose the full 0..4 mode range",
     )
-    assert_true('values\t\t"0;1;2;3;4"' in system_gui, "Prey System menu Post AA choice should expose all modes")
-    for language in ("english", "french", "italian", "spanish"):
-        lang_file = read_repo_file(Path("content") / "baseod3" / "pak0" / "strings" / f"{language}_opend3.lang")
-        line = next((candidate for candidate in lang_file.splitlines() if '"#str_122024"' in candidate), "")
-        assert_true(line.count(";") == 4, f"{language} Post AA choices should list five labels")
-
-    postaa_entry = next((entry for entry in registry if entry.get("id") == "system.post_aa"), None)
-    assert_true(postaa_entry is not None, "settings registry should include the Post AA entry")
-    assert_true(postaa_entry["values"] == ["0", "1", "2", "3", "4"], "settings registry should list all Post AA values")
-    assert_true(postaa_entry["cvar_range"] == {"low": "0", "high": "4"}, "settings registry should track the full r_postAA range")
-    assert_true("`4 Color Edge`" in structure_md, "settings menu structure docs should mention the color-edge Post AA mode")
-    assert_true("`4`: color-edge prototype" in display_settings_md, "display settings guide should document the color-edge Post AA mode")
+    assert_true(
+        'choice(doc, "settings_postaa", "#str_41094", x, edit("r_postAA"), draft("r_postAA"), listed("#str_41095", (0, 1, 2, 3, 4)))' in system_page,
+        "the System page's Post AA choice should expose all modes",
+    )
+    languages = sorted((Path(__file__).resolve().parents[2] / "content" / "baseod3" / "pak0" / "strings").glob("*_opend3.lang"))
+    assert_true(len(languages) >= 10, "openD3's language tables should all be checked")
+    for lang_path in languages:
+        lang_file = lang_path.read_text(encoding="utf-8")
+        line = next((candidate for candidate in lang_file.splitlines() if '"#str_41095"' in candidate), "")
+        assert_true(line.count(";") == 4, f"{lang_path.name} Post AA choices should list five labels")
 
 
 def test_postaa_smaa_quality_presets_are_explicit_and_logged():

@@ -162,7 +162,7 @@ def pack_template(report, texts):
              "// or, for a helmet-radio copy, its dry line's transcript, which an entry here replaces.",
              "// Fill in text with your own words, or a #str_ key from your pack's own .lang files.",
              '// Only text you have the right to publish belongs here; an entry left empty is ignored.',
-             '// Ship the file as lipsync/<name>.lipsync in a PK4 or mod folder; see docs/user/gameplay-settings.md.', '']
+             '// Ship the file as lipsync/<name>.lipsync in a PK4 or mod folder.', '']
     entries = 0
     for name, shader in sorted(report['speech'].items()):
         samples = list(dict.fromkeys(re.sub(r'\.[^./]+$', '', s.lower()) for s in shader['samples']))

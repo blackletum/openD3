@@ -74,42 +74,6 @@ def validate_package_manifest() -> None:
     reject(source, "libwayland-bin:arm64", "native Wayland scanner package")
 
 
-def validate_workflow() -> None:
-    source = read(".github/workflows/linux-arm64-cross.yml")
-
-    require(source, "runs-on: ubuntu-24.04", "x64 cross-build workflow")
-    require(source, "sudo dpkg --add-architecture arm64", "x64 cross-build workflow")
-    require(source, "Architectures: amd64", "x64 apt source isolation")
-    require(source, "Architectures: arm64", "ARM64 apt source isolation")
-    require(source, "tools/cross/ubuntu-linux-arm64-packages.txt", "cross-build package manifest")
-    require(source, "--cross-file tools/cross/linux-arm64.ini", "Meson cross setup")
-    require(source, "-Dplatform_backend=sdl3", "SDL3 ARM64 cross setup")
-    require(source, "-Dlinux_x11=disabled", "Wayland-only ARM64 cross setup")
-    require(source, "builddir-arm64-cross/openD3-client_arm64", "ARM64 client verification")
-    require(source, "builddir-arm64-cross/openD3-ded_arm64", "ARM64 dedicated verification")
-    require(source, "builddir-arm64-cross/baseod3/game_arm64.so", "ARM64 game module verification")
-    reject(source, "builddir-arm64-cross/baseod3/game-sp_arm64.so", "retired ARM64 SP module verification")
-    require(source, "Machine:[[:space:]]+AArch64", "ARM64 ELF header verification")
-    require(source, "Wayland-only ARM64 artifact unexpectedly depends on X11/GLX", "ARM64 Wayland-only dependency verification")
-    require(source, "libX11|libXext|libGLX", "ARM64 Wayland-only forbidden dependency set")
-    require(source, '($5 == "GLOBAL" || $5 == "WEAK" || $5 == "UNIQUE")', "ARM64 public symbol binding verification")
-    require(source, '($6 == "DEFAULT" || $6 == "PROTECTED")', "ARM64 public symbol visibility verification")
-    require(source, '$7 != "UND" &&', "ARM64 defined module export verification")
-    require(source, '$4 == "FUNC" && $5 == "GLOBAL" && $6 == "DEFAULT" && $8 == "GetGameAPI"', "ARM64 function export verification")
-    require(source, '$4 == "FUNC" && $5 == "GLOBAL" && $6 == "DEFAULT" && $8 == "openD3_Mem_GetModuleStats"', "ARM64 memory-counter function export")
-    require(source, "count != 2 || api != 1 || stats != 1 || unexpected != 0", "only API and per-module memory counters are public")
-    # one game module serves both modes, so there is no SP/MP byte comparison
-    # (and no ${artifacts[3]}, which set -u would reject)
-    reject(source, "${artifacts[3]}", "retired ARM64 SP/MP module separation")
-    require(source, "meson_setup.sh install -C builddir-arm64-cross --no-rebuild --skip-subprojects", "ARM64 package staging")
-    require(source, "python tools/validation/opend3_validate.py push", "ARM64 staged package validation")
-    require(source, "--build-dir builddir-arm64-cross", "ARM64 staged package build directory")
-    require(source, '--game-libs-repo "${OPEND3_GAMELIBS_REPO}"', "ARM64 staged game-source validation")
-    require(source, "--skip-python-tests", "ARM64 focused staged package validation")
-    require(source, "--skip-build", "ARM64 post-build staged package validation")
-    require(source, "--install", "ARM64 staged package validation")
-
-
 def validate_build_machine_generators() -> None:
     meson = read("meson.build")
     baseod3_meson = read("content/baseod3/meson.build")
@@ -126,9 +90,11 @@ def validate_build_machine_generators() -> None:
     reject(sdl_hidapi_meson, "host_machine.subsystem()", "SDL HIDAPI host OS detection")
 
     require(baseod3_meson, "game_module_target = shared_module(", "game module linker target capture")
+    require(baseod3_meson, "game_d3xp_module_target = shared_module(", "Resurrection of Evil module linker target capture")
     # the Linux target plus the darwin target, which hides its symbols for the
-    # same reason (issue #90)
-    if baseod3_meson.count("gnu_symbol_visibility: 'hidden'") != 2:
+    # same reason (issue #90), for each of openD3's two game modules (game and
+    # game-d3xp)
+    if baseod3_meson.count("gnu_symbol_visibility: 'hidden'") != 4:
         raise AssertionError("Linux and darwin game modules must hide non-API symbols")
     require(meson, "gnu_symbol_visibility: host_system == 'windows' ? 'default' : 'hidden'", "integrated game idlib visibility")
     require(meson, "'opend3_stage_game_direct_run'", "game module direct-run staging target")
@@ -196,26 +162,13 @@ def validate_direct_run_module_staging() -> None:
             raise AssertionError("Deleted direct-run game module was not restored")
 
 
-def validate_documentation() -> None:
-    source = read("docs/dev/linux-arm64-cross-compilation.md")
-
-    require(source, "tools/cross/linux-arm64.ini", "cross-build documentation")
-    require(source, "`src/game/`", "cross-build in-tree game source guidance")
-    reject(source, "`src/mpgame/`", "retired cross-build MP source guidance")
-    require(source, "No companion checkout or source staging is required", "cross-build in-tree source guidance")
-    require(source, "PKG_CONFIG_ALLOW_CROSS=1", "cross-build pkg-config guidance")
-    require(source, "-Dlinux_x11=disabled", "Wayland-only cross-build guidance")
-    require(source, "Native ARM64 CI remains authoritative", "native runtime authority guidance")
-    require(source, "does not set `sys_root`", "multiarch sysroot guidance")
-
-
 def main() -> None:
     validate_cross_file()
     validate_package_manifest()
-    validate_workflow()
+    # Upstream also checked its linux-arm64-cross GitHub workflow and its
+    # cross-compilation guide; openD3 has neither (roadmap QA-01, PLAT-02).
     validate_build_machine_generators()
     validate_direct_run_module_staging()
-    validate_documentation()
     print("linux_arm64_cross_compile: ok")
 
 

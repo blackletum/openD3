@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-# Quake 4 SDK EULA applies to the game sources this inspects; see docs/dev/game-test-coverage.md.
-"""Static contract for the HF-03 to HF-07 presentation owners.
+"""Static contract for the engine's HF-03 to HF-08 presentation owners.
 
-Late look (in_presentationView), weapon view lights, unbound client debris and
-alternate views are draw-only. These checks pin the read-only engine sampler,
-the frozen per-draw correction, the gameplay state each owner must never
-write, the absence of any single-player/multiplayer gate in those owners (one
-game tree serves both modes since CORE-07, so both run the same bodies), and the HF-06 guard that makes event
-dispatch, scripts, physics and effect spawns report themselves when they run
-inside a prepared draw, and HF-07's declared frame-rate policy (hidden-window,
-loading-screen and preset caps). Behaviour of the look policy itself is
-executed by opend3-presentation-look (tools/tests/native/PresentationLookTest.cpp).
+These checks pin the read-only engine late-look sampler (in_presentationView)
+and its cheat-gated probes, HF-07's declared frame-rate policy (hidden-window,
+loading-screen and preset caps, the limiter and its statistics), presented-frame
+timing on Vulkan and HF-08's latency flash. Behaviour of the look policy itself
+is executed by opend3-presentation-look (tools/tests/native/PresentationLookTest.cpp).
+
+Upstream's contract also pinned the game-side owners (late look applied to the
+player's view, weapon view lights, client debris, ragdoll blending, alternate
+views and the HF-06 gameplay guards) in its SDK-licensed game. Doom 3's game has
+none of them (roadmap GAME-01), so they are not checked here.
 Run with --mutations to prove a representative check of each owner fails when
 its production body regresses.
 """
@@ -22,10 +22,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_TREE = "src/game"
-# Mode gates (docs/dev/unified-game-module.md). The presentation owners are the
-# same in single-player and multiplayer; a gate in one of them is mode drift.
-MODE_GATE = re.compile(r"\b(?:isMultiplayer|IsMultiplayerMode)\b")
 
 
 def read(relative: str) -> str:
@@ -166,18 +162,19 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
     require(console, "if ( Usercmd_ConsumeLatencyFlash() && com_latencyFlash.GetBool() ) {", "latency flash consumed every frame, drawn when enabled")
     require(console, '"latencyFlashTest", Con_LatencyFlashTest_f, CMD_FL_SYSTEM | CMD_FL_CHEAT', "latency flash test is cheat-gated")
 
-    require(game_h, "const int GAME_API_VERSION\t\t= 66;", "game ABI v66")
-    require(game_h, "idUsercmdGen *\t\t\t\tusercmdGen;", "gameImport_t carries the generator")
-    require(common_cpp, "gameImport.usercmdGen\t\t\t\t= ::usercmdGen;", "engine hands the generator to the game")
+    # Doom 3's game API (GAME_API_VERSION 8) does not import the generator, and no game
+    # tree calls GetPresentationViewAngles yet (roadmap GAME-01), so the sampler has no
+    # game-side caller to check here.
 
 
 def check_frame_rate_policy(common: str | None = None) -> None:
-    """HF-07's declared frame-rate policy (presentation-owners.md)."""
+    """HF-07's declared frame-rate policy (upstream's presentation-owners contract)."""
     common = read("src/framework/Common.cpp") if common is None else common
     context = "HF-07 frame-rate policy"
     cap = function(common, "static int Common_GetRequestedPresentationCap( void )", context)
     require(cap, "vrSystem->IsPacing()", f"{context}: a headset paces itself")
-    require(cap, "opend3::PresentationCapForWindow( com_maxfps.GetInteger(), Common_IsGameWindowShown() )", f"{context}: hidden and minimized windows capped at 60")
+    # com_hiddenWindowCap 0 lifts the cap for a headless measurement (upstream FPS-10)
+    require(cap, "opend3::PresentationCapForWindow( com_maxfps.GetInteger(), Common_IsGameWindowShown() || !com_hiddenWindowCap.GetBool() )", f"{context}: hidden and minimized windows capped at 60")
     pacing = read("src/framework/PresentationPacing.h")
     require(pacing, "constexpr int HIDDEN_WINDOW_PRESENTATION_CAP = 60;", f"{context}: the hidden-window cap is 60")
     require(common, 'com_presentationStallProbe( "com_presentationStallProbe", "0", CVAR_INTEGER | CVAR_SYSTEM | CVAR_CHEAT,', f"{context}: the hitch probe is cheat-gated")
@@ -217,13 +214,10 @@ def check_frame_rate_policy(common: str | None = None) -> None:
     require(function(common, "void openD3_BeginPresentationFrame( void )", context), "Common_BeginPresentationFrame( true );", f"{context}: ordinary frames wait for the limiter")
     # a frame the loading pacer admitted starts the clock without the limiter's sleep
     require(function(common, "void openD3_BeginPacedPresentationFrame( void )", context), "Common_BeginPresentationFrame( false );", f"{context}: paced loading frames skip the limiter")
-    # the engine's 240 Hz budget is the one the runtime harness judges
-    harness = read("tools/tests/presentation_look_runtime.py")
-    budgets = re.search(r'BUDGETS = \{240: \{"intervalP95": ([\d.]+), "intervalP99": ([\d.]+)', harness)
-    if budgets is None:
-        raise AssertionError(f"{context}: the harness declares no 240 Hz budget")
-    require(pacing, f"constexpr float SUPPORTED_CAP_P95_BUDGET_MSEC = {budgets[1]}f;", f"{context}: p95 budget agrees with the harness")
-    require(pacing, f"constexpr float SUPPORTED_CAP_P99_BUDGET_MSEC = {budgets[2]}f;", f"{context}: p99 budget agrees with the harness")
+    # the engine's declared 240 Hz budget (upstream's runtime harness judged against the
+    # same numbers; it ran Quake 4 maps through upstream's game and is not kept)
+    require(pacing, "constexpr float SUPPORTED_CAP_P95_BUDGET_MSEC = 4.6f;", f"{context}: p95 budget")
+    require(pacing, "constexpr float SUPPORTED_CAP_P99_BUDGET_MSEC = 6.3f;", f"{context}: p99 budget")
     session = read("src/framework/Session.cpp")
     require(session, "openD3_PrintPresentationThrottleStats(", f"{context}: framePacingSnapshot reports the limiter's lateness")
     require(common, "late p50=%.3f p95=%.3f p99=%.3f max=%.3f ms, spin mean=%.3f ms", f"{context}: and how long it busy-waits")
@@ -277,7 +271,13 @@ def check_present_timing(device: str | None = None) -> None:
     device = read("src/renderer/Vulkan/VulkanDevice.cpp") if device is None else device
     context = "HF-07 presented-frame timing"
     require(device, 'r_vkPresentTiming( "r_vkPresentTiming", "0", CVAR_RENDERER | CVAR_BOOL,', f"{context}: off by default")
-    create = function(device, "static bool VK_Device_CreateSwapchain( void )", context)
+    # VK_Device_CreateSwapchain retries once; each attempt is VK_Device_CreateSwapchainOnce,
+    # whose definition follows a forward declaration
+    once = "static bool VK_Device_CreateSwapchainOnce( void )"
+    definition = device.find(once + " {")
+    if definition < 0:
+        raise AssertionError(f"Missing {once!r} definition in {context}")
+    create = function(device[definition:], once, context)
     require_before(create, "VK_PresentTiming_Quiesce();", "vkCreateSwapchainKHR(", f"{context}: the waiter lets go before oldSwapchain retires")
     require_before(create, "vkCtx.swapchain = newSwapchain;", "VK_PresentTiming_Resume( newSwapchain );", f"{context}: it resumes on the new swapchain")
     destroy = function(device, "static void VK_Device_DestroySwapchainObjects( void )", context)
@@ -296,248 +296,9 @@ def check_present_timing(device: str | None = None) -> None:
     require(init, 'cmdSystem->AddCommand( "rendererPresentTiming", R_RendererVulkanPresentTiming_f,', f"{context}: the report command")
 
 
-def check_guard(source: str, signature: str, expected: str, context: str) -> str:
-    first = function(source, signature, context).strip().splitlines()[0].strip()
-    if first != expected:
-        raise AssertionError(f"{context}: {signature} must report itself before any work (first line {first!r})")
-    return first
-
-
-def check_tree(tree: str) -> dict[str, str]:
-    player_h = read(f"{tree}/Player.h")
-    player = read(f"{tree}/Player.cpp")
-    weapon = read(f"{tree}/Weapon.cpp")
-    weapon_h = read(f"{tree}/Weapon.h")
-    game_local = read(f"{tree}/Game_local.cpp")
-    game_local_h = read(f"{tree}/Game_local.h")
-    moveable = read(f"{tree}/client/ClientMoveable.cpp")
-    moveable_h = read(f"{tree}/client/ClientMoveable.h")
-    effect = read(f"{tree}/client/ClientEffect.cpp")
-    context = tree
-
-    require(game_local, "usercmdGen\t\t\t\t\t= import->usercmdGen;", f"{context} imports the generator")
-    require(game_local_h, "bool\t\t\t\t\tIsPresentationSceneActive( void ) const { return presentationClockSample >= 0.0f; }", f"{context} draw-scope query")
-    require(game_local_h, '#include "../framework/PresentationLook.h"', f"{context} shared look policy")
-
-    # ---- HF-03 late look ----
-    look = function(player, "void idPlayer::UpdatePresentationLook( void )", context)
-    require(look, "presentationLookActive = false;", f"{context} look resets every view build")
-    require(look, "gameLocal.IsPresentationSceneActive()", f"{context} look only inside a prepared draw")
-    require(look, "presentationLookCoupled", f"{context} look follows only a view that follows input")
-    require(look, "AllowsPresentationLook()", f"{context} look eligibility")
-    require(look, "usercmdGen->GetPresentationViewAngles( inputYaw, inputPitch )", f"{context} one input sample per draw")
-    require(look, "sample.appliedYaw = presentationCurCmdAngles.yaw;", f"{context} compares with the applied usercmd")
-    require(look, "opend3::ComputePresentationLook( sample )", f"{context} shared policy")
-    require(look, "pm_minviewpitch.GetFloat()", f"{context} same pitch clamp as UpdateViewAngles")
-    for pattern in (r"\bviewAngles\s*[.\[=]", r"\bdeltaViewAngles\s*[.\[=]", r"\busercmd\s*[.=]", r"\bfirstPersonView(Origin|Axis)\s*="):
-        reject_pattern(look, pattern, f"{context} late look never writes authoritative view state")
-
-    apply_view = function(player, "void idPlayer::ApplyPresentationLookToView( idVec3 &origin, idMat3 &axis ) const", context)
-    require(apply_view, "!presentationLookActive || !gameLocal.IsPresentationSceneActive()", f"{context} correction scoped to the draw")
-    require(apply_view, "physicsObj.GetGravityAxis()", f"{context} gravity-relative angles")
-    require(apply_view, "g_viewNodalX.GetFloat()", f"{context} neck pivot")
-    require(apply_view, "g_viewNodalZ.GetFloat()", f"{context} neck pivot")
-    attach = function(player, "void idPlayer::ApplyPresentationLookToEyeAttachment( const idVec3 &eyeOrigin, const idMat3 &eyeAxis, idVec3 &origin, idMat3 &axis ) const", context)
-    require(attach, "eyeAxis.Transpose()", f"{context} world-to-eye (see idlib mat3 product trap)")
-    require(attach, "ApplyPresentationLookToView( drawnEyeOrigin, drawnEyeAxis );", f"{context} attachment uses the drawn eye")
-
-    get_view = function(player, "void idPlayer::GetPresentationViewPos( idVec3 &origin, idMat3 &axis ) const", context)
-    require(get_view.rstrip().splitlines()[-1].strip(), "ApplyPresentationLookToView( origin, axis );", f"{context} look applied after interpolation")
-
-    render_view = function(player, "void idPlayer::CalculateRenderView( void )", context)
-    require_before(render_view, "UpdatePresentationViewState();", "UpdatePresentationLook();", f"{context} look uses this draw's samples")
-    require_before(render_view, "UpdatePresentationLook();", "GetPresentationViewPos( renderView->vieworg, renderView->viewaxis );", f"{context} look frozen before the camera")
-
-    update_state = function(player, "void idPlayer::UpdatePresentationViewState( void )", context)
-    require(update_state, "SHORT2ANGLE( usercmd.angles[0] )", f"{context} samples the applied usercmd")
-    require(update_state, "opend3::PresentationLookCoupled(", f"{context} coupling evidence")
-    require(update_state, "presentationPrevCmdAngles = presentationCurCmdAngles;", f"{context} look endpoints collapse with the camera")
-
-    allows = function(player, "bool idPlayer::AllowsPresentationLook( void ) const", context)
-    for token in ("gameLocal.GetLocalPlayer() != this", "health <= 0", "weaponWheelActive", "IsInVehicle()",
-                  "privateCameraView != NULL", "gameLocal.GetCamera() != NULL", "influenceActive >= INFLUENCE_LEVEL2",
-                  "centerView.IsDone( gameLocal.time )", "pm_thirdPerson.GetBool()", "pm_modelView.GetInteger() == 1",
-                  "gameLocal.GetDemoState() != DEMO_NONE", "gameLocal.IsTimeDemo()", "vrSystem->IsActive()"):
-        require(allows, token, f"{context} late-look eligibility")
-    if tree == "src/game":
-        require(allows, "viewSweepActive", f"{context} benchmark sweep owns the view")
-        require(allows, "g_stopTime.GetBool()", f"{context} stop-time captures stay deterministic")
-    else:
-        require(allows, "ArenaCampaignLocksPlayers()", f"{context} Arena freeze owns the view")
-        require(allows, "BUTTON_WEAPONWHEEL | BUTTON_QUICKCHAT", f"{context} radial selectors own the look input")
-
-    save = function(player, "void idPlayer::Save( idSaveGame *savefile ) const", context)
-    for field in ("presentationLook", "presentationPrevLookAngles", "presentationCurCmdAngles", "presentationAltView"):
-        reject(save, field, f"{context} presentation state stays out of saves")
-    for field in ("presentationLookCorrection;", "presentationLookCoupled;", "presentationAltViewDrawn;"):
-        require(player_h, field, f"{context} transient presentation members")
-
-    # Only the presentation functions may read the correction.
-    allowed = {"UpdatePresentationLook", "ApplyPresentationLookToView", "ResetPresentationViewState",
-               "GetPresentationLookDiagnostic"}
-    for match in re.finditer(r"presentationLookCorrection", player):
-        owner = re.findall(r"\n\w[^\n]*idPlayer::(\w+)\s*\(", player[:match.start()])
-        if not owner or owner[-1] not in allowed:
-            raise AssertionError(f"{context}: presentationLookCorrection used outside presentation functions ({owner[-1] if owner else '?'})")
-
-    viewmodel = function(weapon, "void rvWeapon::GetPresentationViewModelTransform( idVec3 &origin, idMat3 &axis ) const", context)
-    require(viewmodel, "owner->ApplyPresentationLookToEyeAttachment( playerViewOrigin, playerViewAxis, origin, axis );", f"{context} gun stays in front of a turned eye")
-    require(viewmodel, "owner->GetPresentationViewPos( playerOrigin, playerAxis );", f"{context} interpolated gun follows the turned eye")
-
-    # ---- HF-04 weapon view lights ----
-    effects = function(weapon, "void rvWeapon::UpdatePresentationEffects( void )", context)
-    require(effects, "lightHandles[ WPLIGHT_MUZZLEFLASH ] != -1", f"{context} only a live muzzle flash is re-placed")
-    require(effects, "lightHandles[ WPLIGHT_FLASHLIGHT ] != -1", f"{context} only a live flashlight is re-placed")
-    require(effects, "GetPresentationEye( eyeOrigin, eyeAxis );", f"{context} muzzle light from the drawn eye")
-    require(effects, "light.origin += presentationFlashlightBackoff;", f"{context} carried wall back-off")
-    require(effects, "owner->GetVRWeaponTransform( vrOrigin, vrAxis, true )", f"{context} VR hand keeps its placement")
-    for token in ("TracePoint", "FreeLight", "AddLightDef", "muzzleFlashEnd =", "MuzzleFlash (", "StartSound", "PlayEffect"):
-        reject(effects, token, f"{context} draw frames never trace, create, free or re-time weapon lights")
-    flashlight = function(weapon, "void rvWeapon::UpdateFlashlight ( void )", context)
-    require(flashlight, "presentationFlashlightBackoff = light.origin - jointOrigin;", f"{context} Think records the back-off")
-    require(weapon_h, "presentationFlashlightBackoff;", f"{context} transient back-off")
-    weapon_save = function(weapon, "void rvWeapon::Save ( idSaveGame *savefile ) const", context)
-    reject(weapon_save, "presentationFlashlightBackoff", f"{context} back-off stays out of saves")
-
-    # ---- HF-04 unbound client debris, brass and gibs ----
-    think = function(moveable, "void rvClientMoveable::Think ( void )", context)
-    require_before(think, "gameRenderWorld->UpdateEntityDef( entityDefHandle, &renderEntity );", "SamplePresentationPose();", f"{context} sample after the authoritative push")
-    sample = function(moveable, "void rvClientMoveable::SamplePresentationPose( void )", context)
-    for token in ("bindMaster", "g_presentationInterpolation.GetBool()", "presentationPoseTime == gameLocal.time",
-                  "common->GetUserCmdMsecFloat()", "gameLocal.GetMHz() == common->GetUserCmdHz()",
-                  "CLIENT_PRESENTATION_STEP_TOLERANCE", "presentationNode.AddToEnd( gameLocal.presentationClientEntities );",
-                  "presentationNode.Remove();"):
-        require(sample, token, f"{context} debris sampling")
-    draw = function(moveable, "void rvClientMoveable::UpdatePresentationPose( void )", context)
-    for token in ("renderEntity_t presentationRenderEntity = renderEntity;", "gameLocal.GetPresentationInterpolationFraction()",
-                  "gameLocal.InterpolatePresentationAxis(", "scale.GetCurrentValue( gameLocal.GetTime() )",
-                  "gameRenderWorld->UpdateEntityDef( entityDefHandle, &presentationRenderEntity );", "trailEffect->PresentAt( origin, axis );"):
-        require(draw, token, f"{context} debris draw")
-    for token in ("AddEntityDef", "RunPhysics", "StartSound", "PostEventMS", "SetOrigin", "worldOrigin ="):
-        reject(draw, token, f"{context} debris draw is presentation-only")
-    restore = function(moveable, "void rvClientMoveable::RestoreAuthoritativePresentationPose( void )", context)
-    require(restore, "gameRenderWorld->UpdateEntityDef( entityDefHandle, &renderEntity );", f"{context} authoritative handback")
-    moveable_save = function(moveable, "void rvClientMoveable::Save( idSaveGame *savefile ) const", context)
-    reject(moveable_save, "presentation", f"{context} debris presentation stays out of saves")
-    require(moveable_h, "int\t\t\t\t\t\tpresentationPoseTime;", f"{context} transient debris samples")
-    present_at = function(effect, "void rvClientEffect::PresentAt ( const idVec3 &origin, const idMat3 &axis )", context)
-    require(present_at, "gameRenderWorld->UpdateEffectDef( effectDefHandle, &renderEffect, gameLocal.time );", f"{context} trail keeps the authoritative effect clock")
-    require(present_at, "renderEffect.origin = authoritativeOrigin;", f"{context} trail origin restored")
-    require(present_at, "bindMaster", f"{context} bound effects keep their bind path")
-    for token in ("FreeEffectDef", "PostEventMS", "Stop", "AddEffectDef"):
-        reject(present_at, token, f"{context} trail lifetime stays in Think")
-
-    # ---- HF-04 active articulated figures (ragdolls) ----
-    anim = read(f"{tree}/anim/Anim_Blend.cpp")
-    anim_h = read(f"{tree}/anim/Anim.h")
-    create_frame = function(anim, "bool idAnimator::CreateFrame( int currentTime, bool force )", context)
-    require(create_frame, "if ( joints != presentationJoints ) {", f"{context} presentation evaluations never shift AF history")
-    require(create_frame, "this->numJoints * sizeof( presentationPrevAFJoints[0] )", f"{context} AF history sized by the member, not CreateFrame's local")
-    require_before(create_frame, "presentationPrevAFTime = authoritativeFrameTime;", "lastTransformTime = currentTime;", f"{context} history keeps the replaced pose")
-    reject(create_frame, "lastTransformTime >= 0 && lastTransformTime != currentTime", f"{context} ForceUpdate clears lastTransformTime every AF tic")
-    create_presentation = function(anim, "bool idAnimator::CreatePresentationFrame( int currentTime, idJointMat **jointsPtr )", context)
-    af_branch = create_presentation[create_presentation.find("if ( !canEvaluateAtPresentationTime ) {"):create_presentation.find("CreateFrame( currentTime, true );")]
-    for token in ("SIMDProcessor->BlendJoints( previousPose, currentPose, afLerp, blendIndex, numJoints );",
-                  "currentTime < authoritativeFrameTime", "presentationPrevAFTime >= 0"):
-        require(af_branch, token, f"{context} AF poses blend between authoritative samples")
-    for token in ("SetAFPoseJointMod", "FinishAFPose", "AFPoseJointMods[", "GetPhysics"):
-        reject(af_branch, token, f"{context} AF presentation never touches the physics pose")
-    require(anim_h, "presentationPrevAFJoints;\t// previous authoritative AF pose; draw-only, never serialized", f"{context} transient AF history")
-    reject(function(anim, "void idAnimator::Save( idSaveGame *savefile ) const", context), "presentationPrevAF", f"{context} AF history stays out of saves")
-    require(function(anim, "void idAnimator::FreeData( void )", context), "Mem_Free16( presentationPrevAFJoints );", f"{context} AF history freed with the model")
-
-    update_sweep = function(game_local, "void idGameLocal::UpdatePresentationEntityPoses( void )", context)
-    require(update_sweep, "presentationClientEntities.Next()", f"{context} debris drawn with the entity pass")
-    clear_sweep = function(game_local, "void idGameLocal::ClearPresentationEntityPoses( void )", context)
-    require(clear_sweep, "cent->RestoreAuthoritativePresentationPose();", f"{context} debris handed back with the entity pass")
-
-    # ---- HF-05 alternate views ----
-    alt = function(player, "void idPlayer::PresentAlternateView( int kind, const idEntity *source )", context)
-    for token in ("renderView->forceUpdate", "gameLocal.GetSpawnId( source )", "g_presentationInterpolation.GetBool()",
-                  "gameLocal.IsPresentationSceneActive()", "gameLocal.GetDemoState() != DEMO_NONE", "gameLocal.IsTimeDemo()",
-                  "common->GetUserCmdMsecFloat()", "gameLocal.GetMHz() == common->GetUserCmdHz()",
-                  "carrier->CanInterpolatePresentationPose()", "( followsBody && !AllowsPresentationInterpolation() )", "presentationAltViewDrawn = true;",
-                  "gameLocal.InterpolatePresentationAxis( presentationPrevAltAxis, presentationCurAltAxis, fraction )"):
-        require(alt, token, f"{context} alternate-view sampling")
-    for token in ("GetViewParms", "CallFrameCommands", "Think(", "TracePoint", "Stop("):
-        reject(alt, token, f"{context} alternate views never re-run camera or third-person work on a draw")
-    require_before(render_view, "if ( renderView->fov_y == 0 ) {", "PresentAlternateView( altViewKind, altViewSource );", f"{context} the complete view is sampled")
-    for kind in ("PRESENTATION_ALT_VIEW_PRIVATE_CAMERA", "PRESENTATION_ALT_VIEW_CAMERA", "PRESENTATION_ALT_VIEW_THIRD_PERSON",
-                 "PRESENTATION_ALT_VIEW_THIRD_PERSON_VEHICLE", "PRESENTATION_ALT_VIEW_DEATH"):
-        require(render_view, f"altViewKind = {kind};", f"{context} {kind} is sampled")
-    interpolated = function(player, "bool idPlayer::IsPresentationViewInterpolated( void ) const", context)
-    require_before(interpolated, "if ( presentationAltViewDrawn ) {", "if ( !CanInterpolatePresentationView() ) {", f"{context} interpolated alternate views admit the scene")
-
-    # ---- HF-06 gameplay never runs inside a prepared draw ----
-    note = function(game_local, "void idGameLocal::NotePresentationGameplay( const char *what )", context)
-    require(note.strip().splitlines()[0], "if ( presentationClockSample < 0.0f ) {", f"{context} guard counts only inside a prepared draw")
-    require(note, "presentationGameplayCount++;", f"{context} guard feeds g_presentationClockCapture")
-    for token in ("Error(", "assert(", "CancelEvents", "PostEvent"):
-        reject(note, token, f"{context} guard only reports")
-    record = function(game_local, "void idGameLocal::RecordPresentationClockSample( void )", context)
-    require_before(record, "sample.gameplay = presentationGameplayCount;", "presentationGameplayCount = 0;", f"{context} each sample reports its own breaches")
-    require_before(record, "sample.bse = presentationRendererEffectCount;", "presentationRendererEffectCount = 0;", f"{context} each sample reports its own BSE starts")
-    require(record, "gameplay=%d bse=%d", f"{context} capture prints both counts")
-    guarded = (
-        (read(f"{tree}/gamesys/Event.cpp"), "void idEvent::ServiceEvents( void )", 'gameLocal.NotePresentationGameplay( "idEvent::ServiceEvents" );'),
-        (read(f"{tree}/script/Script_Thread.cpp"), "bool idThread::Execute( void )", 'gameLocal.NotePresentationGameplay( "idThread::Execute" );'),
-        (read(f"{tree}/Entity.cpp"), "bool idEntity::RunPhysics( void )", 'gameLocal.NotePresentationGameplay( "idEntity::RunPhysics" );'),
-        (game_local, "rvClientEffect* idGameLocal::PlayEffect", "gameLocal.NotePresentationEffect();"),
-    )
-    guards = [check_guard(source, signature, first, context) for source, signature, first in guarded]
-    # BSE services effects inside RenderScene; a particle impact or nested
-    # segment starts its effect there once per particle or effect step. Only
-    # those are counted apart, and only inside the renderer's scene work.
-    effect = function(game_local, "void idGameLocal::NotePresentationEffect( void )", context)
-    require(effect.strip().splitlines()[0], "if ( presentationClockSample < 0.0f ) {", f"{context} effect guard only inside a prepared draw")
-    require_before(effect, "if ( presentationRendererDepth > 0 ) {", "presentationRendererEffectCount++;", f"{context} BSE starts counted apart")
-    require(effect.strip().splitlines()[-1].strip(), 'NotePresentationGameplay( "idGameLocal::PlayEffect" );', f"{context} any other effect start is gameplay")
-    require(game_local_h, "idPresentationRendererScope( void ) { gameLocal.presentationRendererDepth++; }", f"{context} renderer scope")
-    require(game_local_h, "~idPresentationRendererScope( void ) { gameLocal.presentationRendererDepth--; }", f"{context} renderer scope unwinds")
-    if tree == "src/game":
-        render = read(f"{tree}/Game_render.cpp")
-        for signature in ("static void openD3_RenderSceneDirect( const renderView_t *view, idRenderWorld *renderWorld, idCamera *portalSky, int renderFlags )",
-                          "static void openD3_RenderSceneWorld( const renderView_t *view, idRenderWorld *renderWorld, idCamera *portalSky, int renderFlags )"):
-            body = function(render, signature, context)
-            require_before(body, "idPresentationRendererScope rendererScope;", "RenderScene(", f"{context} scene work scoped")
-    else:
-        single = function(read(f"{tree}/PlayerView.cpp"), "void idPlayerView::SingleView( idUserInterface *hud, const renderView_t *view, int renderFlags )", context)
-        require_before(single, "idPresentationRendererScope rendererScope;", "RenderScene(", f"{context} scene work scoped")
-
-    return {
-        "look": normalized(look),
-        "apply_view": normalized(apply_view),
-        "attach": normalized(attach),
-        "get_view": normalized(get_view),
-        "viewmodel": normalized(viewmodel),
-        "effects": normalized(effects),
-        "eye": normalized(function(weapon, "void rvWeapon::GetPresentationEye( idVec3 &origin, idMat3 &axis ) const", context)),
-        "sample": normalized(sample),
-        "draw": normalized(draw),
-        "restore": normalized(restore),
-        "present_at": normalized(present_at),
-        "update_sweep": normalized(update_sweep),
-        "clear_sweep": normalized(clear_sweep),
-        "alt": normalized(alt),
-        "af_branch": normalized(af_branch),
-        "interpolated": normalized(interpolated),
-        "note": normalized(note),
-        "effect": normalized(effect),
-        "guards": " ".join(guards),
-    }
-
-
-def check_mode_independent(bodies: dict[str, str]) -> None:
-    for name, body in bodies.items():
-        match = MODE_GATE.search(body)
-        if match:
-            raise AssertionError(f"SP/MP presentation drift: {name} tests {match.group(0)}")
-
-
 def run() -> None:
     check_engine(read("src/framework/UsercmdGen.h"), read("src/framework/UsercmdGen.cpp"),
                  read("src/game/Game.h"), read("src/framework/Common.cpp"))
-    check_mode_independent(check_tree(GAME_TREE))
 
 
 def mutations() -> None:
@@ -569,41 +330,10 @@ def mutations() -> None:
         except AssertionError:
             continue
         raise AssertionError(f"mutation survived: {name}")
-    player = read("src/game/Player.cpp")
-    mutated = player.replace("\tpresentationLookActive = true;\n}", "\tpresentationLookActive = true;\n\tviewAngles.yaw += presentationLookCorrection.yaw;\n}", 1)
-    if mutated == player:
-        raise AssertionError("mutation did not apply: late look writes the view")
-    look = function(mutated, "void idPlayer::UpdatePresentationLook( void )", "mutation")
-    try:
-        reject_pattern(look, r"\bviewAngles\s*[.\[=]", "mutation")
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("mutation survived: late look writes the view")
-    gated = player.replace("\tpresentationLookActive = true;\n}",
-                           "\tif ( !gameLocal.isMultiplayer ) {\n\t\tpresentationLookActive = true;\n\t}\n}", 1)
-    if gated == player:
-        raise AssertionError("mutation did not apply: late look forks by mode")
-    try:
-        check_mode_independent({"look": normalized(function(gated, "void idPlayer::UpdatePresentationLook( void )", "mutation"))})
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("mutation survived: late look forks by mode")
-    event = read("src/game/gamesys/Event.cpp")
-    unguarded = event.replace('\tgameLocal.NotePresentationGameplay( "idEvent::ServiceEvents" );\n', "", 1)
-    if unguarded == event:
-        raise AssertionError("mutation did not apply: event dispatch loses its guard")
-    try:
-        check_guard(unguarded, "void idEvent::ServiceEvents( void )", 'gameLocal.NotePresentationGameplay( "idEvent::ServiceEvents" );', "mutation")
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError("mutation survived: event dispatch loses its guard")
     common = read("src/framework/Common.cpp")
     for name, mutated in {
         "minimized windows present uncapped": common.replace(
-            "opend3::PresentationCapForWindow( com_maxfps.GetInteger(), Common_IsGameWindowShown() )",
+            "opend3::PresentationCapForWindow( com_maxfps.GetInteger(), Common_IsGameWindowShown() || !com_hiddenWindowCap.GetBool() )",
             "opend3::PresentationCapForWindow( com_maxfps.GetInteger(), true )", 1),
         "the limiter spins a fixed slice": common.replace(
             "? opend3::LimiterSpinMsec( commonLimiterOversleep )", "? opend3::LegacyLimiterSpinMsec( frameMsec )", 1),
@@ -626,7 +356,7 @@ def mutations() -> None:
         pass
     else:
         raise AssertionError("mutation survived: the waiter keeps a retiring swapchain")
-    print("presentation_hf_contract mutations: 12 rejected")
+    print("presentation_hf_contract mutations: 9 rejected")
 
 
 def main() -> None:

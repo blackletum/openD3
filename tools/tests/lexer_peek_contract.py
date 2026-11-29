@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""Guard non-consuming lexer lookahead in both idlib source copies."""
+"""Guard non-consuming lexer lookahead in idlib (engine and in-tree game share it)."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(
-    os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)
-).resolve()
 
 
 def read_legacy_source(path: Path) -> str:
@@ -70,13 +66,14 @@ def validate_tree(root: Path, context: str) -> None:
 
 def main() -> None:
     validate_tree(ROOT, "engine idLexer")
-    validate_tree(GAME_LIBS_ROOT, "GameLibs idLexer")
 
-    bot_character = (GAME_LIBS_ROOT / "src/game/bots/BotCharacter.cpp").read_text(
-        encoding="utf-8"
+    # Upstream checked its bot-character parser (src/game/bots), which Doom 3's
+    # game does not have; the engine's light-grid parser is a consumer openD3 keeps.
+    light_grid = (ROOT / "src/renderer/RenderWorld_lightgrid.cpp").read_text(
+        encoding="utf-8", errors="replace"
     )
-    if 'lexer.PeekTokenString( "{" )' not in bot_character:
-        raise AssertionError("BotCharacter parser no longer exercises lexer lookahead")
+    if 'src->PeekTokenString( "{" )' not in light_grid:
+        raise AssertionError("light-grid parser no longer exercises lexer lookahead")
 
     validator = (ROOT / "tools/validation/opend3_validate.py").read_text(encoding="utf-8")
     if "lexer_peek_contract.py" not in validator:

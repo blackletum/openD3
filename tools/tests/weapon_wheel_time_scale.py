@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Regression checks for the weapon wheel's transient slow-motion channel."""
+"""Regression checks for the weapon wheel's transient slow-motion channel.
+
+openD3's wheel (src/game/WeaponWheel.cpp and src/d3xp/WeaponWheel.cpp,
+docs/dev/weapon-wheel.md) slows a single-player world through the engine's
+transient time scale, idCommon::SetGameTimeScale, never through the public
+timescale CVar, keeps multiplayer at full speed, and hands the world back at
+full speed whenever the wheel shuts down. The engine composes the scale with
+com_timescale and resets it whenever a game module loads or shuts down.
+"""
 
 from __future__ import annotations
 
@@ -43,10 +51,6 @@ def function_body(source: str, signature: str) -> str:
 
 def main() -> None:
     engine_header = read(ROOT / "src/framework/Common.h")
-    game_header = read(GAME_ROOT / "src/framework/Common.h")
-    if engine_header != game_header:
-        raise AssertionError("Engine and GameLib Common.h copies must remain identical")
-
     require(engine_header, "SetGameTimeScale(float scale)", "idCommon transient time-scale API")
     require(engine_header, "GetGameTimeScale(void) const", "idCommon transient time-scale API")
 
@@ -59,40 +63,37 @@ def main() -> None:
         "com_timescale.GetFloat() * openD3_gameTimeScale.load",
         "engine effective time-scale composition",
     )
+    # A module that is replaced or shut down mid-slowdown cannot leave the next one slowed.
+    for signature in ("void idCommonLocal::LoadGameDLL( void ) {", "void idCommonLocal::ShutdownGame( bool reloading ) {"):
+        require(function_body(common, signature), "SetGameTimeScale( 1.0f );", f"{signature} time-scale reset")
 
-    player = read(GAME_ROOT / "src/game/Player.cpp") + read(GAME_ROOT / "src/game/gamesys/WeaponWheel.inl")
-    if re.search(r"SetCVar(?:Float|String|Integer)\s*\(\s*\"timescale\"", player):
-        raise AssertionError("The weapon wheel must not write the public timescale CVar")
-    if "weaponWheelBaseTimescale" in player or "weaponWheelBaseTimescale" in read(
-        GAME_ROOT / "src/game/Player.h"
-    ):
-        raise AssertionError("The weapon wheel must not cache ownership of the public timescale CVar")
+    for tree in ("game", "d3xp"):
+        wheel = read(GAME_ROOT / f"src/{tree}/WeaponWheel.cpp")
+        player = read(GAME_ROOT / f"src/{tree}/Player.cpp")
+        context = f"src/{tree} weapon wheel"
+        for source, name in ((wheel, "WeaponWheel.cpp"), (player, "Player.cpp")):
+            if re.search(r"SetCVar(?:Float|String|Integer)\s*\(\s*\"timescale\"", source):
+                raise AssertionError(f"src/{tree}/{name}: the weapon wheel must not write the public timescale CVar")
 
-    effects = function_body(player, "void idPlayer::UpdateWeaponWheelEffects( void ) {")
-    require(effects, "common->SetGameTimeScale", "weapon-wheel transient time scale")
-    require(effects, "WeaponWheelLerp( 1.0f, WEAPON_WHEEL_TIMESCALE_SCALE, blend )", "wheel blend")
-    reset = function_body(player, "void idPlayer::ResetWeaponWheel( bool instantRestore ) {")
-    require(reset, "common->SetGameTimeScale( 1.0f );", "weapon-wheel transient reset")
-    handle_esc = function_body(player, "bool idPlayer::HandleESC( void ) {")
-    require(handle_esc, "ResetWeaponWheel( true );", "Escape transient reset")
+        apply = function_body(wheel, "void idWeaponWheel::ApplyTimeScale( float scale ) {")
+        require(apply, "common->SetGameTimeScale( scale );", f"{context} transient time scale")
+        if wheel.count("common->SetGameTimeScale") != 1:
+            raise AssertionError(f"{context}: every time-scale change must go through ApplyTimeScale")
 
-    adjust_speed = function_body(player, "void idPlayer::AdjustSpeed( void ) {")
-    require(
-        adjust_speed,
-        "!physicsObj.OnLadder() && ( usercmd.buttons & BUTTON_RUN )",
-        "single-player walk/run selection",
-    )
+        effects = function_body(wheel, "void idWeaponWheel::RequestViewEffects( void ) {")
+        multiplayer = effects[effects.index("if ( gameLocal.isMultiplayer ) {"):]
+        multiplayer = multiplayer[: multiplayer.index("return;")]
+        require(multiplayer, "ApplyTimeScale( 1.0f );", f"{context}: multiplayer never slows")
+        require(effects, "g_weaponWheelSlowMo.GetFloat()", f"{context}: single player slows to g_weaponWheelSlowMo")
+        if effects.index("if ( gameLocal.isMultiplayer ) {") > effects.index("g_weaponWheelSlowMo.GetFloat()"):
+            raise AssertionError(f"{context}: the multiplayer guard must come before the slowdown")
 
-    game_local = read(GAME_ROOT / "src/game/Game_local.cpp")
-    run_frame = function_body(game_local, "gameReturn_t idGameLocal::RunFrame(")
-    require(run_frame, "cvarSystem->GetCVarFloat( \"timescale\" ) * common->GetGameTimeScale()", "SP simulation scale")
+        shutdown = function_body(wheel, "void idWeaponWheel::Shutdown( void ) {")
+        require(shutdown, "ApplyTimeScale( 1.0f );", f"{context}: shutting the wheel down restores full speed")
+        require(function_body(player, "idPlayer::~idPlayer() {"), "weaponWheel.Shutdown();",
+                f"src/{tree} player teardown shuts the wheel down")
 
-    game_api = read(GAME_ROOT / "src/game/Game.h")
-    api_version = re.search(r"const int GAME_API_VERSION\s*=\s*(\d+);", game_api)
-    if api_version is None or int(api_version.group(1)) < 47:
-        raise AssertionError("The transient time-scale API requires game ABI 47 or newer")
-
-    print("single-player time-scale and walking CVar checks passed")
+    print("weapon wheel time-scale checks passed")
 
 
 if __name__ == "__main__":

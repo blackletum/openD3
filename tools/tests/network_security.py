@@ -1,30 +1,29 @@
 #!/usr/bin/env python3
-"""Focused source contracts for connection, rcon2, and private-CVar security."""
+"""Focused source contracts for connection, rcon2, and private-CVar security.
+
+These are the engine's contracts, which openD3 keeps whole from upstream. What
+upstream's version also pinned in its Quake 4 game library (snapshot readers of
+rvWeapon, rvPhysics_Particle and its own idPlayer, the 2.42 game snapshot
+layout, the moderation layer in src/game/mp, death, award, tourney and emote
+messages, the referee password's game declaration) is gone: openD3's game is
+Doom 3's, whose API (version 8) has a void ClientReadSnapshot and a one-argument
+ServerClientBegin. So are the checks of upstream's documents
+(docs/user/server-security.md) and of openQ4's GitHub workflows.
+"""
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(
-    os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)
-).resolve()
 
 
 def read(relative_path: str) -> str:
     path = ROOT / relative_path
     if not path.is_file():
         raise AssertionError(f"Required file not found: {path}")
-    return path.read_text(encoding="utf-8", errors="strict")
-
-
-def read_game(relative_path: str) -> str:
-    path = GAME_LIBS_ROOT / relative_path
-    if not path.is_file():
-        raise AssertionError(f"Required openD3-game file not found: {path}")
     return path.read_text(encoding="utf-8", errors="strict")
 
 
@@ -366,8 +365,11 @@ def validate_usercmd_packet_bounds() -> None:
     )
     require(teardown, "arenaCampaign.AbortMatch();", "malformed snapshot Arena rollback")
     require(teardown, "session->Stop();", "malformed snapshot map teardown")
-    post_game_decode = snapshot[snapshot.index("if ( !game->ClientReadSnapshot(") :]
-    if post_game_decode.count("AsyncClient_StopAfterMalformedSnapshot();") != 4:
+    # Doom 3's v8 ClientReadSnapshot returns nothing, so the game cannot report a
+    # malformed snapshot of its own; the engine's three later failures (the relay
+    # terminator, the relay count and a truncated relayed command) still tear down.
+    post_game_decode = snapshot[snapshot.index("game->ClientReadSnapshot(") :]
+    if post_game_decode.count("AsyncClient_StopAfterMalformedSnapshot();") != 3:
         raise AssertionError(
             "all post-game snapshot failures must tear down the session before the outer frame continues"
         )
@@ -399,30 +401,10 @@ def validate_usercmd_packet_bounds() -> None:
 def validate_snapshot_decode_bounds() -> None:
     engine_bitmsg = read("src/idlib/BitMsg.cpp")
     engine_bitmsg_header = read("src/idlib/BitMsg.h")
-    game_bitmsg = read_game("src/idlib/BitMsg.cpp")
-    game_bitmsg_header = read_game("src/idlib/BitMsg.h")
-    sp_network = read_game("src/game/Game_network.cpp")
-    mp_network = read_game("src/game/Game_network.cpp")
-    sp_player = read_game("src/game/Player.cpp")
-    mp_player = read_game("src/game/Player.cpp")
-    sp_multiplayer = read_game("src/game/MultiplayerGame.cpp")
-    mp_multiplayer = read_game("src/game/MultiplayerGame.cpp")
-    sp_projectile = read_game("src/game/Projectile.cpp")
-    mp_projectile = read_game("src/game/Projectile.cpp")
-    sp_particle = read_game("src/game/physics/Physics_Particle.cpp")
-    mp_particle = read_game("src/game/physics/Physics_Particle.cpp")
-    sp_player_physics = read_game("src/game/physics/Physics_Player.cpp")
-    mp_player_physics = read_game("src/game/physics/Physics_Player.cpp")
-    sp_entity = read_game("src/game/Entity.cpp")
-    mp_entity = read_game("src/game/Entity.cpp")
-    sp_weapon = read_game("src/game/Weapon.cpp")
-    mp_weapon = read_game("src/game/Weapon.cpp")
-    sp_af = read_game("src/game/physics/Physics_AF.cpp")
-    mp_af = read_game("src/game/physics/Physics_AF.cpp")
 
+    # The game trees build against the engine's idlib, so one copy is checked.
     for header, label in (
         (engine_bitmsg_header, "engine bit-message API"),
-        (game_bitmsg_header, "game bit-message API"),
     ):
         require(header, "IsReadOverflowed", label)
         require(header, "MarkReadOverflowed", label)
@@ -447,7 +429,6 @@ def validate_snapshot_decode_bounds() -> None:
 
     for source, label in (
         (engine_bitmsg, "engine bit-message implementation"),
-        (game_bitmsg, "game bit-message implementation"),
     ):
         read_bits = function_body(source, "int idBitMsg::ReadBits(", label)
         read_data = function_body(source, "int idBitMsg::ReadData(", label)
@@ -483,150 +464,12 @@ def validate_snapshot_decode_bounds() -> None:
                 f"{label} {reader_label} unavailable-base reuse rejection",
             )
 
-    queue = function_body(game_bitmsg, "void idMsgQueue::ReadFrom(", "game unreliable-message queue")
+    queue = function_body(engine_bitmsg, "void idMsgQueue::ReadFrom(", "game unreliable-message queue")
     require(queue, "encodedSize >= MAX_MSG_QUEUE_SIZE", "game unreliable-message queue bound")
     require(queue, "encodedSize > remaining", "game unreliable-message queue payload bound")
     require(queue, "invalid nested record size", "game unreliable-message nested record bound")
     require(queue, "msg.MarkReadOverflowed();", "game unreliable-message semantic failure propagation")
     require_before(queue, "encodedSize >= MAX_MSG_QUEUE_SIZE", "msg.ReadData( buffer", "queue bound before copy")
-
-    # One snapshot reader serves both modes (CORE-07). The campaign module's own
-    # copy, which never ran, also refused client MAX_CLIENTS; network play keeps
-    # that slot for the server demo's viewer.
-    for source, label, client_bound in (
-        (mp_network, "MP snapshot", "clientNum < 0 || clientNum > MAX_CLIENTS"),
-    ):
-        snapshot = function_body(source, "bool idGameLocal::ClientReadSnapshot(", label)
-        require_before(snapshot, client_bound, "entities[ clientNum ]", f"{label} client bound")
-        require(snapshot, "truncated unreliable-message queue", label)
-        require(snapshot, "deltaMsg.IsReadOverflowed()", label)
-        require(snapshot, "truncated entity state", label)
-        require(snapshot, "truncated PVS state", label)
-        require(snapshot, "truncated baseline state", label)
-
-    require(sp_player, "msg.ReadBits( -idMath::BitsForInteger( MAX_WEAPONS ) )", "ideal-weapon signed wire decode")
-
-    mp_snapshot = function_body(mp_network, "bool idGameLocal::ClientReadSnapshot(", "MP snapshot")
-    require_before(mp_snapshot, "clientEntity->IsType( idPlayer::GetClassType() )", "static_cast<idPlayer *>( clientEntity )", "MP local-player type check before cast")
-    repeater = function_body(mp_network, "void idGameLocal::ClientReadRepeaterSnapshot(", "MP repeater snapshot")
-    require(repeater, "if ( !ClientReadSnapshot(", "MP repeater malformed-snapshot propagation")
-    require(repeater, "common->Error( \"ClientReadRepeaterSnapshot: malformed snapshot %d\"", "MP repeater session abort")
-    require(repeater, "\n\t\treturn;", "MP repeater decl-validation return")
-    reject(repeater, "(void)ClientReadSnapshot", "MP repeater ignored decode result")
-
-    for source, label in ((sp_player, "SP player snapshot"), (mp_player, "MP player snapshot")):
-        player = function_body(source, "void idPlayer::ReadFromSnapshot(", label)
-        require_before(player, "decodedSpectator < 0 || decodedSpectator >= MAX_CLIENTS", "gameLocal.entities[ spectator ]", label)
-        require(player, "newIdealWeapon >= MAX_WEAPONS", label)
-        require(player, "msg.MarkReadOverflowed();", label)
-        require(player, "static_cast<unsigned int>( snapshotSequence )", f"{label} wrap-safe sequence delta")
-        require(player, "physicsObj.DecodeSnapshotState", label)
-        require(player, "DecodeBindSnapshotInfo", label)
-        require(player, "rvWeapon::DecodeSnapshotAmmo", label)
-        require(player, "if ( msg.IsReadOverflowed() ) {\n\t\treturn;\n\t}\n\n\tlastSnapshotSequence = snapshotSequence;", label)
-        require_before(player, "if ( msg.IsReadOverflowed() )", "lastSnapshotSequence = snapshotSequence;", label)
-        require_before(player, "if ( msg.IsReadOverflowed() )", "physicsObj.ApplySnapshotState", label)
-        require_before(player, "if ( msg.IsReadOverflowed() )", "ApplyBindSnapshotInfo", label)
-        require_before(player, "if ( msg.IsReadOverflowed() )", "weapon->ApplySnapshotAmmo", label)
-        reject(player, "physicsObj.ReadFromSnapshot( msg )", label)
-        reject(player, "ReadBindFromSnapshot( msg )", label)
-        reject(player, "health = msg.ReadShort()", label)
-
-    for source, label in (
-        (sp_multiplayer, "SP multiplayer state"),
-        (mp_multiplayer, "MP multiplayer state"),
-    ):
-        multiplayer = function_body(source, "void idMultiplayerGame::ReadFromSnapshot(", label)
-        require(multiplayer, "ingame[ MAX_CLIENTS / 8 ] = { 0 }", label)
-        require(multiplayer, "msg.IsReadOverflowed()", label)
-        # The decode half must depend on the in-game bitmap alone.  Gating it on
-        # gameLocal.entities[ i ] rejected well formed snapshots and disconnected
-        # the client: a slot is in-game on the server well before its entity has
-        # ever been inside this client's PVS, and the entity is destroyed again on
-        # a reliable DELETE_ENT that is not ordered against the snapshot clearing
-        # the bit.  The entity is checked in the apply half instead, which is the
-        # only place it is dereferenced.
-        require(multiplayer, "haveLocalPlayerEntity", label)
-        require(multiplayer, "hasTourneyState[ i ] && haveLocalPlayerEntity", label)
-        require_before(
-            multiplayer,
-            "decodedPlayerState[ i ].fragCount = msg.ReadBits(",
-            "haveLocalPlayerEntity",
-            label,
-        )
-        require(multiplayer, "newInstance >= MAX_INSTANCES", label)
-        require(multiplayer, "mpPlayerState_t decodedPlayerState[ MAX_CLIENTS ]", label)
-        require(multiplayer, "hasTourneyState[ MAX_CLIENTS ] = { false }", label)
-        require(multiplayer, "if ( msg.IsReadOverflowed() ) {\n\t\treturn;\n\t}\n\n\tisBuyingAllowedRightNow = decodedBuyingAllowed;", label)
-        require_before(multiplayer, "if ( msg.IsReadOverflowed() )", "playerState[ i ].ingame = decodedPlayerState", label)
-        require_before(multiplayer, "if ( msg.IsReadOverflowed() )", "ent->SetInstance( decodedInstance", label)
-
-    for source, label in (
-        (sp_player_physics, "SP player-physics snapshot"),
-        (mp_player_physics, "MP player-physics snapshot"),
-    ):
-        decode = function_body(source, "bool idPhysics_Player::DecodeSnapshotState(", label)
-        apply = function_body(source, "void idPhysics_Player::ApplySnapshotState(", label)
-        require(decode, "decoded = current;", label)
-        require(decode, "return !msg.IsReadOverflowed();", label)
-        require_before(apply, "current = decoded;", "clipModel->Link", label)
-
-    for source, label in (
-        (sp_entity, "SP bind snapshot"),
-        (mp_entity, "MP bind snapshot"),
-    ):
-        bind_reader = function_body(source, "void idEntity::ReadBindFromSnapshot(", label)
-        require_before(bind_reader, "msg.IsReadOverflowed()", "ApplyBindSnapshotInfo", label)
-
-    for source, label in (
-        (sp_weapon, "SP weapon snapshot"),
-        (mp_weapon, "MP weapon snapshot"),
-    ):
-        weapon_reader = function_body(source, "void rvWeapon::ReadFromSnapshot(", label)
-        require_before(weapon_reader, "msg.IsReadOverflowed()", "ApplySnapshotAmmo", label)
-
-    for source, label in (
-        (sp_particle, "SP particle-physics snapshot"),
-        (mp_particle, "MP particle-physics snapshot"),
-    ):
-        decode = function_body(source, "bool rvPhysics_Particle::DecodeSnapshotState(", label)
-        apply = function_body(source, "void rvPhysics_Particle::ApplySnapshotState(", label)
-        reader = function_body(source, "void rvPhysics_Particle::ReadFromSnapshot(", label)
-        require(decode, "decoded = current;", label)
-        require(decode, "return !msg.IsReadOverflowed();", label)
-        require_before(apply, "current = decoded;", "clipModel->Link", label)
-        require_before(reader, "DecodeSnapshotState", "ApplySnapshotState", label)
-
-    for source, label in (
-        (sp_projectile, "SP projectile snapshot"),
-        (mp_projectile, "MP projectile snapshot"),
-    ):
-        projectile = function_body(source, "void idProjectile::ReadFromSnapshot(", label)
-        require(projectile, "physicsObj.DecodeSnapshotState", label)
-        require(projectile, "newLaunchOrig", label)
-        require_before(projectile, "if ( msg.IsReadOverflowed() )", "physicsObj.ApplySnapshotState", label)
-        require_before(projectile, "if ( msg.IsReadOverflowed() )", "launchOrig = newLaunchOrig", label)
-        require_before(projectile, "if ( msg.IsReadOverflowed() )", "Create(", label)
-
-    mp_projectile_reader = function_body(
-        mp_projectile,
-        "void idProjectile::ReadFromSnapshot(",
-        "MP projectile snapshot",
-    )
-    require(mp_projectile, "msg.WriteBits( ownerNum, idMath::BitsForInteger(MAX_CLIENTS) );", "MP projectile owner wire slot")
-    require(mp_projectile_reader, "int ownerNum = MAX_CLIENTS;", "MP projectile owner sentinel")
-    require_before(mp_projectile_reader, "ownerNum >= 0", "gameLocal.entities[ ownerNum ]", "projectile owner bound")
-
-    for source, label in (
-        (sp_af, "SP articulated-figure snapshot"),
-        (mp_af, "MP articulated-figure snapshot"),
-    ):
-        af_reader = function_body(source, "void idPhysics_AF::ReadFromSnapshot(", label)
-        require(af_reader, "AFPState_t decodedCurrent = current;", label)
-        require(af_reader, "idList< AFBodyPState_t > decodedBodies;", label)
-        require(af_reader, "num != bodies.Num()", label)
-        require_before(af_reader, "if ( msg.IsReadOverflowed() )", "current = decodedCurrent;", label)
-        require_before(af_reader, "current = decodedCurrent;", "UpdateClipModels();", label)
 
 
 def validate_rcon2_flow() -> None:
@@ -853,7 +696,6 @@ def validate_private_cvar_handling() -> None:
 
 def validate_remote_dictionary_authority() -> None:
     engine_header = read("src/framework/CVarSystem.h")
-    game_header = read_game("src/framework/CVarSystem.h")
     cvars = read("src/framework/CVarSystem.cpp")
     policy = read("src/framework/RemoteCVarPolicy.h")
     native = read("tools/tests/native/CoreSafetyTest.cpp")
@@ -861,13 +703,9 @@ def validate_remote_dictionary_authority() -> None:
     server = read("src/framework/async/AsyncServer.cpp")
     demo = read("src/framework/async/MultiViewDemo.cpp")
     engine_bitmsg = read("src/idlib/BitMsg.cpp")
-    game_bitmsg = read_game("src/idlib/BitMsg.cpp")
-    sp_network = read_game("src/game/Game_network.cpp")
-    mp_network = read_game("src/game/Game_network.cpp")
 
     for header, label in (
         (engine_header, "engine CVar interface"),
-        (game_header, "game CVar interface"),
     ):
         require(header, "SetCVarsFromDictByFlags", label)
         require(header, "ABI rule: append new virtual methods here", label)
@@ -916,7 +754,6 @@ def validate_remote_dictionary_authority() -> None:
 
     for source, label in (
         (engine_bitmsg, "engine delta dictionary"),
-        (game_bitmsg, "game delta dictionary"),
     ):
         decoder = function_body(source, "bool idBitMsg::ReadDeltaDict(", label)
         require(decoder, "idDict\t\tdecoded;", f"{label} transaction scratch")
@@ -943,11 +780,6 @@ def validate_remote_dictionary_authority() -> None:
         reliable_server.index("case CLIENT_RELIABLE_MESSAGE_PRINT")
     ]
     require_before(server_clientinfo, "msg.IsReadOverflowed()", "SendUserInfoBroadcast", "client userinfo validation before broadcast")
-
-    for source, label in ((sp_network, "SP reliable server-info"), (mp_network, "MP reliable server-info")):
-        serverinfo = source[source.index("case GAME_RELIABLE_MESSAGE_SERVERINFO") :]
-        serverinfo = serverinfo[: serverinfo.index("case GAME_RELIABLE_MESSAGE_RESTART")]
-        require_before(serverinfo, "msg.IsReadOverflowed()", "SetServerInfo( info )", label)
 
     pure = function_body(server, "void idAsyncServer::ProcessReliablePure(", "reliable pure state recovery")
     require(pure, "outMsg.WriteByte( SERVER_RELIABLE_MESSAGE_RELOAD )", "reliable reload opcode")
@@ -1045,66 +877,8 @@ def validate_channel_and_message_abuse_bounds() -> None:
         "pure lock released when a connection attempt ends",
     )
 
-    # Client-side handlers bound what a server or a demo indexes with.
-    for tree in ("src/game",):
-        network = (ROOT / tree / "Game_network.cpp").read_text(encoding="latin-1")
-        death = network[network.index("case GAME_RELIABLE_MESSAGE_DEATH") :]
-        death = death[: death.index("mpGame.ReceiveDeathMessage(")]
-        reject(death, "static_cast<idPlayer*>(gameLocal.entities[ attackerEntityNumber ])", f"{tree} unchecked death attacker cast")
-        require(death, "attackerEntityNumber < MAX_CLIENTS", f"{tree} death attacker bound")
-        require(death, "victimEntityNumber < MAX_CLIENTS", f"{tree} death victim bound")
-        assert death.count("->IsType( idPlayer::GetClassType() )") == 2, f"{tree} death message type checks"
-
-        stats = (ROOT / tree / "mp/stats/StatManager.cpp").read_text(encoding="latin-1")
-        award = function_body(stats, "void rvStatManager::ReceiveInGameAward(", f"{tree} in-game award")
-        require_before(
-            award,
-            "award >= IGA_NUM_AWARDS || client < 0 || client >= MAX_CLIENTS",
-            "localInGameAwards[ award ]",
-            f"{tree} award bounds before use",
-        )
-
-        state = (ROOT / tree / "mp/GameState.cpp").read_text(encoding="latin-1")
-        history = state[state.rindex("case MSG_TOURNEY_HISTORY") :]
-        history = history[: history.index("case MSG_TOURNEY_TOURNEYCOUNT")]
-        require_before(history, "maxr > MAX_ROUNDS", "tourneyHistory[ i ][ j ]", f"{tree} tourney history rounds bound")
-        reject(history, "> MAX_ARENAS", f"{tree} tourney history bounded by the arena count")
-
-    # Emotes are validated, throttled and rebuilt before they are forwarded.
-    player = (ROOT / "src/game/Player.cpp").read_text(encoding="latin-1")
-    receive = function_body(player, "bool idPlayer::ServerReceiveEvent(", "player server events")
-    emote = receive[receive.index("case EVENT_EMOTE") :]
-    emote = emote[: emote.index("default:")]
-    require_before(emote, "newEmote > PE_TAUNT", "ServerSendInstanceEvent(", "emote validation before forwarding")
-    require_before(emote, "RELIABLE_FLOOD_EMOTE", "ServerSendInstanceEvent(", "emote throttle before forwarding")
-    require(emote, "ServerSendInstanceEvent( EVENT_EMOTE, &forwardMsg, false, entityNumber )", "emote forwards a rebuilt message")
-    reject(emote, "ServerSendInstanceEvent( EVENT_EMOTE, &msg,", "emote forwarding the sender's bytes")
-
 
 def validate_documentation_and_registration() -> None:
-    guide = read("docs/user/server-security.md")
-    setup = read("docs/user/server-setup.md")
-    for token in (
-        "not an encrypted transport",
-        "PBKDF2-throttled offline password guessing",
-        "24 or more characters",
-        "never launch with",
-        "net_serverAllowLegacyRcon 1",
-        "net_clientUseLegacyRcon 1",
-        "FIPS 180-4",
-        "RFC 2104",
-        "RFC 8018",
-    ):
-        require(guide, token, "rcon2 administrator guidance")
-    require(setup, "server-security.md", "server setup security-guide link")
-
-    for path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(path)
-        require(workflow, "tools/tests/network_security.py \\", f"{path} syntax-check registration")
-        require(workflow, "python tools/tests/network_security.py", f"{path} execution registration")
     require(read("tools/validation/opend3_validate.py"), '"network_security.py"', "local validation registration")
 
 
@@ -1154,7 +928,7 @@ def validate_session_lifecycle_and_flood_bounds() -> None:
     require_before(unreliable, "if ( client.gameBegun ) {", "client.clientState = SCS_INGAME;", "the game begins a client once")
     require_before(unreliable, "if ( client.clientState != SCS_INGAME ) {", "client.gameBegun = true;",
                    "a joiner dropped by the join burst is not begun")
-    require_before(unreliable, "client.gameBegun = true;", "game->ServerClientBegin( clientNum, false, NULL );", "begin is recorded")
+    require_before(unreliable, "client.gameBegun = true;", "game->ServerClientBegin( clientNum );", "begin is recorded")
     require(function_body(server, "void idAsyncServer::InitClient(", "client init"), "client.gameBegun = false;", "a connect clears the begin")
     pure = function_body(server, "void idAsyncServer::ProcessReliablePure(", "reliable pure")
     require_before(pure, "clients[ clientNum ].clientState == SCS_INGAME || clients[ clientNum ].gameBegun",
@@ -1225,38 +999,19 @@ def validate_session_lifecycle_and_flood_bounds() -> None:
             "lastPacketTime = clientTime > 0 ? clientTime : 1;", "the time-out arms with the connection")
     reject(client, ")[ 0 ]", "message box answers read without a NULL test")
     run_frame = function_body(client, "void idAsyncClient::RunFrame(", "client frame")
-    require_before(run_frame, "const bool lastReplayFrame = ( snapshotGameFrame + 1 >= gameFrame );", "game->ClientEndFrame();",
+    # Doom 3's v8 idGame has no ClientEndFrame; the frame ends after the replay.
+    require_before(run_frame, "const bool lastReplayFrame = ( snapshotGameFrame + 1 >= gameFrame );",
+                   "#if !defined( OPEND3 )\n\tgame->ClientEndFrame();",
                    "a snapshot read between tics is replayed before the frame is drawn")
     require_before(function_body(client, "bool idAsyncClient::SendVoiceMessage(", "client voice"),
                    "channel.SendMessage( clientPort, clientTime, msg )", "while ( channel.UnsentFragmentsLeft() ) {",
                    "voice never leaves a fragment behind")
 
-    for tree in ("src/game", "src/game"):
-        header = (GAME_LIBS_ROOT / tree / "Game_local.h").read_text(encoding="utf-8", errors="replace")
-        game = (GAME_LIBS_ROOT / tree / "Game_local.cpp").read_text(encoding="utf-8", errors="replace")
-        require(header, "return static_cast<int>( static_cast<unsigned int>( packedId ) >> GENTITYNUM_BITS );",
-                f"{tree}: spawn ids unpack unsigned")
-        reject(header, "( spawnId >> GENTITYNUM_BITS )", f"{tree}: signed spawn id shift")
-        reject(header, "( id >> GENTITYNUM_BITS )", f"{tree}: signed spawn id shift")
-        register = function_body(game, "void idGameLocal::RegisterEntity(", f"{tree}: register entity")
-        require(register, "spawnCount = MAX_GENTITIES;", f"{tree}: the spawn count wraps")
-        reject(register, "spawn count overflow", f"{tree}: fatal spawn count overflow")
-    entity = (GAME_LIBS_ROOT / "src/game/Entity.cpp").read_text(encoding="utf-8", errors="replace")
-    require(function_body(entity, "bool idEntity::ClientReceiveEvent(", "entity client events"),
-            "if ( time < gameLocal.clientSnapshotTime - 300 ) {", "sound events age against the server's clock")
-    network = (GAME_LIBS_ROOT / "src/game/Game_network.cpp").read_text(encoding="utf-8", errors="replace")
-    require(function_body(network, "void idGameLocal::ClientProcessEntityNetworkEventQueue(", "client event queue"),
-            "} else if ( ( ent = entPtr.GetEntity() ) == NULL ) {", "client events test the entity for NULL")
-    player = (GAME_LIBS_ROOT / "src/game/Player.cpp").read_text(encoding="utf-8", errors="replace")
-    require(player, "const bool feedbackHitch = stateHitch && ( snapshotAge <= 0 || snapshotAge > FEEDBACK_HITCH_MSEC );",
-            "one missed snapshot does not hide a death or a hit")
-    for gated in ("if ( !feedbackHitch ) {\n \t\t\tStartSound( \"snd_death\"", "if ( feedbackHitch ) {\n\t\t\tlastDmgTime = gameLocal.time;"):
-        require(player, gated, "death and hit feedback follow the feedback gap, not any gap")
-
 
 def validate_protocol_2_42() -> None:
-    """Network protocol 2.42 (15 November 2026): keyed channel packets, one fragment size,
-    the command-slack report, and the game's snapshot layout with its 2.41 demo reader."""
+    """Network protocol 2.42 (15 November 2026): keyed channel packets, one fragment size and
+    the command-slack report. Upstream's game snapshot layout of 2.42 is its Quake 4 game's;
+    Doom 3's game keeps its own."""
     header = read("src/framework/async/AsyncNetwork.h")
     channel = read("src/framework/async/MsgChannel.cpp")
     server = read("src/framework/async/AsyncServer.cpp")
@@ -1298,45 +1053,6 @@ def validate_protocol_2_42() -> None:
                    "msg.WriteShort( client.commandSlack );", "the snapshot header reports the command slack")
     require(function_body(client, "void idAsyncClient::ProcessUnreliableServerMessage(", "server unreliable messages"),
             "if ( msg.GetRemainingReadBits() < 32 + 32 + 32 + 8 + 16 + 16 ) {", "the client expects the longer snapshot header")
-
-    game_header = (GAME_LIBS_ROOT / "src/game/Game_local.h").read_text(encoding="utf-8", errors="replace")
-    network = (GAME_LIBS_ROOT / "src/game/Game_network.cpp").read_text(encoding="utf-8", errors="replace")
-    player = (GAME_LIBS_ROOT / "src/game/Player.cpp").read_text(encoding="utf-8", errors="replace")
-    physics = (GAME_LIBS_ROOT / "src/game/physics/Physics_Player.cpp").read_text(encoding="utf-8", errors="replace")
-    projectile = (GAME_LIBS_ROOT / "src/game/Projectile.cpp").read_text(encoding="utf-8", errors="replace")
-    require(game_header, "const int GAME_SNAPSHOT_PROTOCOL\t\t\t= 42;", "the game's snapshot layout number")
-    require(game_header, "( serverDemo && demo_protocol == GAME_SNAPSHOT_PROTOCOL_LEGACY ) || demo_protocol == GAME_SNAPSHOT_PROTOCOL_RETAIL",
-            "the older layout is read only from a demo recorded with it")
-    require(function_body(network, "bool idGameLocal::IsDemoProtocolCompatible(", "demo protocol"),
-            "( minor_ref == GAME_SNAPSHOT_PROTOCOL && minor == GAME_SNAPSHOT_PROTOCOL_LEGACY )", "2.41 demos stay playable")
-    write = function_body(player, "void idPlayer::WritePlayerStateToSnapshot(", "player state write")
-    read_state = function_body(player, "void idPlayer::ReadPlayerStateFromSnapshot(", "player state read")
-    require(write, "msg.WriteBits( hitFeedbackCount & HIT_FEEDBACK_COUNT_MASK, HIT_FEEDBACK_COUNT_BITS );", "the hit confirm is a count")
-    reject(write, "lastHitFrame > lastSnapshotFrame", "the one-snapshot hit flag")
-    require_before(write, "msg.WriteBits( lastHitArmor, 1 );", "msg.WriteDeltaFloat( 0.0f, exactVelocity[0] );",
-                   "the owner's exact velocity follows the hit state")
-    require_before(read_state, "if ( gameLocal.LegacySnapshotFormat() ) {", "const int hitCount = msg.ReadBits( HIT_FEEDBACK_COUNT_BITS );",
-                   "the reader keeps the 2.41 layout for demos")
-    require(read_state, "hitCount != netHitFeedbackCount", "a moved count sounds the hit")
-    require(read_state, "physicsObj.SetLinearVelocity( exactVelocity );", "the owner predicts from the exact velocity")
-    physics_write = function_body(physics, "void idPhysics_Player::WriteToSnapshot(", "player physics write")
-    physics_read = function_body(physics, "bool idPhysics_Player::DecodeSnapshotState(", "player physics read")
-    if physics_write.count("PLAYER_VELOCITY_EXPONENT_BITS, PLAYER_VELOCITY_MANTISSA_BITS") != 3:
-        raise AssertionError("every velocity component is written in 16 bits")
-    if physics_read.count("PLAYER_VELOCITY_EXPONENT_BITS, PLAYER_VELOCITY_MANTISSA_BITS") != 3:
-        raise AssertionError("every velocity component is read in 16 bits")
-    require_before(physics_read, "if ( gameLocal.LegacySnapshotFormat() ) {", "PLAYER_VELOCITY_EXPONENT_BITS",
-                   "the velocity reader keeps the 2.41 layout for demos")
-    projectile_write = function_body(projectile, "void idProjectile::WriteToSnapshot(", "projectile write")
-    projectile_read = function_body(projectile, "void idProjectile::ReadFromSnapshot(", "projectile read")
-    reject(projectile_write, "msg.WriteDir( launchDir, 24 )", "the 24-bit launch direction")
-    if projectile_write.count("* 32767.0f ) ) );") != 3:
-        raise AssertionError("the launch direction is written in 16 bits a component")
-    require_before(projectile_read, "newLaunchDir = msg.ReadDir( 24 );", "newLaunchDir[ 0 ] = msg.ReadShort() * ( 1.0f / 32767.0f );",
-                   "the direction reader keeps the 2.41 layout for demos")
-    require(network, "msg.WriteBits( tagRandom.RandomInt() & SNAPSHOT_ENTITY_TAG_MASK, SNAPSHOT_ENTITY_TAG_BITS );", "entity tags are one byte")
-    require(network, "LegacySnapshotFormat() ? ( msg.ReadLong() != entityTag ) :", "the tag reader keeps the 2.41 layout for demos")
-    reject(network, "tagRandom.SetSeed( random.RandomInt() );", "snapshot tags drawn from the gameplay random stream")
 
 
 def validate_mp_audit_round_2026_11_17() -> None:
@@ -1388,9 +1104,6 @@ def validate_mp_audit_round_2026_11_17() -> None:
     publish = function_body(session, "void Session_PublishSI_f(", "Session_PublishSI_f")
     require(publish, "CVAR_SERVERINFO", "publishSI publishes server info cvars only")
     reject(publish, "MoveCVarsToDict", "publishSI does not rescan every server info cvar")
-    mapdb = read("src/game/mp/MapDatabaseHost.cpp")
-    require(mapdb, "publishSI si_nextMap si_mapPick", "map database publishes named keys")
-    reject(mapdb, '"rescanSI\\n"', "map database no longer rescans")
 
     # MVD snapshots on the frames' real times
     capture = function_body(mvd, "void idMultiViewDemo::CaptureServerFrame(", "CaptureServerFrame")
@@ -1414,12 +1127,11 @@ def validate_password_cvars_private() -> None:
         require(lines[0], "CVAR_SYSTEM | CVAR_NOCHEAT | CVAR_PRIVATE | CVAR_CASE_SENSITIVE", f"{name} engine declaration")
         for flag in ("CVAR_ARCHIVE", "CVAR_SERVERINFO", "CVAR_USERINFO", "CVAR_NETWORKSYNC"):
             reject(lines[0], flag, f"{name} engine declaration")
-    game = [line for line in read_game("src/game/gamesys/SysCvar.cpp").splitlines() if line.startswith("idCVar g_refPassword(")]
-    if len(game) != 1:
-        raise AssertionError("the multiplayer module declares g_refPassword once")
-    require(game[0], '"",\t\t\t\t\tCVAR_GAME | CVAR_PRIVATE | CVAR_CASE_SENSITIVE,', "g_refPassword game declaration")
-    reject(game[0], "CVAR_ARCHIVE", "g_refPassword game declaration")
-    reject(read_game("src/game/gamesys/SysCvar.cpp"), "AdminPassword", "the admin passwords are the engine's cvars")
+    # Doom 3's game has no referee: neither tree declares any of the three.
+    for tree in ("src/game", "src/d3xp"):
+        game_cvars = read(f"{tree}/gamesys/SysCvar.cpp")
+        reject(game_cvars, '"g_refPassword"', f"{tree}: the referee password is the engine's cvar")
+        reject(game_cvars, "AdminPassword", f"{tree}: the admin passwords are the engine's cvars")
     common = read("src/framework/Common.cpp")
     require_before(common, "\t\tInitGame();", "Printf( \"Command line (parsed):\\n\" );", "the command line is echoed after the game is up")
     require_before(common, "if ( cvarSystem->CommandContainsPrivateCVar( lineText ) ) {",
@@ -1427,42 +1139,9 @@ def validate_password_cvars_private() -> None:
 
 
 def validate_server_moderation() -> None:
-    """MP-18 (22 November 2026): bans by address, the per-address connection limit, the chat
-    flood window, the name policy and the admin log. tools/tests/mp_moderation.py runs the
-    engine-free core and pins each console command."""
-    core = read_game("src/game/mp/Moderation.h")
-    for cap in (
-        "static const int MP_MOD_MAX_BANS = 512;",
-        "static const int MP_MOD_MAX_MUTES = 64;",
-        "static const int MP_MOD_MIN_PREFIX_V4 = 8;",
-        "static const int MP_MOD_MIN_PREFIX_V6 = 16;",
-        "static const int MP_MOD_NAME_VISIBLE_MAX = 32;",
-        "static const int MP_MOD_FLOOD_MAX_MESSAGES = 16;",
-        "static const int MP_MOD_LINE_BYTES = 512;",
-        "static const int MP_MOD_LOG_LINE_BYTES = 1024;",
-        "static const mpModTime_t MP_MOD_MAX_DURATION_SECONDS = 10LL * 365 * 24 * 3600;",
-    ):
-        require(core, cap, "moderation caps")
-    add = function_body(core, "inline int MPModBanAdd(", "ban list add")
-    require_before(add, "if ( !MPModRangeIsAllowed( address, prefixBits ) ) {", "index = list.count++;",
-                   "a range too wide to be a ban is refused before it is stored")
-    require_before(add, "if ( list.count >= MP_MOD_MAX_BANS ) {\n\t\t\treturn -1;", "index = list.count++;", "a full ban list refuses")
-    require(function_body(core, "inline int MPModBanFind(", "ban list find"), "!MPModBanExpired( ban, now )", "an expired ban matches nobody")
-    parse = function_body(core, "inline bool MPModParseAddress(", "address parser")
-    require(parse, "if ( length <= 0 || length >= 128 ) {", "address text is bounded before it is read")
-    require(parse, "static const unsigned char mapped[ 12 ]", "an IPv4-mapped address is its IPv4 address")
-    require(function_body(core, "inline void MPModCopyText(", "stored text"),
-            "if ( bytes == 0 || value < 0x20 || value == 0x7f || ( value >= 0x80 && value <= 0x9f ) ) {",
-            "control characters and bytes that are not UTF-8 never reach the ban list or its file")
-    log_value = function_body(core, "inline void MPModLogValue(", "admin log value")
-    require(log_value, "} else if ( code == '\"' || code == '\\\\' ) {", "player text is escaped in the admin log")
-    require(log_value, "ufffd", "a byte that is not UTF-8 is written as U+FFFD, so a log line is always valid")
-    require(core, "inline int MPModEscapeLength( const char *s ) {", "names are read with the engine's own escape lengths")
-    require(core, "static const int MP_MOD_PLAYER_PREFIX_V6 = 64;", "a player over IPv6 is their /64")
-    loader = read_game("src/game/mp/ModerationFile.h")
-    require(loader, "static const int MP_MOD_BANLIST_MAX_BYTES = 512 * 1024;", "ban file size cap")
-    require(loader, "static const int MP_MOD_BANLIST_MAX_KEPT_LINES = 256;", "ban file kept-line cap")
-
+    """MP-18 (22 November 2026), the engine's part: the per-address connection limit and the
+    last drop's reason. Upstream's bans, chat flood window, name policy and admin log live in
+    its Quake 4 game library (src/game/mp/Moderation.h), which openD3 does not have."""
     server = read("src/framework/async/AsyncServer.cpp")
     connect = function_body(server, "void idAsyncServer::ProcessConnectMessage(", "connect")
     require_before(connect, "ValidateChallenge( from, challenge, clientId )", "idAsyncNetwork::serverMaxClientsPerAddress.GetInteger()",
@@ -1472,48 +1151,9 @@ def validate_server_moderation() -> None:
     require(read("src/framework/async/AsyncNetwork.cpp"),
             'idAsyncNetwork::serverMaxClientsPerAddress( "net_serverMaxClientsPerAddress", "0",', "the per-address limit is off by default")
 
-    network = read_game("src/game/Game_network.cpp")
-    for signature in ("allowReply_t idGameLocal::ServerAllowClient(", "allowReply_t idGameLocal::RepeaterAllowClient("):
-        require_before(function_body(network, signature, signature), "if ( ModerationRefuseBanned( IP ) ) {", "si_pure",
-                       "a banned address is refused first")
-    reject(network, "IsGuidBanned", "a ban keyed to the GUID no client sends")
-    reliable = function_body(network, "void idGameLocal::ServerProcessReliableMessage(", "client reliable messages")
-    if reliable.count("if ( !ModerationAllowChat( clientNum, true ) ) {") != 2:
-        raise AssertionError("chat and voice-menu lines both answer to the mute and the flood window")
-    require_before(reliable, "RELIABLE_FLOOD_CHAT_DELAY ) ) {", "if ( !ModerationAllowChat( clientNum, true ) ) {",
-                   "the per-line delay still runs ahead of the flood window")
-    cvars = read_game("src/game/gamesys/SysCvar.cpp")
-    for declaration in (
-        'idCVar g_chatFloodMessages(\t\t"g_chatFloodMessages",\t\t"4",',
-        'idCVar g_chatFloodSeconds(\t\t\t"g_chatFloodSeconds",\t\t"4",',
-        'idCVar g_chatFloodWait(\t\t\t\t"g_chatFloodWait",\t\t\t"10",',
-        'idCVar g_adminLog(\t\t\t\t\t"g_adminLog",\t\t\t\t"1",',
-        'idCVar g_reservedNames(\t\t\t\t"g_reservedNames",\t\t\t"admin;console;referee",',
-    ):
-        require(cvars, declaration, "moderation defaults")
-    names = function_body(read_game("src/game/Game_local.cpp"), "const idDict* idGameLocal::SetUserInfo(", "user info")
-    require_before(names, "MPModCleanName(", "MPModNameIsNumeric(", "the name policy runs on every server-side name")
-    require(names, "MP_MOD_NAME_VISIBLE_MAX", "names are bounded")
-
-    # The mute vote, graceful shutdown and the engine's kick in the admin log.
     require(read("src/framework/async/AsyncNetwork.cpp"),
             'idAsyncNetwork::serverLastDrop( "net_serverLastDrop", "", CVAR_SYSTEM | CVAR_NOCHEAT | CVAR_ROM,',
             "only the engine writes the last drop's reason")
-    vote = function_body(read_game("src/game/MultiplayerGame.cpp"), "void idMultiplayerGame::ServerCallPackedVote(", "packed vote")
-    require_before(vote, "if ( ( wireFieldFlags & VOTEFLAG_MUTE ) != 0 && ( wireFieldFlags & VOTEFLAG_KICK ) == 0 ) {",
-                   "voteData.m_kick = msg.ReadByte();", "a mute vote must name its player in the kick field")
-    shutdown = function_body(network, "void idGameLocal::Shutdown_f(", "serverShutdown")
-    require_before(shutdown, 'if ( !ModerationServerCommand( "serverShutdown" ) ) {', "gameLocal.ScheduleServerShutdown(",
-                   "only the server can schedule its shutdown")
-
-    guide = read("docs/user/server-security.md")
-    for token in ("banlist.txt", "logs/admin.ndjson", "net_serverMaxClientsPerAddress", "A ban follows the address, not the person"):
-        require(guide, token, "moderation administrator guidance")
-    for path in (".github/workflows/commit-validation.yml", ".github/workflows/push-verification.yml"):
-        workflow = read(path)
-        require(workflow, "tools/tests/mp_moderation.py \\", f"{path} syntax-check registration")
-        require(workflow, "python tools/tests/mp_moderation.py", f"{path} execution registration")
-    require(read("tools/validation/opend3_validate.py"), '"mp_moderation.py"', "local validation registration")
 
 
 def main() -> None:

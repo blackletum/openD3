@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static contract for native Linux dedicated-server smoke coverage."""
+"""Static contract for the Linux dedicated server's engine and build split."""
 
 from pathlib import Path
 
@@ -28,10 +28,11 @@ def require_count(haystack: str, needle: str, expected: int, context: str) -> No
 
 
 def main() -> None:
-    runner = read("tools/tests/linux_dedicated_server_smoke.py")
-    commit = read(".github/workflows/commit-validation.yml")
-    push = read(".github/workflows/push-verification.yml")
-    release_completion = read("docs/dev/release-completion.md")
+    # Upstream also checked its asset-free smoke runner, the GitHub workflows
+    # that ran it and its release-completion note. The runner needs upstream's
+    # g_allowAssetlessStartup game cvar, which Doom 3's game does not have, and
+    # openD3 has neither the workflows (roadmap QA-01) nor the note. What is
+    # left is the engine and build side of the Linux dedicated server.
     session = read("src/framework/Session.cpp")
     renderer = read("src/renderer/RenderSystem_init.cpp")
     meson = read("meson.build")
@@ -41,42 +42,8 @@ def main() -> None:
     openal_stub = read("src/sys/stub/stub_openal.cpp")
     glew_meson = read("subprojects/glew/meson.build")
     validator = read("tools/validation/opend3_validate.py")
+    release_verifier = read("tools/build/verify_linux_release_artifacts.py")
 
-    for token in (
-        'prey_base / "pak000.pk4"',
-        "zipfile.ZipFile",
-        '"fs_validateOfficialPaks", "0"',
-        '"g_allowAssetlessStartup", "1"',
-        '"si_gameType", "deathmatch"',
-        '"s_noSound", "1"',
-        '"net_serverDedicated", "1"',
-        'IPV4_SELF_TEST_MARKER = "IPv4 network self-test: passed"',
-        'CANONICAL_GAMETYPE_MARKER = \'"si_gameType" is:"DM"\'',
-        "IPV4_SELF_TEST_MARKER,",
-        "CANONICAL_GAMETYPE_MARKER,",
-        '"+netIPv4SelfTest"',
-        '"+si_gameType"',
-        '"IPv4 network self-test: FAILED"',
-        '"+wait", "1"',
-        '"Selected game module: logical=\'game\'"',
-        '"game initialized."',
-        '"--- Common Initialization Complete ---"',
-        '"Type \'help\' for dedicated server info."',
-        '"--------------- Game Shutdown ---------------"',
-        '"ERROR:"',
-        "subprocess.TimeoutExpired",
-    ):
-        require(runner, token, "Linux dedicated-server smoke runner")
-    command = runner[runner.index("    command = [") : runner.index("\n    ]", runner.index("    command = ["))]
-    if not (
-        command.index('"si_gameType", "dm"')
-        < command.index('"+netIPv4SelfTest"')
-        < command.index('"+si_gameType"')
-        < command.index('"+echo", READY_MARKER')
-    ):
-        raise AssertionError("Linux dedicated smoke must test IPv4 and canonical DM before its ready marker")
-    reject(runner, "Program Files", "asset-free Linux dedicated-server smoke runner")
-    reject(runner, "steamapps", "asset-free Linux dedicated-server smoke runner")
     require(
         session,
         '#ifdef ID_DEDICATED\n\tcommon->Printf( "Dedicated server: skipping client GUI preload.\\n" );\n#else',
@@ -206,24 +173,6 @@ def main() -> None:
         release_verifier,
         "[(dedicated[0], arch), (game_modules[0], arch)]",
         "extracted Linux release dedicated and MP module dependency validation",
-    )
-
-    require_count(commit, "python tools/tests/linux_dedicated_server_smoke.py", 2, "commit validation native x64/ARM64 smoke wiring")
-    require(commit, "commit-linux-arm64-dedicated-smoke", "commit validation ARM64 smoke artifact")
-    require(commit, "commit-linux-x64-dedicated-smoke", "commit validation x64 smoke artifact")
-    require(commit, "python tools/tests/linux_dedicated_server_smoke_contract.py", "commit validation static contract")
-    require(commit, "tools/tests/linux_dedicated_server_smoke.py", "commit validation smoke syntax check")
-
-    require_count(push, "python tools/tests/linux_dedicated_server_smoke.py", 1, "push validation Linux matrix smoke wiring")
-    require(push, "if: startsWith(matrix.os, 'ubuntu-')", "push validation Linux-only smoke gate")
-    require(push, "push-${{ matrix.artifact_name }}-dedicated-smoke", "push validation smoke artifact")
-    require(push, "python tools/tests/linux_dedicated_server_smoke_contract.py", "push validation static contract")
-    require(push, "tools/tests/linux_dedicated_server_smoke.py", "push validation smoke syntax check")
-
-    require(
-        release_completion,
-        "Active validation builds the unified game-module layout on Windows x64 and Linux x64",
-        "release completion notes",
     )
 
     print("linux_dedicated_server_smoke_contract: ok")

@@ -85,17 +85,9 @@ def validate_sound_emitter_ownership() -> None:
     for needle in ("FreeSoundEmitter", "StopSound"):
         forbid(destroy, needle, "rvBSE::Destroy",
                "the client effect owns the reference emitter and keeps it across effect restarts")
-
-    for tree in ("game",):
-        source = read("src", tree, "client", "ClientEffect.cpp")
-        context = f"src/{tree}/client/ClientEffect.cpp"
-        dtor = body_of(source, "rvClientEffect::~rvClientEffect( void ) {", context)
-        require(dtor, "soundSystem->FreeSoundEmitter( SOUNDWORLD_GAME, renderEffect.referenceSoundHandle, true );",
-                f"{context} rvClientEffect::~rvClientEffect")
-        restore = body_of(source, "void rvClientEffect::Restore( idRestoreGame *savefile ) {", context)
-        forbid(restore, "referenceSoundHandle = -1", f"{context} rvClientEffect::Restore",
-               "the sound world restores emitters at their saved indices; dropping the handle "
-               "orphans the restored emitter and doubles looping effect sounds after every load")
+    # The owner side (rvClientEffect's destructor and Restore) lived in upstream's
+    # SDK-licensed game (src/game/client/ClientEffect.cpp). openD3's Doom 3 game has
+    # no client effects, so only the engine half of the ownership rule is pinned here.
 
 
 def validate_sound_segment_diversity() -> None:

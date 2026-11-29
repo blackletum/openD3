@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Pin openD3's port of retail Quake 4's per-area EAX reverb (docs/dev/retail-audio-reverb.md).
+"""Pin openD3's port of retail Quake 4's per-area EAX reverb.
 
-The numeric behaviour is exercised by tools/tests/native/SoundReverbCoreTest.cpp; this check keeps
+Doom 3 reads the same per-map efxs/*.efx tables (31 in the base game, 20 in
+Resurrection of Evil; roadmap MENU-05). Upstream's write-up of the port
+(docs/dev/retail-audio-reverb.md) was not kept with openQ4's documentation, so
+only the source is pinned. The numeric behaviour is exercised by tools/tests/native/SoundReverbCoreTest.cpp; this check keeps
 the retail constants, file names, messages, cvars and the engine wiring from drifting.
 """
 from pathlib import Path
@@ -49,7 +52,6 @@ def main() -> int:
     settings = read("src/sound/SoundSettings.cpp")
     session = read("src/framework/Session.cpp")
     meson = read("meson.build")
-    doc = read("docs/dev/retail-audio-reverb.md")
 
     # Quake4.exe 1.4.2 source and slot constants
     for token in (
@@ -162,11 +164,9 @@ def main() -> int:
             "portable recovery must inventory the area reverb resources", failures)
     require("SoundReverbCore.h" in local, "snd_local.h must include the shared core", failures)
 
-    # tests and documentation
+    # tests
     require("tools/tests/native/SoundReverbCoreTest.cpp" in meson and "'opend3-sound-reverb-core'" in meson,
             "the native core test must stay registered", failures)
-    for token in ("0x101742d0", "0x10173780", "0x1016e6a9", "efx-presets.h", "s_useEAXOcclusion", "s_muteEAXReverb"):
-        require(token in doc, f"docs/dev/retail-audio-reverb.md lost: {token}", failures)
 
     if failures:
         for failure in failures:

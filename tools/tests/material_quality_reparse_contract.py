@@ -147,7 +147,8 @@ def main() -> None:
     session = read("src/framework/Session.cpp")
     can = body(session, "bool idSessionLocal::CanSaveForRendererRestart( void ) const {")
     for term in ("!mapSpawned", "insideExecuteMapChange", "loadingSaveGame", "IsDemoPlaybackActive()", "com_editorActive",
-                 "idAsyncNetwork::IsActive()", "game->InCinematic()", "objectiveFailed", '"health"'):
+                 # Doom 3's idGame has no InCinematic; openD3 asks through Doom3GameCompat.h
+                 "idAsyncNetwork::IsActive()", "Doom3Game_InCinematic()", "objectiveFailed", '"health"'):
         require(term in can, f"the restart must not be offered without checking {term}")
     save = body(session, "bool idSessionLocal::SaveForRendererRestart( void ) {")
     require("SaveGame( SESSION_RENDERER_RESTART_SAVE, ST_AUTO ) && FinishPendingSave( true )" in save,

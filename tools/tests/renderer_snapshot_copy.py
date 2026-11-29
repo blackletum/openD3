@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Execute production stream-copy ownership across aliasing and later views."""
+import tempfile
+import time
 from pathlib import Path
 import os
 import shutil
 import subprocess
 from filesystem_case_segments import function_body
-from game_regression_suite import RegressionTemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 PREPARATION = r'''
@@ -295,6 +296,25 @@ int main() {
 '''
 
 
+
+class SnapshotTemporaryDirectory(tempfile.TemporaryDirectory):
+    """Allow Windows to release a completed fixture executable before removal."""
+
+    def cleanup(self):
+        for attempt in range(21):
+            try:
+                super().cleanup()
+                return
+            except (PermissionError, NotADirectoryError) as error:
+                # A completed child can retain a short-lived image lock on
+                # Windows. Never suppress persistent errors or retry tests.
+                # Older tempfile versions wrap a sharing violation while
+                # trying to treat the still-locked file as a directory.
+                sharing = isinstance(error, PermissionError) or isinstance(error.__context__, PermissionError)
+                if os.name != 'nt' or not sharing or attempt == 20:
+                    raise
+                time.sleep(0.1)
+
 def main():
     compiler = next((p for name in ("clang++", "g++", "c++") if (p := shutil.which(name))), None)
     if not compiler:
@@ -303,7 +323,7 @@ def main():
     snapshot = (ROOT / "src/renderer/FrameSnapshot.cpp").read_text(encoding="utf-8")
     preparation = function_body(snapshot, "static void R_SnapshotRenderViewInternal(")
     (ROOT / ".tmp").mkdir(exist_ok=True)
-    with RegressionTemporaryDirectory(prefix="snapshot-copy-", dir=ROOT / ".tmp") as directory:
+    with SnapshotTemporaryDirectory(prefix="snapshot-copy-", dir=ROOT / ".tmp") as directory:
         temp = Path(directory)
         (temp / "FrameSnapshotRetain.h").write_text((ROOT / "src/renderer/FrameSnapshotRetain.h").read_text(), encoding="utf-8")
         retained = (ROOT / "src/renderer/FrameSnapshotRetain.h").read_text()

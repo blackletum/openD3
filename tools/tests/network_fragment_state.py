@@ -14,10 +14,20 @@ import shutil
 import subprocess
 import tempfile
 
-from mp_lag_compensation_state import block
 
 ROOT = Path(__file__).resolve().parents[2]
 
+
+
+def block(source: str, signature: str) -> str:
+    """Return one brace-delimited block, from its signature to the matching closing brace."""
+    start = source.index(signature)
+    brace = source.index("{", start)
+    depth, end = 1, brace + 1
+    while depth:
+        depth += (source[end] == "{") - (source[end] == "}")
+        end += 1
+    return source[start:end]
 
 def fixture(source: str) -> str:
     definitions = "\n".join(re.findall(r"^#define\s+(?:MAX_PACKETLEN6?|FRAGMENT_SIZE|FRAGMENT_BIT|PACKET_HEADER_SIZE)\b.*", source, re.M))

@@ -162,7 +162,7 @@ class RecoveryOracle(unittest.TestCase):
 
     def test_profiles_force_private_hidden_windowed_no_input_for_both_processes(self):
         profile = {"args": ["+set", "r_fullscreen", "1", "+seta", "in_mouse", "1", "+set", "ui_autoJoin", "0",
-                            "+set", "r_windowWidth", "1280", "+seta", "r_windowHeight", "720", "+map", "game/airdefense1"]}
+                            "+set", "r_windowWidth", "1280", "+seta", "r_windowHeight", "720", "+map", "game/mars_city1"]}
         for mode in ("sp", "mp"):
             for phase in ("pending", "startup"):
                 args = recovery.command(profile, Path("runtime"), Path("assets"), Path("private"), mode, "vulkan", phase)
@@ -194,7 +194,7 @@ class RecoveryOracle(unittest.TestCase):
             runtime.mkdir()
             (runtime / ("openD3-client_x64.exe" if os.name == "nt" else "openD3-client_x64")).write_bytes(b"fake; never execute")
             (root / ".vscode").mkdir()
-            (root / ".vscode/launch.json").write_text(json.dumps({"configurations": [{"name": "(SP) airdefense1 test GL", "args": ["+map", "game/airdefense1"]}]}), encoding="utf-8")
+            (root / ".vscode/launch.json").write_text(json.dumps({"configurations": [{"name": "(SP) mars_city1 test GL", "args": ["+map", "game/mars_city1"]}]}), encoding="utf-8")
             args = argparse.Namespace(output=root / ".tmp/case", runtime=runtime, assets=root / "assets", mode="sp", renderer="gl",
                                       state="pending", warning_baseline=None, execute=False, timeout=30)
             with patch.object(recovery, "ROOT", root), patch.object(recovery, "source_manifest", return_value={}), patch.object(recovery, "run_process", side_effect=AssertionError("must not launch")):
@@ -207,9 +207,9 @@ class RecoveryOracle(unittest.TestCase):
                     recovery.capture(args)
 
     def test_common_oracle_rejects_new_diagnostics_wrong_renderer_and_replay(self):
-        log = "game/airdefense1\nRenderer API: requested=gl active=gl disposition=selected\nCOMPLETE\n"
+        log = "game/mars_city1\nRenderer API: requested=gl active=gl disposition=selected\nCOMPLETE\n"
         self.assertEqual(recovery.common_errors(log, "sp", "gl", "COMPLETE", []), [])
-        for bad in (log + "COMPLETE\n", log.replace("active=gl", "active=vulkan"), log.replace("game/airdefense1", "menu"), log + "WARNING: new warning\n"):
+        for bad in (log + "COMPLETE\n", log.replace("active=gl", "active=vulkan"), log.replace("game/mars_city1", "menu"), log + "WARNING: new warning\n"):
             self.assertTrue(recovery.common_errors(bad, "sp", "gl", "COMPLETE", []))
         self.assertEqual(recovery.common_errors(log + "WARNING: known\n", "sp", "gl", "COMPLETE", ["WARNING: known"]), [])
         self.assertTrue(recovery.common_errors(log + "ERROR: known\n", "sp", "gl", "COMPLETE", ["ERROR: known"]))

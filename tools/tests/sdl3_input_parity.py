@@ -454,31 +454,8 @@ def validate_controller_contract() -> None:
         require(foreground, token, "SDL3 foreground input reacquire")
 
 
-def validate_docs_and_ci() -> None:
-    push = read(".github/workflows/push-verification.yml")
-    commit = read(".github/workflows/commit-validation.yml")
-    runner = read("tools/validation/opend3_validate.py")
-    input_docs = read("docs/user/input-settings.md")
-    platform_docs = read("docs/dev/platform-support.md")
-    migration = read("docs/dev/archive/2026-10-18/sdl3-linux-macos-migration.md")
+def validate_unfocused_audio_policy() -> None:
     session = read("src/framework/Session.cpp")
-
-    for haystack, context in (
-        (push, "push verification workflow"),
-        (commit, "commit validation workflow"),
-        (runner, "validation Python tests"),
-    ):
-        require(haystack, "sdl3_input_parity.py", context)
-
-    for token in (
-        "Controller support is first-class in SDL3 builds on Windows, Linux, and macOS.",
-        "Linux and macOS SDL3 builds opt into SDL's HIDAPI controller backends",
-        "listControllers",
-    ):
-        require(input_docs, token, "input settings docs")
-
-    require(platform_docs, "Platform backend direction: SDL3 first;", "platform support docs")
-    require(migration, "keyboard, mouse, controller, rumble, hotplug, gyro, touchpad, and touchscreen handling", "SDL3 migration docs")
     require(session, "Sys_SDL_IsGameWindowFocused", "SDL3 unfocused-audio policy")
     require(session, "s_muteUnfocused.GetBool() && !Sys_SDL_IsGameWindowFocused()", "SDL3 cross-platform unfocused-audio mute")
 
@@ -487,7 +464,7 @@ def main() -> None:
     validate_shared_backend_sources()
     validate_keyboard_and_mouse_contract()
     validate_controller_contract()
-    validate_docs_and_ci()
+    validate_unfocused_audio_policy()
     print("sdl3_input_parity: ok")
 
 

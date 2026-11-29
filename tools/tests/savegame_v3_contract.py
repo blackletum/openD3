@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
-"""Savegame v4 writer, bounded v3 decoder, integrity and transaction contracts."""
+"""Savegame size, integrity and transaction contracts, and the engine's payload stamps.
+
+The models check the size cap, the integrity trailer, crash recovery of the
+staged save files and the load page's preview fit. The source contracts check
+the engine's side: Session.cpp's payload constants and wire ABI stamps, the size
+cap before every CRC scan, durable writes and the payload as the last commit.
+
+Doom 3's game library writes its original unstamped payload (docs/dev/doom3-rebase.md,
+open item 2). Upstream's game-side decoders for its own releases' payloads (the
+v0.10 class frames, liquid-field thresholds, release snapshots, GUI layout
+revisions) and Quake 4's mainmenu.gui are therefore not checked here.
+"""
 
 from __future__ import annotations
 
-import os
 import re
 import struct
-import subprocess
 import zlib
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME_LIBS_ROOT = Path(os.environ.get("OPEND3_GAMELIBS_REPO", ROOT)).resolve()
 COMPONENTS = ("txt", "tga", "save")
 MAX_SAVEGAME_BYTES = 512 * 1024 * 1024
 INTEGRITY_TRAILER_BYTES = 16
@@ -267,131 +275,15 @@ def validate_menu_preview_aspect_model() -> None:
                     )
 
 
-def git_tag_commit_count(tag: str) -> int | None:
-    """The commit count of a release tag, or None where the checkout lacks it."""
-    try:
-        result = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--count", tag],
-                                capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    try:
-        return int(result.stdout.strip())
-    except ValueError:
-        return None
-
-
-def validate_release_layout_contract(session: str, sp: str, mp: str, minimum_build: int) -> None:
-    """Shallow release checkouts stamped build 1; their snapshot selects their tag's build."""
-    releases_h = read(ROOT / "src/framework/SaveGameReleases.h")
-    rows = re.findall(r'\{\s*"([0-9.]+)",\s*"([0-9a-f]{64})",\s*(\d+),\s*(\d+)\s*\}', releases_h)
-    if len(rows) < 4:
-        raise AssertionError("SaveGameReleases.h must list the build-1 v3 releases 0.10.0 through 0.13.0")
-    builds = [int(row[3]) for row in rows]
-    if builds != sorted(builds) or len(set(row[1] for row in rows)) != len(rows):
-        raise AssertionError("Release snapshots must be unique and ordered by build")
-    if min(builds) < minimum_build:
-        raise AssertionError("A listed release falls below the verified build floor it is read against")
-    for version, _source_hash, _files, build in rows:
-        # A full checkout stamps the commit count, as 0.13.1 (858) and later do.
-        tag_build = git_tag_commit_count(f"v{version}")
-        if tag_build is not None and tag_build != int(build):
-            raise AssertionError(f"Release {version} is listed as build {build}, but its tag carries {tag_build}")
-    require(releases_h, "OPEND3_SAVEGAME_SHALLOW_RELEASE_BUILD = 1", "shallow release build stamp")
-    require(session, '#include "SaveGameReleases.h"', "engine release snapshot table")
-    require(session, "layoutBuild < minimumBuild", "engine layout build floor")
-    require(session, "OPEND3_SAVEGAME_V2_FIRST_RELEASE_BUILD : SESSION_OPEND3_SAVEGAME_MINIMUM_SUPPORTED_BUILD;", "engine per-version floor")
-    require(session, "saveGameRestoreScope( savegameFile, payload )", "engine restore layout scope")
-    require(session, "openD3_saveGameRestore.version = payload.version;", "engine restore format scope")
-    for source, context in ((sp, "SP GameLib"), (mp, "MP GameLib")):
-        for token in (
-            '#include "framework/SaveGameReleases.h"',
-            "openD3SaveGameLayoutBuild = openD3_SaveGameLayoutBuild( openD3SaveGameCompatibilityVersion, buildNumber,",
-            "openD3SaveGameCompatibilityVersion < OPEND3_SAVEGAME_V2_VERSION",
-            "idStr savedWireABI = OPEND3_SAVEGAME_V2_WIRE_ABI;",
-            "return openD3SaveGameLayoutBuild >= firstBuildWithField;",
-            "return openD3_SaveGameHasInterpolatorCacheFlag( openD3SaveGameLayoutBuild );",
-            "openD3_FindSaveGameGuiRevision( name, openD3SaveGameLayoutBuild )",
-            "!GuiRecordNamesWindow( revision->currentWindow )",
-        ):
-            require(source, token, f"{context} release layout decoding")
-
-    # Retail 1.0 (build 1262) omitted idShaking's target history; an openD3 dev
-    # build can carry the same number, so only an unstamped payload is retail.
-    retail_check = "savefile->GetBuildNumber() == INITIAL_RELEASE_BUILD_NUMBER"
-    guarded_check = "!savefile->HasopenD3SaveGameCompatibilityStamp() && " + retail_check
-    for tree in ("game",):
-        misc = read(GAME_LIBS_ROOT / f"src/{tree}/Misc.cpp")
-        if misc.count(retail_check) != misc.count(guarded_check):
-            raise AssertionError(f"src/{tree} reads a stamped build-1262 payload as retail 1.0")
-
-    # Version 2 (0.6.95-0.9.0) is read from build 546, where its sound channels
-    # gained four fields; every v2 payload stamped build 1 is a release from 0.6.95
-    # on, and it carries no ABI stamp, so it is read only as the Windows x64 layout.
-    if constant(releases_h, "OPEND3_SAVEGAME_V2_VERSION") != 2 or constant(releases_h, "OPEND3_SAVEGAME_V2_FIRST_RELEASE_BUILD") != 546:
-        raise AssertionError("Version 2 is read from build 546, the 0.6.95 tag")
-    require(releases_h, 'OPEND3_SAVEGAME_V2_WIRE_ABI = "windows-msvcabi-x64-le-raw1"', "v2 implied wire ABI")
-    # Liquid support arrived with v3 itself, so a v2 payload has none of its fields.
-    liquid_gate = "if ( savefile->GetopenD3SaveGameCompatibilityVersion() >= OPEND3_SAVEGAME_TYPED_COMPATIBILITY_VERSION ) {"
-    for tree in ("game",):
-        for relative, first_read in (("ai/AI.cpp", "savefile->ReadInt( liquidLevel );"),
-                                     ("Player.cpp", "savefile->ReadInt( (int &)previousWaterLevel );")):
-            source = read(GAME_LIBS_ROOT / f"src/{tree}/{relative}")
-            read_at = source.find(first_read)
-            gate = source.rfind(liquid_gate, 0, read_at) if read_at >= 0 else -1
-            if gate < 0 or not 0 < read_at - gate < 200:
-                raise AssertionError(f"src/{tree}/{relative} reads v3 liquid state from a v2 payload")
-
-    # Raw interpolator records grew a word with idExtrapolate's cache flag (build 1582).
-    if constant(releases_h, "OPEND3_SAVEGAME_BUILD_WITH_INTERPOLATOR_CACHE_FLAG") != 1582:
-        raise AssertionError("The interpolator cache flag entered the save at build 1582 (f15a41f03)")
-    extrapolate_h = read(ROOT / "src/idlib/math/Extrapolate.h")
-    if re.search(r"mutable\s+bool\s+cacheValid\s*;", extrapolate_h) is None:
-        raise AssertionError("idExtrapolate lost the cache flag the legacy interpolator layout omits")
-    for anim, context in ((GAME_LIBS_ROOT / "src/game/anim/Anim_Blend.cpp", "SP"), (GAME_LIBS_ROOT / "src/game/anim/Anim_Blend.cpp", "MP")):
-        source = read(anim)
-        require(source, "openD3SaveGameLegacyInterpolate_t<idAngles> angularVelocity;", f"{context} legacy joint modifier record")
-        require(source, "Anim_ReadSavedJointMod( savefile, *jointMods[ i ] );", f"{context} joint modifier decoder")
-    require(read(ROOT / "src/ui/Window.cpp"), "openD3SaveGameLegacyInterpolate_t<idVec4> saved;", "GUI transition legacy layout")
-
-    # Each GUI whose edit changed its saved structure keeps the revision older payloads saved.
-    revisions = re.findall(r'\{\s*"(guis/[^"]+)",\s*(\d+),\s*"(guis/savecompat/[^"]+)",\s*"([A-Za-z0-9_]+)"\s*\}', releases_h)
-    if not revisions:
-        raise AssertionError("SaveGameReleases.h lists no GUI content revisions")
-    pak0 = ROOT / "content/baseod3/pak0"
-    # A GUI another game ships is read from openD3's definition of it (idLegacyHudLayout::DefinitionFor).
-    definitions = dict(re.findall(r'\{"(guis/[^"]+\.gui)","(guis/opend3/[^"]+\.gui)"\}', read(ROOT / "src/ui/RetainedHud.cpp")))
-    for name, _build, saved_definition, current_window in revisions:
-        current = read(pak0 / definitions.get(name, name))
-        saved = read(pak0 / saved_definition)
-        if f"windowDef {current_window}" not in current:
-            raise AssertionError(f"{name} no longer defines {current_window}, its current-revision signature")
-        if f"windowDef {current_window}" in saved:
-            raise AssertionError(f"{saved_definition} defines {current_window}, so it cannot tell the revisions apart")
-
-
 def validate_source_contracts() -> None:
     session = read(ROOT / "src/framework/Session.cpp")
     session_menu = read(ROOT / "src/framework/Session_menu.cpp")
-    main_menu_gui = read(ROOT / "content/baseod3/pak0/guis/mainmenu.gui")
     engine_file_h = read(ROOT / "src/framework/File.h")
     engine_file_cpp = read(ROOT / "src/framework/File.cpp")
-    sp = read(GAME_LIBS_ROOT / "src/game/gamesys/SaveGame.cpp")
-    sp_h = read(GAME_LIBS_ROOT / "src/game/gamesys/SaveGame.h")
-    sp_class_h = read(GAME_LIBS_ROOT / "src/game/gamesys/Class.h")
-    sp_player = read(GAME_LIBS_ROOT / "src/game/Player.cpp")
-    sp_physics_player = read(GAME_LIBS_ROOT / "src/game/physics/Physics_Player.cpp")
-    mp = read(GAME_LIBS_ROOT / "src/game/gamesys/SaveGame.cpp")
-    mp_h = read(GAME_LIBS_ROOT / "src/game/gamesys/SaveGame.h")
-    mp_class_h = read(GAME_LIBS_ROOT / "src/game/gamesys/Class.h")
-    mp_player = read(GAME_LIBS_ROOT / "src/game/Player.cpp")
-    mp_physics_player = read(GAME_LIBS_ROOT / "src/game/physics/Physics_Player.cpp")
-    game_file_h = read(GAME_LIBS_ROOT / "src/framework/File.h")
     releases_h = read(ROOT / "src/framework/SaveGameReleases.h")
 
-    # v5 (portable encodings, roadmap Q4-06) is written; v2 to v4 stay readable
-    # on the wire ABI that wrote them, and v4 still carries Awakening status.
+    # The engine's stamped-payload reader: v5 (portable encodings) is current and
+    # v3 keeps its bounded reader. Doom 3's game writes neither (see above).
     if constant(session, "SESSION_OPEND3_SAVEGAME_COMPATIBILITY_VERSION") != 5:
         raise AssertionError("Engine writer must use the v5 portable payload")
     if constant(session, "SESSION_OPEND3_SAVEGAME_TYPED_COMPATIBILITY_VERSION") != 3:
@@ -399,123 +291,31 @@ def validate_source_contracts() -> None:
     if constant(releases_h, "OPEND3_SAVEGAME_PORTABLE_VERSION") != 5:
         raise AssertionError("The portable payload must be version 5")
     require(releases_h, 'OPEND3_SAVEGAME_PORTABLE_WIRE_ABI = "le64-portable1"', "portable wire ABI stamp")
-    for source, context in ((sp_h, "SP GameLib"), (mp_h, "MP GameLib")):
-        if constant(source, "OPEND3_SAVEGAME_COMPATIBILITY_VERSION") != 5:
-            raise AssertionError(f"{context} current save format differs from engine v5")
-        if constant(source, "OPEND3_SAVEGAME_PORTABLE_COMPATIBILITY_VERSION") != 5:
-            raise AssertionError(f"{context} portable save format differs from engine v5")
-        if constant(source, "OPEND3_SAVEGAME_TYPED_COMPATIBILITY_VERSION") != 3:
-            raise AssertionError(f"{context} typed save reader differs from engine v3")
 
-    # A save is only claimed when a verified decoder exists for its layout. The
-    # per-snapshot allowlists made that claim for tuples that were never
-    # exercised against a real save, and every one that was later tested
-    # desynced part way through the restore - after the running map had already
-    # been torn down. They are replaced by a build floor plus per-field build
-    # thresholds, so nothing may reintroduce a tuple allowlist.
-    for source, context in (
-        (session, "engine"),
-        (sp, "SP GameLib"),
-        (mp, "MP GameLib"),
+    # A save is only claimed when a verified decoder exists for its layout; no
+    # per-snapshot tuple allowlist may come back.
+    for banned in (
+        "SAVEGAME_V2_SNAPSHOTS",
+        "V3_PRE_PLAYER_LIQUID_FIELDS_SNAPSHOTS",
+        "IsSupportedV2Snapshot",
+        "IsV3PrePlayerLiquidFieldsSnapshot",
     ):
-        for banned in (
-            "SAVEGAME_V2_SNAPSHOTS",
-            "V3_PRE_PLAYER_LIQUID_FIELDS_SNAPSHOTS",
-            "IsSupportedV2Snapshot",
-            "IsV3PrePlayerLiquidFieldsSnapshot",
-        ):
-            if banned in source:
-                raise AssertionError(
-                    f"{context} still carries the {banned} compatibility allowlist; "
-                    "save support must come from a verified decoder, not a tuple list"
-                )
+        if banned in session:
+            raise AssertionError(
+                f"engine still carries the {banned} compatibility allowlist; "
+                "save support must come from a verified decoder, not a tuple list"
+            )
 
     minimum_build = constant(session, "SESSION_OPEND3_SAVEGAME_MINIMUM_SUPPORTED_BUILD")
     if minimum_build <= 0:
         raise AssertionError("Engine must declare the oldest v3 build it can restore")
 
-    # The two player liquid fields landed in different builds, so they need
-    # independent thresholds; one boolean for both is what made saves written
-    # between them read a field their file does not contain.
-    sp_swim = constant(sp, "OPEND3_SAVEGAME_BUILD_WITH_PLAYER_SWIM_SPEED")
-    mp_swim = constant(mp, "OPEND3_SAVEGAME_BUILD_WITH_PLAYER_SWIM_SPEED")
-    sp_sound = constant(sp, "OPEND3_SAVEGAME_BUILD_WITH_PLAYER_LIQUID_SOUND")
-    mp_sound = constant(mp, "OPEND3_SAVEGAME_BUILD_WITH_PLAYER_LIQUID_SOUND")
-    if sp_swim != mp_swim or sp_sound != mp_sound:
-        raise AssertionError("SP/MP player liquid field build thresholds differ")
-    if sp_swim >= sp_sound:
-        raise AssertionError("swimSpeed was added before nextLiquidSurfaceSoundTime; thresholds must reflect that")
-    if minimum_build > sp_swim:
-        raise AssertionError(
-            "The verified build floor must not exclude saves the liquid thresholds still describe"
-        )
-
-    validate_release_layout_contract(session, sp, mp, minimum_build)
-
-    for source, header, class_header, player, physics_player, context in (
-        (sp, sp_h, sp_class_h, sp_player, sp_physics_player, "SP GameLib"),
-        (mp, mp_h, mp_class_h, mp_player, mp_physics_player, "MP GameLib"),
-    ):
-        for token in (
-            "bool idRestoreGame::HasopenD3PlayerSwimSpeedSaveField",
-            "bool idRestoreGame::HasopenD3PlayerLiquidSoundSaveField",
-            "bool idRestoreGame::HasopenD3PlayerLiquidSaveFieldForBuild",
-            "HasNextSerializedEmptyClassFrame",
-            'idStr::Icmp( cls->classname, "idPhysics" ) == 0',
-            "!cls->saveDeclaredHere",
-            "!cls->restoreDeclaredHere",
-        ):
-            require(source, token, f"{context} v0.10 compatibility decoder")
-        for accessor in (
-            "HasopenD3PlayerSwimSpeedSaveField( void ) const",
-            "HasopenD3PlayerLiquidSoundSaveField( void ) const",
-        ):
-            require(header, accessor, f"{context} compatibility accessor")
-        for token in (
-            "struct idMemberFunctionOwner",
-            "struct idMemberFunctionDeclaredHere",
-            "decltype( &nameofclass::Save )",
-            "decltype( &nameofclass::Restore )",
-            "saveDeclaredHere",
-            "restoreDeclaredHere",
-        ):
-            require(class_header, token, f"{context} source-declared class-frame ownership")
-        for obsolete_comparison in (
-            "cls->super->Save == cls->Save",
-            "cls->super->Restore == cls->Restore",
-        ):
-            if obsolete_comparison in source:
-                raise AssertionError(f"{context} still derives save frames from linker-foldable function addresses")
-        if re.search(
-            r"ReadInt\s*\(\s*previousWaterType\s*\)\s*;\s*"
-            r"nextLiquidSurfaceSoundTime\s*=\s*0\s*;\s*"
-            r"if\s*\(\s*savefile->HasopenD3PlayerLiquidSoundSaveField\s*\(\s*\)\s*\)\s*\{\s*"
-            r"savefile->ReadInt\s*\(\s*nextLiquidSurfaceSoundTime\s*\)\s*;\s*\}\s*"
-            r"savefile->ReadInt\s*\(\s*nextLiquidDamageTime\s*\)",
-            player,
-            re.DOTALL,
-        ) is None:
-            raise AssertionError(f"{context} does not gate the liquid-sound timer on the build that added it")
-        if re.search(
-            r"ReadFloat\s*\(\s*playerSpeed\s*\)\s*;\s*"
-            r"swimSpeed\s*=\s*0\.0f\s*;\s*"
-            r"if\s*\(\s*savefile->HasopenD3PlayerSwimSpeedSaveField\s*\(\s*\)\s*\)\s*\{\s*"
-            r"savefile->ReadFloat\s*\(\s*swimSpeed\s*\)\s*;\s*\}\s*"
-            r"savefile->ReadVec3\s*\(\s*viewForward\s*\)",
-            physics_player,
-            re.DOTALL,
-        ) is None:
-            raise AssertionError(f"{context} does not gate swim speed on the build that added it")
-
     require(session, 'SESSION_LEGACY_SAVEGAME_WIRE_ABI = "windows-msvcabi-x64-le-raw1"',
             "engine unstamped legacy ABI restriction")
     require(session, "Session_GetSaveGameWireABI(), SESSION_LEGACY_SAVEGAME_WIRE_ABI",
             "engine unstamped legacy ABI comparison")
-    for source, context in ((sp, "SP GameLib"), (mp, "MP GameLib")):
-        require(source, 'openD3SaveGameWireABI(), "windows-msvcabi-x64-le-raw1"',
-                f"{context} unstamped legacy ABI restriction")
 
-    for source, context in ((session, "engine"), (sp, "SP GameLib"), (mp, "MP GameLib")):
+    for source, context in ((session, "engine"),):
         for token in (
             '"windows"',
             '"linux"',
@@ -530,7 +330,7 @@ def validate_source_contracts() -> None:
         ):
             require(source, token, f"{context} wire ABI stamp")
 
-    for source, context in ((engine_file_h, "engine idFile"), (game_file_h, "GameLib idFile")):
+    for source, context in ((engine_file_h, "engine idFile"),):
         require(source, "virtual bool", context)
         require(source, "Sync( void )", context)
     for token in ("bool idFile_Permanent::Sync( void )", "_commit( _fileno( o ) )", "fsync( fileno( o ) )"):
@@ -560,7 +360,7 @@ def validate_source_contracts() -> None:
     ) is None:
         raise AssertionError("Staged save size is not capped before its CRC scan and integrity append")
     if re.search(
-        r"game->SaveGame\s*\(\s*fileOut\s*,\s*saveType\s*\).*?"
+        r"game->SaveGame\s*\(\s*fileOut\s*\).*?"  # Doom 3's game API: no save type
         r"stagedProtectedLength\s*<=\s*SESSION_MAX_SAVEGAME_BYTES\s*-\s*SESSION_OPEND3_SAVEGAME_INTEGRITY_BYTES.*?"
         r"payloadFile->Write\s*\(.*?stagedProtectedLength.*?"
         r"payloadFile->Sync\s*\(\s*\).*?"
@@ -570,7 +370,7 @@ def validate_source_contracts() -> None:
     ) is None:
         raise AssertionError("Writer does not reject oversized output before syncing or checksumming it")
     if re.search(
-        r"OpenFileRead\s*\(\s*in.*?"
+        r"Session_OpenSaveGameReadHandle\s*\(\s*in.*?"
         r"Session_GetBoundedSaveGameLength\s*\(\s*loadGameFile\s*,\s*in\s*,\s*\"load preflight\".*?"
         r"Session_ReadSaveGameString\s*\(\s*loadGameFile\s*,\s*gamename",
         session,
@@ -605,11 +405,6 @@ def validate_source_contracts() -> None:
         "Session_MenuSetSaveGamePreviewRect( guiActive, material )",
     ):
         require(session_menu, token, "load-menu save preview aspect contract")
-    require(
-        main_menu_gui,
-        'rect\t"gui::loadgame_preview_x","gui::loadgame_preview_y","gui::loadgame_preview_w","gui::loadgame_preview_h"',
-        "load-menu dynamic preview rectangle",
-    )
 
 
 def main() -> None:

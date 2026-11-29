@@ -250,9 +250,9 @@ def validate_controls_diagnostics_and_registration() -> None:
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
     matrix = read("tools/tests/renderer_validation_matrix.py")
     baseline = read("tools/validation/stock_asset_baseline.py")
-    benchmark = read("tools/tests/renderer_gameplay_benchmark.py")
     registry = read("tools/validation/opend3_validate.py")
-    docs = read("docs/dev/classic-subview-domain-modernization.md")
+    # openD3 does not carry upstream's subview domain document or GitHub
+    # workflows, and the gameplay benchmark (Prey maps) is retired
     for token in (
         'r_rendererSharedSubview( "r_rendererSharedSubview", "0"',
         '"rendererClassicSubviewDomainSelfTest"',
@@ -270,36 +270,9 @@ def validate_controls_diagnostics_and_registration() -> None:
     for source, context in (
         (matrix, "renderer validation matrix"),
         (baseline, "stock-baseline isolation"),
-        (benchmark, "benchmark isolation"),
     ):
         require(source, "r_rendererSharedSubview", context)
     require(registry, '"renderer_classic_subview_domain.py"', "validation registry")
-    for token in (
-        "capture-backed",
-        "cubemap",
-        "depth capture",
-        "unsupportedCaptureTarget",
-        "direct",
-        "remote-camera",
-        "reflection",
-        "x-ray",
-        "refraction",
-        "mirror",
-        "r_rendererSharedSubview 1",
-        "nested",
-        "atomic",
-        "classic fallback",
-    ):
-        require(docs, token, "subview contract documentation")
-    for workflow_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(workflow_path)
-        if workflow.count(TEST_PATH) != 2:
-            raise AssertionError(
-                f"Expected compile and execution registration in {workflow_path}"
-            )
 
 
 def main() -> int:

@@ -212,7 +212,8 @@ def main() -> None:
     # Keep dispatch/cursor suppression tied to the code under test.
     assert 'event->evType == SE_MOUSE && !gui->ControllerNavigation()' in source
     ui = (ROOT / 'src/ui/UserInterface.cpp').read_text(encoding='utf-8')
-    assert 'if ( controllerNavigation )' in extract(ui, 'void idUserInterfaceLocal::DrawCursor()')
+    # openD3 also hides the stock cursor while a retained screen over the GUI draws the pointer.
+    assert 'if ( controllerNavigation || hostCursorHidden )' in extract(ui, 'void idUserInterfaceLocal::DrawCursor()')
     handle = extract(ui, 'const char *idUserInterfaceLocal::HandleEvent(')
     assert handle.index('bindHandler->HandleEvent') < handle.index('desktop->HandleEvent')
     build = ROOT / '.tmp/menu-controller-navigation'

@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Savegame corruption and fuzz guardrails for engine-side load code."""
+"""Savegame corruption and fuzz guardrails for engine-side load code.
+
+openD3's session writes the Doom 3 header (SAVEGAME_GAME_NAME_DOOM3) and holds
+every save to its integrity trailer. Doom 3's game library writes its original
+unstamped payload (docs/dev/doom3-rebase.md, open item 2), so upstream's checks
+of its own game library's stamped payload, sync markers and restore bounds
+(validate_gamelibs_save_payload_contract, validate_restore_teardown_lists,
+validate_failed_restore_teardown) are not run; the engine's session, GUI,
+sound-world and minigame restore checks are.
+"""
 
 from __future__ import annotations
 
@@ -280,17 +289,17 @@ def save_dict(pairs: tuple[tuple[bytes, bytes], ...] = ()) -> bytes:
     return data
 
 
-def valid_prey_header() -> bytes:
+def valid_doom3_header() -> bytes:
     return (
-        save_string(b"Prey")
-        + int32(12)
-        + save_string(b"maps/game/roadhouse.map")
+        save_string(b"Doom3")
+        + int32(1834)
+        + save_string(b"maps/game/mars_city1.map")
         + save_string(b"")
         + (save_dict() * MAX_ASYNC_CLIENTS)
     )
 
 
-def parse_prey_header(data: bytes) -> int:
+def parse_doom3_header(data: bytes) -> int:
     reader = SaveHeaderReader(data)
     reader.read_save_string(MAX_STRING_CHARS)
     reader.read_int()
@@ -303,7 +312,7 @@ def parse_prey_header(data: bytes) -> int:
 
 def expect_corrupt(data: bytes, label: str) -> None:
     try:
-        parse_prey_header(data)
+        parse_doom3_header(data)
     except CorruptSave:
         return
     raise AssertionError(f"{label} unexpectedly parsed as a valid save header")
@@ -357,19 +366,19 @@ def expect_ssd_corrupt(data: bytes, label: str) -> None:
 
 
 def validate_header_fuzz_model() -> None:
-    valid = valid_prey_header()
-    if parse_prey_header(valid) != len(valid):
+    valid = valid_doom3_header()
+    if parse_doom3_header(valid) != len(valid):
         raise AssertionError("valid save header fixture was not fully consumed")
 
     expect_corrupt(b"\x00\x01", "truncated game-name length")
     expect_corrupt(int32(-1), "negative game-name length")
     expect_corrupt(int32(MAX_STRING_CHARS + 1) + (b"x" * (MAX_STRING_CHARS + 1)), "oversized game-name length")
-    expect_corrupt(save_string(b"Prey") + int32(12) + int32(100), "map-name length beyond remaining bytes")
+    expect_corrupt(save_string(b"Doom3") + int32(1834) + int32(100), "map-name length beyond remaining bytes")
 
     header_before_dicts = (
-        save_string(b"Prey")
-        + int32(12)
-        + save_string(b"maps/game/roadhouse.map")
+        save_string(b"Doom3")
+        + int32(1834)
+        + save_string(b"maps/game/mars_city1.map")
         + save_string(b"")
     )
     expect_corrupt(header_before_dicts + int32(-1), "negative persistent-player dictionary count")
@@ -604,14 +613,15 @@ def validate_session_source_contract() -> None:
     )
     require_regex(
         source,
-        r"Session_WriteSaveGameString\s*\(\s*fileOut,\s*SAVEGAME_GAME_NAME_PREY.*?"
+        r"Session_WriteSaveGameString\s*\(\s*fileOut,\s*SAVEGAME_GAME_NAME_DOOM3.*?"
         r"Session_WriteSaveGameDict\s*\(\s*fileOut,\s*mapSpawnData\.persistentPlayerInfo\s*\[\s*i\s*\].*?"
         r"if\s*\(\s*!headerWritten\s*\)",
         "staged save header write failure cleanup",
     )
     require_regex(
         source,
-        r"game->SaveGame\s*\(\s*fileOut,\s*saveType\s*\).*?"
+        # Doom 3's game API: SaveGame( idFile * ), without upstream's save type
+        r"game->SaveGame\s*\(\s*fileOut\s*\).*?"
         r"Session_AppendSaveGameIntegrityTrailer\s*\(\s*tempGameFile\s*\).*?"
         r"Session_ValidateStagedSaveGameHeader\s*\(\s*tempGameFile\s*\)",
         "integrity trailer is appended before staged payload validation",
@@ -679,249 +689,6 @@ def validate_session_source_contract() -> None:
         "reader.ReadString( shaderName, \"sound shader name\" )",
     ):
         require(sound_world_source, token, "sound-world savegame restore corruption contract")
-
-
-def validate_gamelibs_save_payload_contract() -> None:
-    for module in ("game",):
-        save_header = read_game_libs(f"src/{module}/gamesys/SaveGame.h")
-        save_source = read_game_libs(f"src/{module}/gamesys/SaveGame.cpp")
-        game_header = read_game_libs(f"src/{module}/Game_local.h")
-        game_local = read_game_libs(f"src/{module}/Game_local.cpp")
-        actor_source = read_game_libs(f"src/{module}/Actor.cpp")
-        misc_source = read_game_libs(f"src/{module}/Misc.cpp")
-        mover_source = read_game_libs(f"src/{module}/Mover.cpp")
-        physics_af = read_game_libs(f"src/{module}/physics/Physics_AF.cpp")
-        script_interpreter = read_game_libs(f"src/{module}/script/Script_Interpreter.cpp")
-        script_program = read_game_libs(f"src/{module}/script/Script_Program.h")
-        script_program_source = read_game_libs(f"src/{module}/script/Script_Program.cpp")
-
-        for token in (
-            "OPEND3_SAVEGAME_COMPATIBILITY_MAGIC = 'O' | ( 'Q' << 8 ) | ( '4' << 16 ) | ( 'S' << 24 )",
-            "OPEND3_SAVEGAME_COMPATIBILITY_VERSION = 5",
-            "OPEND3_SAVEGAME_PORTABLE_COMPATIBILITY_VERSION = 5",
-            "OPEND3_SAVEGAME_SYNC_MAGIC = 'O' | ( 'Q' << 8 ) | ( '4' << 16 ) | ( 'Y' << 24 )",
-            "OPEND3_SAVEGAME_FOOTER_MAGIC = 'O' | ( 'Q' << 8 ) | ( '4' << 16 ) | ( 'F' << 24 )",
-            '__has_include( "opend3_savegame_compat_generated.h" )',
-            '#define OPEND3_SAVEGAME_COMPAT_SOURCE_HASH "standalone-opend3-game"',
-            "void\t\t\t\t\tWriteChecked( int bytesWritten, int expected, const char *detail, int offset );",
-            "void\t\t\t\t\tWriteSaveGameFooter( int numObjects );",
-            "void\t\t\t\t\tReadSyncId( const char *detail = \"unspecified\", const char *classname = NULL );",
-            "void\t\t\t\t\tReadSaveGameFooter( void );",
-            "bool\t\t\t\t\tIsopenD3SaveGameCompatible( void ) const;",
-            "const char *\t\t\tGetopenD3SaveGameCompatibilityError( void ) const;",
-            "int\t\t\t\t\t\topenD3SaveGameCompatibilitySourceFileCount;",
-            "int\t\t\t\t\t\topenD3SaveGameNextSyncId;",
-            "bool\t\t\t\t\topenD3SaveGameSyncMarkersEnabled;",
-            "idStr\t\t\t\t\topenD3SaveGameCompatibilityStamp;",
-            "idStr\t\t\t\t\topenD3SaveGameCompatibilityError;",
-            "idHashIndex\t\t\t\tobjectHash;",
-        ):
-            require(save_header, token, f"{module} savegame compatibility header")
-
-        for token in (
-            '#include "../../framework/BuildVersion.h"',
-            "static bool SaveGame_IsValidRenderBounds( const idBounds &bounds )",
-            "static int SaveGame_ObjectHashKey( const idClass *obj )",
-            "static int SaveGame_FindObjectIndex( const idList<const idClass *> &objects, const idHashIndex &objectHash, const idClass *obj )",
-            "objectHash.Add( SaveGame_ObjectHashKey( obj ), index );",
-            "if ( objects.Num() == 0 )",
-            "const float boundsMin = bounds[0][i];",
-            "const float boundsMax = bounds[1][i];",
-            "FLOAT_IS_NAN( boundsMin ) || FLOAT_IS_NAN( boundsMax )",
-            "boundsMax - boundsMin >= MAX_BOUND_SIZE",
-            "void idSaveGame::WriteChecked( int bytesWritten, int expected, const char *detail, int offset )",
-            "idSaveGame: failed to write %s at offset %d",
-            "WriteChecked( file->Write( writeBuffer, writeBufferUsed ), writeBufferUsed, \"buffered data\", offset );",
-            "WriteChecked( file->Write( buffer, len ), len, \"raw data\", offset );",
-            "const int encoded = LittleLong( value );",
-            "Write( string, len );",
-            "const int footerOffset = file->Tell() + writeBufferUsed;",
-            "WriteBool( unique );\n\tFlushWriteBuffer();",
-            "if ( !ui->WriteToSaveGame( file ) )",
-            "FlushWriteBuffer();\n\tsoundSystem->WriteToSaveGame( SOUNDWORLD_GAME, file );",
-            "WriteSaveGameFooter( numObjects );\n\tFlushWriteBuffer();",
-            "idSaveGame::WriteWinding: invalid point count %d",
-            "idSaveGame::WriteDict: invalid key/value count %d (max %d)",
-            "WriteInt( OPEND3_SAVEGAME_COMPATIBILITY_MAGIC );",
-            "WriteInt( OPEND3_SAVEGAME_COMPATIBILITY_VERSION );",
-            "WriteString( OPEND3_SAVEGAME_COMPAT_SOURCE_HASH );",
-            "WriteInt( OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT );",
-            "WriteString( openD3_SaveGamePortableWireABI( openD3SaveGameWireABI() ) );",
-            "WriteInt( OPEND3_SAVEGAME_SYNC_MAGIC );",
-            "void idSaveGame::WriteSaveGameFooter( int numObjects )",
-            "WriteInt( OPEND3_SAVEGAME_FOOTER_MAGIC );",
-            "ReadInt( marker );",
-            "if ( marker != OPEND3_SAVEGAME_COMPATIBILITY_MAGIC )",
-            "if ( buildNumber == BUILD_NUMBER &&",
-            "idStr::Icmp( openD3SaveGameWireABI(), \"windows-msvcabi-x64-le-raw1\" ) == 0",
-            "legacy save payload build/ABI %d/%s is not supported by current build/ABI %d/%s",
-            "ReadInt( openD3SaveGameCompatibilityVersion );",
-            "ReadString( openD3SaveGameCompatibilityStamp );",
-            "ReadInt( openD3SaveGameCompatibilitySourceFileCount );",
-            "openD3SaveGameCompatibilityVersion > OPEND3_SAVEGAME_COMPATIBILITY_VERSION",
-            "OPEND3_SAVEGAME_BUILD_WITH_PLAYER_SWIM_SPEED",
-            "OPEND3_SAVEGAME_BUILD_WITH_PLAYER_LIQUID_SOUND",
-            "payload format version %d is not supported (supported %d to %d)",
-            "openD3SaveGameCompatibilityVersion < OPEND3_SAVEGAME_V2_VERSION",
-            "ReadString( savedWireABI );",
-            "openD3_SaveGamePortableWireABI( openD3SaveGameWireABI() ) : openD3SaveGameWireABI();",
-            "savedWireABI.Icmp( wireABI ) != 0",
-            "Schema-compatible save source differs",
-            "void idRestoreGame::ReadSyncId( const char *detail, const char *classname )",
-            "marker mismatch while reading %s%s%s",
-            "sequence mismatch while reading %s%s%s",
-            "void idRestoreGame::ReadSaveGameFooter( void )",
-            "OPEND3_SAVEGAME_FOOTER_MAGIC",
-            "OPEND3_SAVEGAME_INTEGRITY_MAGIC",
-            "protectedLength != integrityOffset",
-            "unexpected trailing bytes after savegame payload",
-            "bool idRestoreGame::IsopenD3SaveGameCompatible( void ) const",
-            "const char *idRestoreGame::GetopenD3SaveGameCompatibilityError( void ) const",
-            "!SaveGame_IsValidRenderBounds( renderEntity.bounds )",
-            "idRestoreGame::ReadRenderEntity: invalid render bounds",
-        ):
-            require(save_source, token, f"{module} savegame compatibility source")
-
-        destructor_start = save_source.index("idSaveGame::~idSaveGame( void )")
-        destructor_end = save_source.index("/*", destructor_start)
-        destructor_block = save_source[destructor_start:destructor_end]
-        if "Close();" in destructor_block:
-            raise AssertionError(
-                f"{module} idSaveGame destructor must not serialize while unwinding a failed save"
-            )
-
-        write_object_start = save_source.index(
-            "void idSaveGame::WriteObject( const idClass *obj )"
-        )
-        write_object_end = save_source.index("/*", write_object_start)
-        write_object_block = save_source[write_object_start:write_object_end]
-        for token in (
-            "SaveGame_FindObjectIndex( objects, objectHash, obj )",
-            "WriteObject FindIndex failed; writing NULL reference",
-            "index = 0;",
-            "WriteInt( index );",
-        ):
-            require(write_object_block, token, f"{module} transient save reference fallback")
-        if "gameLocal.Error" in write_object_block or "obj->GetClassname()" in write_object_block:
-            raise AssertionError(
-                f"{module} transient save reference fallback must not abort or dereference an unregistered object"
-            )
-
-        require(game_local, "savegame.Close();", f"{module} primary save explicitly closes its writer")
-        require(save_source, "sg.Close();", f"{module} checkSave explicitly closes its writer")
-
-        require_regex(
-            game_local,
-            r"savegame\.ReadBuildNumber\(\);.*?"
-            r"if\s*\(\s*!savegame\.IsopenD3SaveGameCompatible\(\)\s*\).*?"
-            r"GetopenD3SaveGameCompatibilityError\(\).*?"
-            r"return false;.*?"
-            r"savegame\.CreateObjects\(\);",
-            f"{module} savegame compatibility gate before object restore",
-        )
-
-        require(
-            script_program,
-            "NumFunctions( void ) { return functions.Num(); }",
-            f"{module} script program function-count accessor",
-        )
-
-        for token in (
-            "if ( callStackDepth < 0 || callStackDepth > MAX_STACK_DEPTH )",
-            "callStack[i].s < -1 || callStack[i].s >= gameLocal.program.NumStatements()",
-            "func_index >= gameLocal.program.NumFunctions()",
-            "func_index == -1",
-            "callStack[i].stackbase < 0 || callStack[i].stackbase > LOCALSTACK_SIZE",
-            "maxStackDepth < callStackDepth || maxStackDepth > MAX_STACK_DEPTH",
-            "localstackUsed < 0 || localstackUsed > LOCALSTACK_SIZE",
-            "memset( localstack, 0, sizeof( localstack ) );",
-            "savefile->Read( localstack, localstackUsed );",
-            "localstackBase < 0 || localstackBase > localstackUsed",
-            "maxLocalstackUsed < localstackUsed || maxLocalstackUsed > LOCALSTACK_SIZE",
-            "instructionPointer < -1 || instructionPointer >= gameLocal.program.NumStatements()",
-            "popParms < 0 || popParms > localstackUsed",
-            "unknown multi-frame event",
-            "multiFrameEvent = NULL;",
-        ):
-            require(script_interpreter, token, f"{module} script interpreter restore bounds contract")
-
-        for token in (
-            "MAX_SAVEGAME_ANIMATED_ANIMS",
-            "MAX_SAVEGAME_ACTOR_ATTACHMENTS",
-            "MAX_SAVEGAME_ELEVATOR_FLOORS",
-        ):
-            require(game_header, token, f"{module} savegame scalar/list limits")
-
-        for token in (
-            "channel < ANIMCHANNEL_ALL || channel >= ANIM_NumAnimChannels",
-            "idAnimState::Restore: invalid animation channel %d",
-            "idActor::Restore: invalid attachment animation channel %d",
-        ):
-            require(actor_source, token, f"{module} actor animation channel restore bounds")
-
-        for token in (
-            "num_anims < 0 || num_anims > MAX_SAVEGAME_ANIMATED_ANIMS",
-            "current_anim_index < 0 || current_anim_index > num_anims",
-            "anim < 0 || anim > animator.NumAnims()",
-        ):
-            require(misc_source, token, f"{module} idAnimated restore bounds")
-
-        for token in (
-            "savedState < INIT || savedState > WAITING_ON_DOORS",
-            "idElevator::Restore: invalid elevator state %d",
-            "num < 0 || num > MAX_SAVEGAME_ELEVATOR_FLOORS",
-            "idElevator::Restore: invalid floor count %d",
-        ):
-            require(mover_source, token, f"{module} elevator restore bounds")
-
-        for token in (
-            "idPhysics_AF::Restore: articulated body count mismatch %d (expected %d)",
-            "idPhysics_AF::Restore: articulated constraint count mismatch %d (expected %d)",
-        ):
-            require(physics_af, token, f"{module} articulated physics restore count contract")
-
-        for token in (
-            "num < 0 || num > 4096",
-            "index >= variableDefaults.Num() || index >= MAX_GLOBALS",
-            "if ( index != -1 )",
-            "num < variableDefaults.Num() || num > MAX_GLOBALS",
-            "numVariables = num;",
-        ):
-            require(script_program_source, token, f"{module} Prey script program restore bounds")
-
-    meson = read("meson.build")
-    for token in (
-        "generate_savegame_compat_header.py",
-        "opend3_savegame_compat_generated.h",
-        "savegame_compat_header = custom_target",
-        "game_module_sources = game_sources + [savegame_compat_header, generated_version_header]",
-        "opend3_engine_sources += [savegame_compat_header]",
-        "depend_files: files(engine_source_paths) + game_sources",
-    ):
-        require(meson, token, "Meson savegame compatibility header wiring")
-
-    generator = read("tools/build/generate_savegame_compat_header.py")
-    for token in (
-        "RELEVANCE_TOKENS",
-        "normalize_source_bytes",
-        'data.replace(b"\\r\\n", b"\\n").replace(b"\\r", b"\\n")',
-        "OPEND3_SAVEGAME_COMPAT_SOURCE_HASH",
-        "OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT",
-        "write_if_changed",
-        "PROJECT_SCAN_DIRS",
-        "GAME_SCAN_DIRS",
-        '"src/game"',
-        '"src/game"',
-    ):
-        require(generator, token, "savegame compatibility header generator")
-
-    savegame_docs = read("docs/dev/savegame-reliability.md")
-    for token in (
-        "generated GameLib source-snapshot stamp and source-file count",
-        "class-boundary sync markers",
-        "footer containing the final payload offset",
-    ):
-        require(savegame_docs, token, "savegame reliability notes")
 
 
 def validate_savegame_compat_stamp_model() -> None:
@@ -1213,10 +980,6 @@ def validate_gui_stream_alignment_contract() -> None:
     ):
         require(ui_source, token, "top-level GUI positional restore validation")
 
-    for game in ("game",):
-        require(read(f"src/{game}/gamesys/SaveGame.cpp"),
-                "aborting before its positional state payload can desynchronize the stream",
-                "serialized GUI restore boundary")
 
     window_source = read("src/ui/Window.cpp")
     for token in (
@@ -1684,143 +1447,17 @@ def validate_minigame_restore_contract() -> None:
         raise AssertionError("SSD pool restores must stamp each restored pool object's saved id")
 
 
-def validate_restore_teardown_lists() -> None:
-    """Restored owner lists must stay safe for failed-load teardown.
-
-    Destructors delete every listed pointer and raise SIG_REMOVED, so a read that
-    fails part way must leave only complete entries, never a list sized over
-    unset pointers or unresolved signal functions. Restored physics objects are
-    attached to the entity restoring them instead of a saved owner pointer.
-    """
-    for module in ("game",):
-        entity = read_game_libs(f"src/{module}/Entity.cpp")
-        signals = entity[entity.index("bool readsignals;"):entity.index("savefile->ReadInt( mpGUIState );")]
-        require(signals, "num > MAX_SIGNAL_THREADS", f"{module} signal count bound")
-        require(signals, "signals->signal[ i ].Append( sig );", f"{module} complete signal entries")
-        if "SetNum( num )" in signals:
-            raise AssertionError(f"{module} signal restore sizes the list before reading its entries")
-        restore_physics = entity[entity.index("void idEntity::RestorePhysics( idPhysics *phys ) {"):]
-        restore_physics = restore_physics[:restore_physics.index("\n}")]
-        require(restore_physics, "phys->SetSelf( this );", f"{module} RestorePhysics owner")
-
-        for relative, needles, forbidden in (
-            ("vehicle/VehiclePosition.cpp", ("mParts.Append ( part );", "mWeapons.Append ( part );"),
-             ("mParts.SetNum", "mWeapons.SetNum")),
-            ("anim/Anim_Blend.cpp", ("jointMods.Append( new jointMod_t );",), ("jointMods.SetNum",)),
-            ("BrittleFracture.cpp", ("shards[i]->decals.Append( new idFixedWinding );",), ("decals.SetNum",)),
-        ):
-            source = read_game_libs(f"src/{module}/{relative}")
-            for needle in needles:
-                require(source, needle, f"{module} {relative} append-only restore")
-            for token in forbidden:
-                if token in source:
-                    raise AssertionError(f"{module} {relative} sizes an owning list with {token}")
-
-        client_entity = read_game_libs(f"src/{module}/client/ClientEntity.cpp")
-        constructor = client_entity[client_entity.index("rvClientEntity::rvClientEntity( void ) {"):]
-        constructor = constructor[:constructor.index("\n}")]
-        for node in ("spawnNode", "bindNode", "presentationNode"):
-            require(constructor, f"{node}.SetOwner( this );", f"{module} restored client entity {node} owner")
-
-        # lastRadioChatter is static: it must not carry a spawn id into the next
-        # level, and saves that did so must restore without a typed-reference error.
-        misc = read_game_libs(f"src/{module}/Misc.cpp")
-        destructor = misc[misc.index("idFuncRadioChatter::~idFuncRadioChatter() {"):]
-        require(destructor[:destructor.index("\n}")], "lastRadioChatter = NULL;", f"{module} radio chatter reset")
-        restore = misc[misc.index("void idFuncRadioChatter::Restore( idRestoreGame *savefile ) {"):]
-        restore = restore[:restore.index("\n}")]
-        require(restore, "idEntityPtr<idEntity> saved;", f"{module} radio chatter tolerant restore")
-        if "lastRadioChatter.Restore" in restore:
-            raise AssertionError(f"{module} radio chatter restores its static through a typed reference")
-
-        validate_failed_restore_teardown(module)
-
-
-def function_body(source: str, signature: str) -> str:
-    body = source[source.index(signature):]
-    return body[:body.index("\n}")]
-
-
-def validate_failed_restore_teardown(module: str) -> None:
-    """A refused load deletes a partly restored map without a second error.
-
-    Teardown destructors post events, raise SIG_REMOVED and eject vehicle
-    drivers, so none of them may run script on half-read state or fail on a
-    full event queue. Saved owners, indexes and bindings that later code
-    dereferences without checking are validated or replaced on restore.
-    """
-    event = read_game_libs(f"src/{module}/gamesys/Event.cpp")
-    alloc = function_body(event, "idEvent *idEvent::Alloc(")
-    full_queue = alloc[alloc.index("if ( FreeEvents.IsListEmpty() ) {"):alloc.index("WriteDebugInfo( );")]
-    require(full_queue, "gameLocal.GameState() == GAMESTATE_SHUTDOWN", f"{module} shutdown drops events on a full queue")
-    require(full_queue, "return NULL;", f"{module} shutdown event drop")
-    post = function_body(read_game_libs(f"src/{module}/gamesys/Class.cpp"), "bool idClass::PostEventArgs(")
-    require(post, "if ( event == NULL ) {", f"{module} PostEventArgs handles a dropped event")
-
-    entity = read_game_libs(f"src/{module}/Entity.cpp")
-    prepare = function_body(entity, "void idEntity::PrepareFailedRestoreShutdown( void ) {")
-    require(prepare, "signals->signal[ i ].Clear();", f"{module} failed restore drops signal threads")
-    restore = function_body(entity, "void idEntity::Restore( idRestoreGame *savefile ) {")
-    require(restore, "entityNumber == ENTITYNUM_NONE && restoredEntityNumber != ENTITYNUM_NONE",
-            f"{module} unregistered entity number check")
-
-    vehicle = read_game_libs(f"src/{module}/vehicle/Vehicle.cpp")
-    require(function_body(vehicle, "rvVehicle::~rvVehicle ( void ) {"), "!failedRestoreShutdown",
-            f"{module} failed restore skips driver ejection")
-    require(function_body(vehicle, "void rvVehicle::PrepareFailedRestoreShutdown( void ) {"),
-            "failedRestoreShutdown = true;", f"{module} vehicle failed-restore flag")
-    actor = read_game_libs(f"src/{module}/Actor.cpp")
-    occupant = function_body(actor, "void idActor::ValidateRestoredBindings( idRestoreGame *savefile ) const {")
-    require(occupant, "position >= vehicle->GetNumPositions()", f"{module} vehicle position bound")
-
-    af = function_body(read_game_libs(f"src/{module}/AF.cpp"), "void idAF::Restore( idRestoreGame *savefile, idEntity *owner ) {")
-    require(af, "self = ( savedSelf != NULL ) ? owner : NULL;", f"{module} articulated figure owner")
-    require(af, "physicsObj.SetSelf( owner );", f"{module} articulated figure physics owner")
-    require(read_game_libs(f"src/{module}/AFEntity.cpp"), "af.Restore( savefile, this );", f"{module} AF owner argument")
-    animator = function_body(read_game_libs(f"src/{module}/anim/Anim_Blend.cpp"), "void idAnimator::Restore( idRestoreGame *savefile ) {")
-    require(animator, "savefile->ReadObject( savedEntity );", f"{module} animator keeps its owner")
-    if "savefile->ReadObject( entity );" in animator:
-        raise AssertionError(f"{module} animator restores its owner from the save")
-    constraint = function_body(read_game_libs(f"src/{module}/physics/Physics_AF.cpp"),
-                               "void idAFConstraint::Restore( idRestoreGame *saveFile ) {")
-    require(constraint, "if ( boxIndex[i] != -1 ) {", f"{module} AF constraint box index check")
-
-    client = read_game_libs(f"src/{module}/client/ClientEntity.cpp")
-    binding = function_body(client, "void rvClientEntity::ValidateRestoredBinding( idRestoreGame *savefile ) const {")
-    require(binding, "bindNode.ListHead() != &master->clientEntities", f"{module} client entity master list")
-    require(binding, "idAnimatedEntity::GetClassType()", f"{module} client entity joint master")
-    require(function_body(client, "void rvClientEntity::Restore( idRestoreGame *savefile ) {"),
-            "entityNumber == -1 && restoredEntityNumber != -1", f"{module} unregistered client entity number check")
-    require(read_game_libs(f"src/{module}/gamesys/SaveGame.cpp"), "->ValidateRestoredBinding( this );",
-            f"{module} client entity binding validation pass")
-
-    target = read_game_libs(f"src/{module}/Target.cpp")
-    influence = function_body(target, "void idTarget_SetInfluence::Restore( idRestoreGame *savefile ) {")
-    if "Append( itemNum )" in influence:
-        raise AssertionError(f"{module} influence target restores unchecked entity numbers")
-    require(function_body(target, "static int Target_ReadInfluenceEntityNumber( idRestoreGame *savefile ) {"),
-            "itemNum >= MAX_GENTITIES", f"{module} influence entity number bound")
-
-    if module == "game":
-        fire = function_body(read_game_libs("src/game/awakening/DOTEntity.cpp"),
-                             "void FireDOTEntity::Restore( idRestoreGame *savefile ) {")
-        require(fire, "num < 0 || num > 4096", "game fire burning joint bound")
-
-
 def validate_validation_wiring() -> None:
-    for relative_path in (
-        "tools/validation/opend3_validate.py",
-        ".github/workflows/push-verification.yml",
-        ".github/workflows/commit-validation.yml",
-    ):
-        require(read(relative_path), "savegame_corruption_contract.py", f"{relative_path} wiring")
+    # openD3 has no CI workflows yet (openQ4's were removed); local validation
+    # is the registration that remains.
+    require(read("tools/validation/opend3_validate.py"), "savegame_corruption_contract.py",
+            "tools/validation/opend3_validate.py wiring")
 
 
 def main() -> None:
     validate_header_fuzz_model()
     validate_ssd_restore_fuzz_model()
     validate_session_source_contract()
-    validate_gamelibs_save_payload_contract()
     validate_savegame_compat_stamp_model()
     validate_gui_register_restore_contract()
     validate_gui_winvar_initialization_contract()

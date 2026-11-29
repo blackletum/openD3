@@ -37,7 +37,7 @@ static dict_t ServerInfo( int nameBytes, int extraKeys ) {
 		if ( pair.first == "si_name" ) {
 			pair.second = std::string( nameBytes, 'N' );
 		} else if ( pair.first == "si_map" ) {
-			pair.second = "mp/q4ctf1";
+			pair.second = "game/mp/d3ctf1";
 		} else if ( pair.first == "fs_game" ) {
 			pair.second = "baseod3";
 		}
@@ -109,8 +109,9 @@ static void CheckInfoReply( int players, int nameBytes, int serverNameBytes, int
 	Check( requiredKept, "an info reply keeps every browser key the server has" );
 	// What the browser's rows, filters and details card cannot do without
 	// (ServerScan.cpp, Session_menu.cpp), whatever the required list says.
+	// Doom 3 declares no si_captureLimit: Resurrection of Evil's CTF counts captures against si_fragLimit.
 	for ( const char *key : { "si_name", "si_map", "si_gameType", "si_maxPlayers", "si_usePass", "si_pure", "fs_game",
-			"net_serverDedicated", "si_fragLimit", "si_timeLimit", "si_captureLimit", "si_spectators", "si_teamDamage" } ) {
+			"net_serverDedicated", "si_fragLimit", "si_timeLimit", "si_spectators", "si_teamDamage" } ) {
 		bool present = false;
 		for ( const auto &kept : lastKept ) {
 			present = present || kept == key;
@@ -118,8 +119,19 @@ static void CheckInfoReply( int players, int nameBytes, int serverNameBytes, int
 		Check( present, "an info reply carries the keys the browser shows" );
 	}
 	Check( limit < 0 || limit >= 8 || players > 24, "names are cut only for a crowded server" );
-	if ( players == 0 && extraKeys == 0 ) {
-		Check( dictBytes + header + list + 4 > 1100, "an info reply fills the packet with further keys" );
+	if ( players == 0 ) {
+		// Doom 3's own server info fits a packet whole; with a mod's keys it
+		// does not, and the reply is then filled rather than cut to the
+		// required keys.
+		int wholeBytes = 2;
+		for ( const auto &pair : dict ) {
+			wholeBytes += Wire( pair.first, pair.second );
+		}
+		if ( header + wholeBytes + list + 4 <= 1232 ) {
+			Check( lastKept.size() == dict.size(), "an info reply that fits carries the whole server info" );
+		} else {
+			Check( dictBytes + header + list + 4 > 1100, "an info reply fills the packet with further keys" );
+		}
 	}
 }
 

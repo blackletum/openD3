@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Compile real retained Runtime and the patched RmlUi geometry TU against existing
-compatible MSVC debug-runtime RmlUi/jsoncpp/libtess2 archives, read-only. No engine
+"""Compile real retained Runtime and the patched RmlUi geometry TU against the existing
+builddir RmlUi/jsoncpp/libtess2 archives, read-only, with the C runtime they were built with. No engine
 build, native window, OS input, or game launch. --mutations checks focused rejected
 behavioral variants; --baseline is available in the isolated review snapshot.
 """
@@ -18,6 +18,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def runtime_library_flag(repository):
+    """The cl C runtime switch the builddir archives use (Meson's b_vscrt and buildtype)."""
+    options = {row['name']: row['value'] for row in json.loads(
+        (repository / 'builddir/meson-info/intro-buildoptions.json').read_text(encoding='utf-8'))}
+    crt, debug = options.get('b_vscrt', 'from_buildtype'), options.get('buildtype') == 'debug'
+    if crt in ('static_from_buildtype', 'from_buildtype'):
+        crt = ('mt' if crt.startswith('static') else 'md') + ('d' if debug else '')
+    return {'mt': '/MT', 'mtd': '/MTd', 'md': '/MD', 'mdd': '/MDd'}[crt]
 
 
 def main():
@@ -69,12 +79,13 @@ def main():
         bound += list(reused.values())
         before.update({str(obj): sha(obj) for obj in reused.values()})
     commands = []
+    crt_flag = runtime_library_flag(repository)
 
     def build(name, compile_sources, objects=()):
         directory = out / name
         directory.mkdir()
         exe = directory / 'test.exe'
-        command = 'cl /nologo /MTd /DNDEBUG /DRMLUI_STATIC_LIB /DRMLUI_NO_THIRDPARTY_CONTAINERS /std:c++20 /EHsc /utf-8 /W3 /WX '
+        command = 'cl /nologo ' + crt_flag + ' /DNDEBUG /DRMLUI_STATIC_LIB /DRMLUI_NO_THIRDPARTY_CONTAINERS /std:c++20 /EHsc /utf-8 /W3 /WX '
         command += ' '.join('/I"' + str(path) + '"' for path in includes)
         command += ' /Fo"' + str(directory) + '/" '
         command += ' '.join('"' + str(path) + '"' for path in list(compile_sources) + list(objects))

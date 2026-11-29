@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Static regression contract for cross-platform IPv6 networking safety."""
+"""Static regression contract for cross-platform IPv6 networking safety.
+
+openD3 keeps upstream's engine networking whole. Gone from upstream's version:
+the wiring into openQ4's GitHub workflows, and the checks of upstream's user
+and build documents (docs/user/multiplayer-networking.md, the IPv6 notes of
+server-setup.md and BUILDING.md), which openD3's documentation does not carry.
+"""
 
 from __future__ import annotations
 
@@ -905,41 +911,10 @@ def validate_network_contract_wiring() -> None:
         "tools/tests/network_ipv4_support.py",
         "tools/tests/network_ipv6_support.py",
     )
-    for relative_path in (
-        ".github/workflows/commit-validation.yml",
-        ".github/workflows/push-verification.yml",
-    ):
-        workflow = read(relative_path)
-        for test_path in test_paths:
-            require(workflow, f"{test_path} \\", f"{relative_path} focused regression syntax-check wiring")
-            require(workflow, f"python {test_path}", f"{relative_path} focused regression execution wiring")
-
     validator = read("tools/validation/opend3_validate.py")
     for test_path in test_paths:
         filename = Path(test_path).name
         require(validator, f'"tools" / "tests" / "{filename}"', "local validation focused regression wiring")
-
-
-def validate_ipv6_delivery_docs() -> None:
-    networking = read("docs/user/multiplayer-networking.md")
-    for token in (
-        "IPv6",
-        "`net_ip6`",
-        "`net_enableIPv4`",
-        "`net_enableIPv6`",
-        "`net_mcast6addr`",
-        "netIPv6SelfTest",
-        "[2001:db8::1]:27650",
-    ):
-        require(networking, token, "IPv6 multiplayer networking guide")
-
-    server_guide = read("docs/user/server-setup.md")
-    for token in ("net_ip6", "IPv6", "netIPv6SelfTest"):
-        require(server_guide, token, "IPv6 server setup guide")
-
-    building = read("BUILDING.md")
-    for token in ("netIPv6SelfTest", "IPv6"):
-        require(building, token, "IPv6 self-test build guidance")
 
 
 def validate_connect_failover() -> None:
@@ -993,9 +968,6 @@ def validate_connect_failover() -> None:
     native = read("tools/tests/native/CoreSafetyTest.cpp")
     require(native, "ExerciseConnectFailover();", "native connect failover coverage")
     require(native, '"6644", true, 8, "2031"', "native interleaved candidate order")
-
-    networking = read("docs/user/multiplayer-networking.md")
-    require(networking, "the first server to answer is the one you join", "networking guide failover")
 
 
 def validate_critical_mutation_sensitivity() -> None:
@@ -1150,7 +1122,6 @@ def main() -> None:
     validate_address_type_abi()
     validate_native_endpoint_coverage()
     validate_network_contract_wiring()
-    validate_ipv6_delivery_docs()
     validate_critical_mutation_sensitivity()
     print("network_ipv6_support: ok")
 

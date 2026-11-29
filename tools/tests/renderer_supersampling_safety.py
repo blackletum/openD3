@@ -13,11 +13,11 @@ def read_repo_file(relative_path):
 
 def test_cvar_exposes_safe_supersampling_range():
     init_cpp = read_repo_file(Path("src") / "renderer" / "RenderSystem_init.cpp")
-    display_settings = read_repo_file(Path("docs") / "user" / "display-settings.md")
 
+    # openD3 has no display guide yet (upstream's docs/user/display-settings.md
+    # was removed), so only the cvar itself is checked here.
     assert_true('"r_screenFraction", "100"' in init_cpp, "r_screenFraction should keep native resolution as the default")
     assert_true("10, 200" in init_cpp, "r_screenFraction should expose the guarded 10..200 range")
-    assert_true("Main-scene resolution scale percentage (`10..200`)" in display_settings, "display guide should document the guarded supersampling range")
 
 
 def test_legacy_crop_does_not_run_above_native():

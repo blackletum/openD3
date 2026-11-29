@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-"""Source contract for OpenXR virtual reality (docs/dev/archive/2026-10-18/plans/2026-10-02-openxr-vr.md).
+"""Source contract for the engine's OpenXR virtual reality.
 
-Pins what keeps VR safe to ship without a headset in CI:
+openD3 keeps upstream's engine-side VR: the OpenXR system, the renderer's stereo
+targets and the test runtime. Doom 3's game API has no VR hooks (roadmap
+GAME-11), so the game-side checks upstream made (tracked hands, the hand-held
+weapon, the body, wrist displays, event haptics, per-eye aim marker and
+temporal chain), its VR guide and plan, and its runtime smokes on Quake 4 maps
+are not part of this contract. What it pins, without a headset:
 - the Khronos loader is pinned, built statically and only into the SDL3 client
   on Windows and Linux, and on Android into the Meta Quest flavor and the
   diagnostic emulator; dedicated servers and the test runtime never install it;
-- the renderer and game ABIs grew append-only (render API 21, game API 50)
-  and renderView_t's off-axis fields default to a symmetric view;
-- on Vulkan (render API 32) the runtime creates the renderer's instance and
-  device (XR_KHR_vulkan_enable2), the session binds that device, the renderer
-  copies its own targets into the swapchain images and waits for its GPU work
-  before the engine destroys a swapchain, and the test runtime speaks it too;
-- an OpenGL renderer on EGL (native Wayland, render API 32) binds through
-  XR_MNDX_egl_enable, which the test runtime speaks on Linux;
-- on Android (AND-05, Meta Quest) the loader is upstream's JNI runtime-broker
-  build, initialized with the app's Java handles; the GLES module presents
-  through XR_KHR_opengl_es_enable with its program and texture caches told of
-  the sRGB decode draw, and the test runtime speaks it for the emulator;
+- the renderer ABI grew append-only (render API 41 now) and renderView_t's
+  off-axis fields default to a symmetric view;
+- on Vulkan the runtime creates the renderer's instance and device
+  (XR_KHR_vulkan_enable2), the session binds that device, the renderer copies
+  its own targets into the swapchain images and waits for its GPU work before
+  the engine destroys a swapchain, and the test runtime speaks it too;
+- an OpenGL renderer on EGL (native Wayland) binds through XR_MNDX_egl_enable,
+  which the test runtime speaks on Linux;
+- on Android (Meta Quest) the loader is upstream's JNI runtime-broker build,
+  initialized with the app's Java handles; the GLES module presents through
+  XR_KHR_opengl_es_enable with its program and texture caches told of the sRGB
+  decode draw, and the test runtime speaks it for the emulator;
 - optional runtime services: the refresh rate (XR_FB_display_refresh_rate,
   vr_refreshRate), CPU/GPU levels and thermal reports
   (XR_EXT_performance_settings, vr_performanceLevel) and, on Android, the
@@ -25,18 +30,11 @@ Pins what keeps VR safe to ship without a headset in CI:
 - engines without OpenXR, and dedicated servers, run the null VR system;
 - controller input enters through the gamepad key path, never synthesised OS
   input, and every action name the runtime shows is localised;
-- both game modules draw the aim marker into each eye between its 3D pass and
-  its fade;
 - a stereo frame shares view-independent work between the eyes and keeps
-  eye-dependent work per eye (VR-04): the second eye emits the first eye's
-  world-GUI quads, a remote camera renders once per frame, and mirror,
-  reflection, refraction and x-ray render maps render once per eye;
-- the player's own body in the headset (vr_body) is a second render entity
-  seen in the player's own view only, posed on every draw from the tracked
-  head and hands by the shared solver (VRBody.h) in both game modules, with
-  the view weapon's forearms swung to meet it; a gun held in the hand is not
-  depth-hacked in front of the world;
-- the user guide, developer plan, licence notice and runtime smoke exist.
+  eye-dependent work per eye (VR-04), and each eye keeps its own temporal
+  history in the renderer (VR-05);
+- the shared body solver (VRBody.h) and the renderer's reflected-model
+  winding, headset detection (VR-08) and the licence notice.
 """
 from __future__ import annotations
 
@@ -95,7 +93,7 @@ def check_build() -> None:
 
 def check_abi() -> None:
     api = read("src/renderer/RenderModuleAPI.h")
-    require(api, "#define RENDER_API_VERSION			39", "renderer module ABI v39")
+    require(api, "#define RENDER_API_VERSION			41", "renderer module ABI v41")
     require(api, "void			( *RendererDeviceEvent )( int event );	// renderDeviceEvent_t",
             "the device lifetime service retains its signature")
     services = api[api.index("typedef struct renderModuleServices_s {"):api.index("} renderModuleServices_t;")]
@@ -139,17 +137,9 @@ def check_abi() -> None:
                   "float					fovTanDown = 0.0f;"):
         require(render_world, field, "renderView_t keeps existing views symmetric")
 
-    game = read("src/game/Game.h")
-    require(game, "const int GAME_API_VERSION\t\t= 66;", "game module ABI v66")
-    import_block = game[game.index("struct gameImport_t {"):game.index("struct gameExport_t {")]
-    # Append-only ABI: vrSystem (v50) keeps its slot; later members follow it.
-    if not import_block.rstrip().rstrip("};").rstrip().endswith(
-            "idVRSystem *				vrSystem;				// tracked head/controller poses (never NULL)\n"
-            "	idUsercmdGen *				usercmdGen;				// late-look input sampling (draw pass only)\n"
-            "	gameModuleMode_t			mode;					// campaign or network play (API 64)"):
-        raise AssertionError("gameImport_t must keep vrSystem in place, followed only by usercmdGen (v54) and mode (v64)")
-    require(read("src/game/Game_local.cpp"), "vrSystem\t\t\t\t\t= import->vrSystem;", "the game module binds the VR system")
-    require(read("src/framework/Common.cpp"), "gameImport.vrSystem\t\t\t\t\t= ::vrSystem;", "the engine exports its VR system")
+    # openD3's game API is Doom 3's (GAME_API_VERSION 8, src/game/Game.h): it imports
+    # no VR system, so upstream's gameImport_t.vrSystem slot and its binding in the
+    # game module are not checked (roadmap GAME-11).
 
 
 def check_vulkan() -> None:
@@ -191,8 +181,6 @@ def check_vulkan() -> None:
     for token in ("XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,", "TR_EXT_ENTRY( xrCreateVulkanDeviceKHR, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME ),",
                   "#define VK_NO_PROTOTYPES"):
         require(runtime, token, "the test runtime speaks XR_KHR_vulkan_enable2 through the application's loader")
-    require(read("tools/tests/openxr_vr_smoke.py"), 'parser.add_argument("--render-api", choices=("gl", "vulkan"), default="gl")',
-            "the VR smoke runs on either renderer")
 
 
 def check_egl() -> None:
@@ -258,8 +246,9 @@ def check_android() -> None:
     gradle = read("mobile/android/app/build.gradle")
     require(gradle, "throw new GradleException('Only the diagnostic x86_64 emulator APK may carry the OpenXR test runtime.')",
             "only the debuggable emulator APK may pack the test runtime")
-    activity = read("mobile/android/app/src/main/java/com/darkmatter/opend3/openD3Activity.java")
-    require(activity, '"+set", "vr_enable", "1",', "a headset build starts in VR")
+    # Upstream's activity starts a headset build in VR (vr_enable 1, no touch
+    # controls, no mirror). openD3Activity.java has no headset branch, so that
+    # check is not made here; see the QA-02 notes (roadmap PLAT-03, GAME-11).
 
 
 def check_runtime_services() -> None:
@@ -306,8 +295,6 @@ def check_play_space() -> None:
             "several announced moves recentre once, after the last")
     require(read("tools/tests/openxr/OpenXRTestRuntime.cpp"), 'command == "recenter"',
             "the test runtime can recentre its LOCAL spaces ahead of time")
-    require(read("tools/tests/openxr_vr_playspace_smoke.py"), "the head while the runtime's recentre is still pending",
-            "the play-space smoke holds the origin until the runtime's recentre applies")
 
 
 def check_temporal() -> None:
@@ -334,13 +321,8 @@ def check_temporal() -> None:
     require(read("src/renderer/Vulkan/vk_PostProcess.cpp"),
             "VK_PostProcess_SelectTemporalMotionSlot( viewDef != NULL ? viewDef->temporalHistorySlot : 0 );",
             "Vulkan keeps motion-vector history per eye")
-    game = read("src/game/PlayerView.cpp")
-    require(game, "\t\tgameLocal.SelectTemporalHistorySlot( eye );\n\t\tSingleView( hud, &eyeView, RF_NO_GUI | RF_PRIMARY_VIEW );",
-            "the single-player scene chain swaps in each eye's history")
-    require(read("src/game/Game_render.cpp"), "gameRender.temporalHistorySlot * 2 + i,",
-            "the game allocates history images per eye")
-    require(read("tools/tests/openxr_vr_temporal_smoke.py"), "each eye should resolve from its own history",
-            "the simulated-runtime smoke qualifies per-eye history")
+    # Upstream's game swaps each eye's history into its scene chain (PlayerView.cpp,
+    # Game_render.cpp); Doom 3's game draws no eyes of its own (roadmap GAME-11).
 
 
 def check_stereo_sharing() -> None:
@@ -369,9 +351,6 @@ def check_stereo_sharing() -> None:
             "the eye subview key separates the frame's targets")
     require(read("src/renderer/TemporalPresentation.cpp"), "return R_VR_FrontEndEye();",
             "temporal presentation and stereo sharing agree on the eye")
-    share = read("tools/tests/openxr_vr_stereo_share_smoke.py")
-    require(share, 'assert 2 * stereo["shared"] == stereo["guis"]', "the share smoke requires every second eye's GUI shared")
-    require(share, 'assert stereo["eye_subviews"] == 2 * flat["eye_subviews"]', "the share smoke requires a mirror per eye")
 
 
 def check_engine() -> None:
@@ -387,42 +366,13 @@ def check_engine() -> None:
     require(system, 'idCVar vr_pauseOnFocusLoss( "vr_pauseOnFocusLoss", "1",', "single player pauses when the headset loses focus")
     require(read("src/framework/Session.cpp"), "if ( !VR_ConsumeFocusLoss() || !vr_pauseOnFocusLoss.GetBool() ) {",
             "the session consumes every focus loss and pauses only when asked to")
-    require(read("tools/tests/openxr_vr_smoke.py"), "losing input focus in gameplay did not pause single player",
-            "the single-player smoke requires the pause")
-    # single player vehicles: the eye sits on the turret's axis and the turret
-    # follows the head; multiplayer has no vehicles and keeps them flat
-    player = read("src/game/Player.cpp")
-    require(player, '( IsInVehicle() && !cvarSystem->GetCVarBool( "vr_vehicleStereo" ) )',
-            "single player vehicles render in stereo unless vr_vehicleStereo is off")
-    require(player, "seat->GetVRSeat( origin );", "a vehicle seat puts the eye on its turret's axis")
+    # The game-side halves (vehicle seats, room-scale steps, the hand's focus trace,
+    # the hand-held view weapon, the weapon wheel, the per-eye aim marker, vignette
+    # and wrist displays) live in upstream's SDK-licensed game; Doom 3's game API has
+    # no VR hooks (roadmap GAME-11), so only the engine's side is pinned here.
     # an eye's off-axis culling planes are unit planes, so the radius test keeps boxes reaching into the eye
     require(read("src/renderer/tr_main.cpp"), "\t\tfor ( i = 0; i < 4; i++ ) {\n\t\t\ttr.viewDef->frustum[i].Normal().Normalize();",
             "the off-axis frustum's side planes are normalized")
-    # a vehicle's turns carry the seat from boarding: scripts turn vehicles as they seat the player
-    require(player, "// the seat follows the vehicle's turns from here, not from the first",
-            "the seat's turn carry starts when the player boards")
-    require(player, "\t\tFaceVRVehicleSeat( entered, seat, vrFrame );",
-            "boarding faces the seat along the vehicle's eye")
-    # a seat restored from a save faces the vehicle's eye again: its facing is
-    # not saved, and the body yaw a load resets returns with the first VR usercmd
-    require(player, "\tvrVehicleSeatPending = true;\n\tvrRoomScaleStepTime = -1;",
-            "a restored seat waits to face the vehicle's eye")
-    require(player, "if ( stereo && vrVehicleSeatPending && ( usercmd.buttons & BUTTON_VRAIM ) != 0 ) {\n\t\tFaceVRVehicleSeat( vehicle, position, frame );",
-            "the restored seat faces the vehicle's eye once VR drives the usercmd")
-    # room scale moves the tracking space a whole step at once; the eye drawn a
-    # tic behind the body carries the rest of the step (one game module, both modes)
-    for module in ("src/game/Player.cpp",):
-        source = read(module)
-        require(source, "\t\torigin += VRRoomScaleLag( fraction );\n\t}\n\tApplyPresentationLookToView( origin, axis );",
-                f"{module}: the interpolated eye carries the room-scale step it has not covered")
-        require(source, "vrSystem->ShiftTrackingOrigin(", f"{module}: room scale shifts the tracking space")
-        require(source, "vrRoomScaleStepTime = gameLocal.time;", f"{module}: a taken step belongs to its tic's sample")
-    require(read("src/game/PlayerView.cpp"),
-            "player->VRRoomScaleStepping() ? idMath::Fabs( velocity * physics->GetGravityNormal() ) : velocity.Length()",
-            "multiplayer's vignette leaves a room-scale step's speed out")
-    # VR damage numbers project through the headset's HUD layer, not the last eye
-    require(read("src/game/mp/HitFeedback.cpp"), "objectiveMarker::ProjectOnHud(",
-            "damage numbers in the headset project through the HUD layer")
     # demos recorded in VR keep the eyes' 2D out and play the left eye
     require(read("src/renderer/GuiModel.cpp"), "tr.guiRecursionLevel != 0 || R_VR_FrontEndEye() >= 0 ) {",
             "a demo records no eye's 2D")
@@ -444,49 +394,11 @@ def check_engine() -> None:
     require(gl_present, "if ( !rb_vrCleared[0] || !RB_VR_BlitToImage( tr.vrTargets[0], tr.vrFrame.screenImage, "
                         "tr.vrFrame.screenWidth, tr.vrFrame.screenHeight ) ) {\n\t\ttr.vrFrameResult.presented = false;",
             "an OpenGL virtual screen the frame did not draw or copy is not presented")
-    # world GUIs, characters and usable things answer the weapon hand where it points
-    # (one Player.cpp serves both modes: multiplayer keeps the eye, which the server can trace, as game_mp did)
-    require(player, "start = GetEyePosition();\n\tif ( !gameLocal.isMultiplayer ) {\n\t\t// openD3 VR: the weapon hand points at world GUIs",
-            "the focus trace starts where the weapon hand aims in single player")
-    require(player, "\t\tif ( !GetVRAimOrigin( start ) ) {\n\t\t\tGetVRHeadOrigin( start );\n\t\t}\n\t}\n\tend = start + viewAngles.ToForward() * 768.0f;",
-            "the focus trace runs from the weapon hand along its aim, or from the tracked head that aims")
-    require(read("src/game/vehicle/VehicleParts.cpp"), "vrDriver->GetVRVehicleAim( vrSeatAim, vrWorldAim )",
-            "a turret driven in VR follows the head without dropping rotation")
-    # (one GetVRView serves both modes: the multiplayer arm is game_mp's condition, the other game_sp's)
-    require(read("src/game/Player.cpp"), "const bool flatView = gameLocal.isMultiplayer ?\n"
-            "\t\t( gameLocal.GetCamera() != NULL || privateCameraView != NULL || spectating\n"
-            "\t\t\t|| pm_thirdPerson.GetBool() || IsInVehicle() || vrPresentationCamera\n"
-            "\t\t\t|| ( health <= 0 && ( pm_thirdPersonDeath.GetBool() || g_deathCamera.GetBool() ) ) ) :\n"
-            "\t\t( gameLocal.inCinematic || gameLocal.GetCamera() != NULL || privateCameraView != NULL\n"
-            "\t\t\t|| pm_thirdPerson.GetBool() || ( health <= 0 && pm_thirdPersonDeath.GetBool() )\n"
-            "\t\t\t|| ( IsInVehicle() && !cvarSystem->GetCVarBool( \"vr_vehicleStereo\" ) ) );\n"
-            "\tif ( flatView ) {\n\t\treturn false;",
-            "multiplayer, which has no vehicles, keeps them and the Arena's authored shots on the floating screen")
     # the aim's pitch is the tracked hand's own on both ends of the wire
     require(read("src/framework/UsercmdGen.cpp"), "cmd.buttons |= BUTTON_VRAIM;", "a tracked aim marks its usercmds")
-    for module in ("src/game/Player.cpp",):
-        player = read(module)
-        require(player, "if ( ( usercmd.buttons & BUTTON_VRAIM ) != 0 ) {\n\t\tdelta.pitch = 0.0f;",
-                f"{module} keeps no pitch offset on a tracked aim")
-        require(player, "if ( !vrAim && !centerView.IsDone( gameLocal.time ) ) {",
-                f"{module} does not level a tracked aim when the view is centred")
-    require(read("src/game/gamesys/WeaponWheel.inl"),
-            '( trackedAim || !cvarSystem->GetCVarBool( "ui_retained" ) ) ) {',
-            "turning the weapon hand steers the wheel under either interface")
-    # the weapon-hand stick picks on an open wheel without moving the gun, and neither turns nor pages meanwhile
-    require(read("src/game/gamesys/WeaponWheel.inl"), "if ( trackedAim && WeaponWheelVRStick( vrStick ) ) {",
-            "a tracked hand's stick points the open wheel")
     require(read("src/sys/openxr/OpenXRSystem.cpp"),
             'const bool radialOpen = cvarSystem->GetCVarInteger( "ui_radialOwner" ) != 0;',
             "the engine hands the weapon-hand stick to an open radial instead of turning")
-    # stock view models are built at about half life size: the hand-held one is drawn larger, its grip with it
-    require(read("src/game/Weapon.cpp"), "return axis * owner->GetVRWeaponScale();",
-            "the hand-held view model is drawn at vr_weaponScale")
-    require(read("src/game/Player.cpp"), "barrel, grip * GetVRWeaponScale(), origin, axis );",
-            "the scaled gun still meets the hand at its grip")
-    for call in ("VRBody_AimViewArm( arm, ( elbow - origin ) * toModel, vrArmJoints );\n\t\t\tShortenVRViewForearm( arm, scale, vrArmJoints );",
-                 "VRBody_AimViewArm( arm, ( elbow - origin ) * toModel, vrArmJoints );\n\t\t\tShortenVRViewForearm( arm, scale, vrArmJoints );\n\t\t}\n\t\t// The free hand's index fingertip as drawn"):
-        require(read("src/game/Weapon.cpp"), call, "each scaled forearm is pressed back to the length its elbow was solved for")
     # the menu pointer is a controller: its motion and clicks keep controller prompts
     key_input = read("src/framework/KeyInput.cpp")
     require(key_input, "key_lastInputFamily = VR_HasInputFocus() ? KEY_INPUT_FAMILY_CONTROLLER : KEY_INPUT_FAMILY_DESKTOP;",
@@ -506,43 +418,6 @@ def check_engine() -> None:
     require(read("src/sys/openxr/OpenXRSystem.cpp"),
             "( vr_aimMode.GetInteger() == VR_AIM_HAND && !vr_hudOnSight.GetBool() ) ? vr_hudHeightOffset.GetFloat() : 0.0f;",
             "the HUD hangs on the line of sight while the head aims a vehicle")
-    # (multiplayer has no vehicle in stereo and clears it, as game_mp did)
-    require(read("src/game/PlayerView.cpp"), 'cvarSystem->SetCVarBool( "vr_hudOnSight", !gameLocal.isMultiplayer && player->IsInVehicle() );',
-            "a vehicle seat in stereo asks for the HUD on the line of sight")
-    for module in ("src/game/PlayerView.cpp",):
-        # (single player's scene chain keeps each eye's temporal history apart, VR-05; one
-        # PlayerView serves both modes, and multiplayer's view does not read that history)
-        slot_restore = "\t\tgameLocal.SelectTemporalHistorySlot( 0 );\n"
-        require(read(module), "\t\tSingleView( hud, &eyeView, RF_NO_GUI | RF_PRIMARY_VIEW );\n" + slot_restore +
-                              "\t\t// the flat wash that stands in for the underwater pass belongs in the eyes\n"
-                              "\t\tLiquidWash();\n"
-                              "\t\t// the wrists stand where the lens shows them, whatever a zoom magnifies\n"
-                              "\t\tVRWrist_DrawEye( lensView );\n"
-                              "\t\tVR_DrawComfortVignette( lensView, headForward, vignette, vignetteMaterial );\n\t\tif ( drawAimMarker ) {\n"
-                              "\t\t\tVR_DrawAimMarker( eyeView, aimMarker, aimLaser, aimMaterial );\n\t\t}\n"
-                              "\t\tif ( vrFrame.menuPointer ) {\n"
-                              "\t\t\tVR_DrawPointerBeam( eyeView, pointerHand, pointerForward, pointerEnd, vrFrame.menuPointerHit, aimMaterial );\n"
-                              "\t\t}\n\t\tScreenFade();",
-                f"{module} washes, draws the wrist displays, vignettes and marks the aim (or a menu's pointer beam, VR-09) in each eye "
-                "over its 3D pass, under its fade")
-        require(read(module), "const bool drawAimMarker = !vrFrame.menuPointer && vrFrame.aimLaser != VR_AIM_LASER_OFF",
-                "with a menu up the hand's beam takes the place of the gun's laser")
-        require(read(module), "\tif ( !vrFrame.menuUp ) {\n\t\tVRWrist_SetGuiPass( wrists );\n\t\tSingleView( hud, view, RF_GUI_ONLY );\n"
-                "\t\tVRWrist_SetGuiPass( false );\n\t}",
-                "with a menu up the HUD stays out of the screen image the menu's panel shows; the GUI pass knows when the "
-                "status is on the wrists (VR-09)")
-        check_wrists(module)
-        # the vignette is fixed to the lens: a weapon's zoom, which narrows the eye's frustum, must not push it out of view
-        # centred where the head looks, the same direction in both eyes, so canted displays fuse it
-        require(read(module), "\t\theadForward = headAxis[0];\n", f"{module} centres the vignette on the head's forward")
-        require(read(module), "\t\tconst renderView_t lensView = eyeView;\n\t\tif ( zoomScale < 1.0f ) {",
-                f"{module} keeps the eye as the lens shows it for the vignette")
-        # the vignette follows artificial motion only, read from the engine's cvar
-        require(read(module), 'cvarSystem->GetCVarFloat( "vr_comfortVignette" )',
-                f"{module} reads the vignette setting without touching the frame state")
-        # a zoom magnifies each eye by the weapon's own ratio; the dot alone marks it
-        require(read(module), "const float zoomScale = player->VRZoomScale();",
-                f"{module} magnifies the eyes for a weapon's zoom")
 
     openxr = read("src/sys/openxr/OpenXRSystem.cpp")
     for banned in ("SendInput", "keybd_event", "mouse_event", "XTest"):
@@ -596,45 +471,8 @@ def check_audit_leads() -> None:
     for call in ("xrApplyHapticFeedback", "xrGetCurrentInteractionProfile", "requestRefreshRate", "setPerformanceLevel"):
         require(openxr, f"CheckOptional( {call}(", f"{call} is optional")
     require(openxr, "void idVRSystemOpenXR::TurnBody( float yawDegrees ) {", "the engine turns the body for a multiplayer facing")
-    for tree in ("game",):
-        weapon = read(f"src/{tree}/Weapon.cpp")
-        require(weapon, "gameLocal.TracePoint( owner, clearance, playerViewOrigin, muzzleOrigin, MASK_SHOT_RENDERMODEL, owner );",
-                f"{tree}: a hand-held muzzle stays short of a wall")
-        require(weapon, "\t\t\tif ( owner->IsVRHandAiming() ) {\n\t\t\t\tstart = playerViewOrigin;\n\t\t\t}\n",
-                f"{tree}: a projectile's way is cleared from the hand")
-    # single player clears a hand-held shot from the body's eye with the shot's own clip mask
-    # (openxr_vr_wall_clearance_smoke.py proves it in game); multiplayer keeps the paths above
-    weapon = read("src/game/Weapon.cpp")
-    player = read("src/game/Player.cpp")
-    require(player, "bool idPlayer::ClearVRShot( const idVec3 &eye, const idVec3 &hand, idVec3 &launch, int clipMask,",
-            "one clearance for every hand-held single-player shot")
-    require(player, "ClearVRShot( firstPersonViewOrigin, handOrigin, origin, MASK_SHOT_RENDERMODEL );",
-            "the weapon hand is cleared from the body's eye, not the lifted tracking origin")
-    require(weapon, "const bool vrHandShot = owner->IsVRHandAiming() && !gameLocal.isMultiplayer;",
-            "the muzzle's single-player clearance leaves multiplayer alone")
-    require(weapon, "vrShotCleared = owner->ClearVRShot( owner->firstPersonViewOrigin, playerViewOrigin, muzzleOrigin, GetVRShotClipMask( altAttack ) );",
-            "the muzzle is cleared with the shot's own clip mask")
-    require(weapon, "if ( owner->IsVRHandAiming() && !gameLocal.isMultiplayer ) {\n\t\t\t\t// single player: from the body's eye through the hand, with this",
-            "a projectile's launch is cleared with its own box and clip mask in single player only")
-    require(weapon, "return dict.GetNumKeyVals() > 0 ? idProjectile::GetClipMask( &dict ) : MASK_SHOT_RENDERMODEL;",
-            "a projectile weapon's shot mask is its projectile's")
-    require(weapon, "const int clipMask = idProjectile::GetClipMask( &proj->spawnArgs );",
-            "the launch is cleared with the mask Launch gives the projectile")
-    require(player, "const int shotMask = armed ? weapon->GetVRShotClipMask( zoomed ) : MASK_SHOT_RENDERMODEL;",
-            "the aim marker stops where the weapon's own shot stops")
-    require(read("src/game/Projectile.cpp"), "clipMask = GetClipMask( &spawnArgs );", "Spawn and the VR clearance share one clip mask")
-    require(read("src/game/weapon/WeaponLightningGun.cpp"), "ClearVREffectOrigin( origin );", "the lightning beam leaves the near side of a wall")
-    require(read("src/game/Player.cpp"), "VR_RoomScaleCatchUp( distance, freeRadius, 5.0f * frame.unitsPerMetre * MS2SEC( gameLocal.msec ) );",
-            "room scale catches up at a sprint")
-    mp = read("src/game/Player.cpp")
-    require(mp, "vrSystem->TurnBody( handFromHead );", "a multiplayer client turns its head onto the server's facing")
-    require(mp, "if ( !gameLocal.isClient && ( usercmd.buttons & BUTTON_VRAIM ) != 0 && GetVRHandFromHead( handFromHead ) ) {",
-            "the listen server's own player turns its delta directly")
-    # (one UpdateViewAngles serves both modes: single player asks its own headset alone, as game_sp did)
-    require(mp, "const bool vrTrackedAim = gameLocal.isMultiplayer ? ( ( usercmd.buttons & BUTTON_VRAIM ) != 0 || vrHeadset ) : vrHeadset;",
-            "the server knows a VR client by its usercmd in frozen views")
-    require(mp, "\tif ( wheelHoldsView && !vrTrackedAim ) {\n\t\tUpdateDeltaViewAngles( viewAngles );",
-            "a held view leaves a tracked aim's delta as it is in both modes")
+    # The hand-held shot clearances, room-scale catch-up and multiplayer facing are
+    # upstream's game code (Weapon.cpp, Player.cpp); Doom 3's game has none (GAME-11).
 
 
 def check_body() -> None:
@@ -655,43 +493,9 @@ def check_body() -> None:
                      "VR_RoomScaleCatchUp", "VR_ModelYawFollow", "VR_TrackpadRegion"):
         require(math, f" {function}( ", "the body's geometry is free of any model")
         require(native, f"{function}( ", "the body's geometry is natively tested")
-    for tree in ("game",):
-        local = read(f"src/{tree}/Game_local.cpp")
-        begin = local.index("\tplayer->BeginVRBody();\n")
-        weapon = local.index("player->weaponViewModel->UpdatePresentationWeapon( player->CanShowWeaponViewmodel() );", begin)
-        finish = local.index("\tplayer->FinishVRBody();\n", weapon)
-        if not begin < weapon < finish:
-            raise AssertionError(f"{tree}: the draw pass poses the trunk, then the view weapon's arms, then the body's")
-        player = read(f"src/{tree}/Player.cpp")
-        require(player, "\tbody.allowSurfaceInViewID = entityNumber + 1;\n", f"{tree}: the body is seen in the player's own view only")
-        require(player, "\tbody.noShadow = true;\n", f"{tree}: the model everyone else sees casts the shadow")
-        require(player, "|| health <= 0 || spectating || IsHidden() || renderEntity.hModel == NULL ) {\n\t\tFreeVRBody();",
-                f"{tree}: no body for the dead, spectators or hidden drivers")
-        require(player, "\t\tvrBodySeated = true;\n\t\tvrBodyMode = VR_BODY_TORSO;", f"{tree}: an exposed seat shows the seat's own pose")
-        require(player, "for ( int hand = 0; hand < VR_NUM_HANDS && !vrBodySeated; hand++ ) {", f"{tree}: a seated body keeps its hands on the controls")
-        require(player, "modelYaw = VR_ModelYawFollow( vrModelYaw, viewAngles.yaw, viewAngles.pitch );",
-                f"{tree}: the model holds its heading while the gun points at the floor or the sky")
-        require(player, "vrBodyAxis = VR_TrackingAxis( trackingYaw + vrBodyYaw );", f"{tree}: the torso's heading rides the tracking space")
-        weapon_source = read(f"src/{tree}/Weapon.cpp")
-        require(weapon_source, "const idJointMat *rvWeapon::PoseVRArms(", f"{tree}: the view weapon's arms meet the body")
-        require(weapon_source, "renderEntity.weaponDepthHackInViewID = owner->IsVRHandAiming() ? 0 : owner->entityNumber + 1;",
-                f"{tree}: a gun in the hand keeps its true place in depth")
-        # a left-handed hold: the view model's arms mirrored across the barrel
-        # plane by an entity of their own, the gun as modelled
-        require(weapon_source, "\tif ( mirrored && !vrArmsMirrorable ) {\n\t\thideSurfaces |= vrArmSurfaces;\n\t\treturn NULL;",
-                f"{tree}: a view model that cannot be mirrored leaves the body's own arms to the left hand")
-        require(weapon_source, "VRBody_MirrorPlacement( origin, axis, vrHoldMuzzle, VRBody_BarrelNormal( vrHoldBarrel ), origin, axis );",
-                f"{tree}: the left-handed arms are mirrored across the barrel plane")
-        require(weapon_source, "mirroredArms.suppressSurfaceMask = presentationRenderEntity.suppressSurfaceMask | ~armSurfaces;",
-                f"{tree}: the mirrored entity draws the arms alone")
-        require(weapon_source, "presentationRenderEntity.suppressSurfaceMask |= armSurfaces;",
-                f"{tree}: the gun drawn as modelled hides its own arms")
-        require(weapon_source, "vrHoldGripLeft = VRBody_MirrorPoint( vrHoldGrip, vrHoldMuzzle, VRBody_BarrelNormal( vrHoldBarrel ) );",
-                f"{tree}: the left hand grips the right grip's mirror image")
-        require(weapon_source, "\t\tif ( mirrored ) {\n\t\t\t// Mirrored, the model's left hand supports with the right\n",
-                f"{tree}: the mirrored support hand follows the right controller's mirror image")
-        require(player, "weapon->GetVRHold( barrel, grip, frame.weaponHand == VR_HAND_LEFT );",
-                f"{tree}: the gun sits in the left hand by the mirrored grip")
+    # The body itself is posed and drawn by upstream's game (Game_local.cpp, Player.cpp,
+    # Weapon.cpp); Doom 3's game has no VR body (roadmap GAME-11). The engine's shared
+    # solver and the renderer's reflected winding are pinned.
     body = read("src/framework/VRBody.h")
     require(body, "\tconst idVec3 shifted = origin + ( normal * ( 2.0f * ( point * normal ) ) ) * axis;\n\tmirroredAxis = reflect * axis;",
             "VRBody_MirrorPlacement may write over its own arguments")
@@ -766,120 +570,30 @@ def check_detection() -> None:
     require(session, "vr_offerAnswered.SetBool( true );", "either answer is kept")
     require(read("src/framework/Session_menu.cpp"), "if ( !Session_VROfferAnswer( msgFireBack[ 0 ].c_str() ) ) {",
             "the question's answers apply in the session, not as menu commands")
-    smoke = read("tools/tests/openxr_vr_detection_smoke.py")
-    for case in ("no-runtime", "offer-no", "offer-yes", "auto-late", "auto-launch"):
-        require(smoke, f'"{case}" in cases', "the detection smoke covers every case")
-    require(smoke, "with VR Mode off the runtime was loaded", "the smoke proves stage one loads no runtime")
     runtime = read("tools/tests/openxr/OpenXRTestRuntime.cpp")
     require(runtime, '"OPEND3_XR_TEST_HEADSET"', "the test runtime can have no headset, or one that connects later")
     require(runtime, "return XR_ERROR_FORM_FACTOR_UNAVAILABLE;", "a runtime without a headset answers as real ones do")
 
 
-def check_wrists(view_module: str) -> None:
-    """The status on the wrists (vr_hudMode 1, VR-09): two displays drawn in the eyes, and the stock HUD, the
-    objective notices and the engine's old wrist band standing down."""
-    view = read(view_module)
-    require(view, "VRWrist_Prepare( wristStatus, vrFrame, eyeOrigin, trackingYaw, wrists && !vrFrame.menuUp, wrists && !vrFrame.menuUp );",
-            "the wrists and the damage arcs stand down while a menu takes the hands")
-    require(view, "if ( player->objectiveSystem && ( !VRWrist_HudOnWrists() || player->VRObjectivesInFront() ) ) {",
-            "with the status on the wrists the objective notices go there; open objectives and a failure stay in front")
-    player = read("src/game/Player.cpp")
-    require(player, "\t\tif ( !VRWrist_HudOnWrists() ) {\n\t\t\tDrawHudWithStatusBar( _hud );\n\t\t}\n\t\tif ( !gameLocal.isMultiplayer ) {\n"
-            "\t\t\tDrawWeaponWheel();", "the stock HUD is not drawn while the status is on the wrists; the weapon wheel still is")
-    require(player, 'VRWrist_NotePickup( itemName, item->GetString( "inv_icon" ) );', "inventory pickups reach the off hand's display")
-    require(player, 'VRWrist_NotePickup( common->GetLocalizedString( langToken ), item->spawnArgs.GetString( "inv_icon" ) );',
-            "item pickups reach the off hand's display")
-    require(player, "VRWrist_NoteObjective( info.title.c_str(), false );", "a new objective reaches the off hand's display")
-    require(player, "VRWrist_NoteObjective( title, true );", "a completed objective reaches the off hand's display")
-    require(player, 'status.strogg = hud != NULL && idStr::FindText( hud->Name(), "strogg", false ) >= 0;',
-            "the Strogg HUD (hud_strogg, q4xhud_strogg) picks the Strogg colours")
-    wrist = read("src/game/VRWristDisplay.cpp")
-    for needle, why in (
-            ("const int weaponHand = frame.weaponHand == VR_HAND_LEFT ? VR_HAND_LEFT : VR_HAND_RIGHT;", "left-handed play swaps the wrists"),
-            ('declManager->FindMaterial( "gfx/guis/hud/icons/item_health" )', "the stock health icon"),
-            ('declManager->FindMaterial( "gfx/guis/hud/icons/item_armor" )', "the stock armor icon"),
-            ('declManager->FindMaterial( "gfx/guis/hud/icons/icon_infinity" )', "the stock infinity sign for the blaster and gauntlet"),
-            ("uiManager->BuildHudText(", "text is shaped by the UI's localized font policy"),
-            ("panel.alpha *= HOLDING_DIM;", "the off hand's display dims while it holds the foregrip"),
-            ("VRWrist_NearFade( metres )", "a display near the eyes fades out"),
-            ("const palette_t &palette = status.strogg ? stroggPalette : marinePalette;", "the Strogg HUD's colours after the Stroggification")):
-        require(wrist, needle, why)
-    openxr = read("src/sys/openxr/OpenXRSystem.cpp")
-    for gone in ("VR_WRIST_BAND", "XrCompositionLayerQuad wrist;", "VR_WristCentre"):
-        if gone in openxr:
-            raise AssertionError(f"the engine no longer crops the HUD onto a wrist layer ({gone})")
-    cvars = read("src/framework/VRSystem.cpp")
-    require(cvars, 'idCVar vr_hudMode( "vr_hudMode", "1",', "the wrists are the default in a headset")
-    require(cvars, 'idCVar vr_wristWidth( "vr_wristWidth", "0.11",', "each wrist display is 11 cm wide")
-    require(read("src/ui/UserInterfaceRetained.cpp"), '{"vr_hudMode",{0,0,1,true,{},{1,0}}}', "the Status Display row may set vr_hudMode")
-    require(read("tools/ui/retained_game.py"), 'choice("game_vrhud", "#str_233560", "vr_hudMode", "#str_233561", (1, 0)),',
-            "the Virtual Reality tab offers On Wrists or HUD")
-    require(read("tools/ui/retained_vr.py"), 'choice("vrsetup_hud", "#str_233560", "vr_hudMode", "#str_233561", (1, 0)),',
-            "VR SETUP offers On Wrists or HUD")
-    for language in ("brazilian", "czech", "english", "french", "german", "hungarian", "italian", "polish", "russian", "spanish",
-                     "turkish", "ukrainian"):
-        table = read(f"content/baseod3/pak0/strings/{language}_opend3.lang")
-        for number in range(233560, 233568):
-            require(table, f'"#str_{number}"', f"{language} has the wrist displays' strings")
-    require(read("meson.build"), "files('tools/tests/native/VRWristCoreTest.cpp')", "the wrist decisions are natively tested")
-    # the stereo heading's id counts the VR rows before it; a stale one fails the page's load
-    heading = re.search(r'STEREO_HEADING = "([^"]+)"', read("tools/ui/retained_game.py")).group(1)
-    for page in ("game", "game_awakening"):
-        require(read(f"content/baseod3/pak0/guis/menu/settings/{page}.rui"), f'"id": "{heading}"',
-                f"the {page} page holds the stereo heading the VR variant hides")
-
-
 def check_haptics() -> None:
-    """Directional and event haptics (VR-02): headset-only, prediction-safe, never alone."""
-    player = read("src/game/Player.cpp")
-    for token, label in (
-        ("void idPlayer::VREventPulse(", "the event pulses have one way in"),
-        ('cvarSystem->GetCVarFloat( "vr_hapticEvents" )', "vr_hapticEvents scales the event pulses"),
-        ("vrSystem == NULL || !vrSystem->IsActive() || gameLocal.GetLocalPlayer() != this || !gameLocal.isNewFrame",
-         "event pulses stay in the local headset and never repeat for prediction"),
-        ("float idPlayer::VRHitSide(", "a hit's side is placed by the tracked head"),
-        ("scale[ VR_HAND_LEFT ] = 1.0f - 0.75f * side;", "a hit keeps the hand on its side whole and quiets the other"),
-        ("VRVibrate( true, true, hitStrength, 90, side );", "hits pulse both hands with their side"),
-        ('VREventPulse( true, true, 0.3f + 0.7f * fall, 80, "landing" );', "a fall jolts both hands beside its landing sound"),
-        ("void idPlayer::VRBlastPulse( float scale ) const {", "an effect's shake pulses the hands"),
-    ):
-        require(player, token, label)
-    require(read("src/game/Game_local.cpp"), "player->VRBlastPulse( scale );",
-            "every BSE shake segment reaches the hands, in multiplayer too")
-    require(read("src/game/anim/Anim_Blend.cpp"), 'player->VREventPulse( false, true, 0.45f, 25, "reload" );',
-            "a reload animation's sounds tick the off hand")
-    require(read("src/game/anim/Anim_Blend.cpp"), 'name.Icmpn( "reload", 6 ) == 0',
-            "only reload animations tick")
-    require(read("src/game/Weapon.cpp"), 'owner->VREventPulse( true, false, 0.4f, 35, "draw" );',
-            "a drawn weapon pulses the weapon hand")
+    """Event haptics (VR-02). The pulses themselves (hits, landings, reloads, blasts) are
+    raised by upstream's game; Doom 3's game raises none (roadmap GAME-11). The engine
+    keeps the setting and the vibration slot the game would call."""
     require(read("src/framework/VRSystem.cpp"), 'idCVar vr_hapticEvents( "vr_hapticEvents", "1"',
             "vr_hapticEvents defaults on")
-    require(read("src/game/gamesys/SysCmds.cpp"), '"testVRHaptics",', "the haptics smoke has its dev command")
-    smoke = read("tools/tests/openxr_vr_haptics_smoke.py")
-    for token in ('"q4xbase"', "hit_turned", "blast_far", "events_off", "landing_fall", "weapon_goobgun"):
-        require(smoke, token, "the haptics smoke covers every kind in both campaigns")
+    require(read("src/framework/VRSystem.h"), "virtual void			Vibrate(", "the VR system offers vibration")
 
 
 def check_documents() -> None:
-    for relative in ("docs/user/vr.md", "docs/dev/archive/2026-10-18/plans/2026-10-02-openxr-vr.md", "LICENSES/openxr-sdk.txt",
-                     "tools/tests/openxr_vr_smoke.py", "tools/tests/openxr_vr_menu_smoke.py",
-                     "tools/tests/openxr_vr_touch_smoke.py", "src/framework/VRTouchCore.h",
-                     "tools/tests/openxr_vr_mp_smoke.py", "tools/tests/openxr_vr_detection_smoke.py",
-                     "tools/tests/openxr_vr_haptics_smoke.py",
+    # openQ4's VR guide and plan describe Quake 4 and were not kept (docs/dev/doom3-rebase.md,
+    # open item 8); the runtime smokes ran Quake 4 maps through upstream's game.
+    for relative in ("LICENSES/openxr-sdk.txt", "src/framework/VRTouchCore.h",
                      "tools/tests/openxr/OpenXRTestRuntime.cpp",
                      "tools/tests/native/VRMathCoreTest.cpp"):
         if not (ROOT / relative).is_file():
             raise AssertionError(f"missing {relative}")
-    # fingertip presses: the hysteresis is natively tested, and single player only
+    # fingertip presses: the hysteresis is natively tested
     require(read("tools/tests/native/VRMathCoreTest.cpp"), "TestFingertipTouch();", "the fingertip's one-poke-one-click is natively tested")
-    player = read("src/game/Player.cpp")
-    require(player, "const bool touching = !gameLocal.isMultiplayer && FindVRTouch(", "fingertip focus stays out of multiplayer")
-    guide = read("docs/user/vr.md")
-    for cvar in ("vr_enable", "vr_aimMode", "vr_aimLaser", "vr_hapticStrength", "vr_turnMode", "vr_recenter",
-                 "vr_restart", "vr_twoHanded", "vr_comfortVignette", "vr_physicalCrouch", "vr_vehicleStereo",
-                 "vr_refreshRate", "vr_performanceLevel", "vr_body", "vr_detect", "vr_start", "vr_offer", "vr_setup",
-                 "ui_retainedVRTextScale", "vr_hapticEvents"):
-        require(guide, cvar, "the VR guide documents the settings players use")
 
 
 def main() -> int:

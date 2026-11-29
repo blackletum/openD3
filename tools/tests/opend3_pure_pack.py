@@ -264,9 +264,8 @@ def validate_filesystem_pure_pack_contract() -> None:
     common_source = read("src/framework/Common.cpp")
     require_order(common_source, "InitLanguageDict( false, false );", "FS_RaiseDeferredContentPackFailure();", "client-only pack report after the language load")
     require(startup, "openD3 runtime directory '%s' is missing a compatible mod.json", "startup mod manifest fatal")
-    require(startup, "Retail Prey media pk4 files must be installed in '%s', not '%s'.", "startup misplaced retail pk4 fatal")
-    require(startup, "pak000.pk4 through pak004.pk4", "startup classic retail pk4 guidance")
-    require(startup, "pak_data.pk4, pak_sound.pk4, pak_en_v.pk4, and pak_en_t.pk4", "startup digital retail pk4 guidance")
+    require(startup, "Retail Doom 3 media pk4 files must be installed in '%s', not '%s'.", "startup misplaced retail pk4 fatal")
+    require(startup, "pak000.pk4 through pak004.pk4", "startup retail Doom 3 pk4 guidance")
     require(startup, "Do not put retail pk4 files in '%s'", "startup baseod3 retail pk4 warning")
     require(misplaced_validator, "FindGamePackByName( info->name, OPEND3_GAMEDIR )", "misplaced retail pk4 baseod3 lookup")
     require(misplaced_validator, "with checksum 0x%08x but belongs in %s", "misplaced retail pk4 checksum diagnostic")
@@ -400,7 +399,7 @@ def validate_filesystem_pure_pack_contract() -> None:
     checksum_vectors = {
         b"": 0x3B75655E,
         b"abc": 0x275FA452,
-        b"openD3": 0x8A8BAE9B,
+        b"openD3": 0x22DA6C45,
     }
     for payload, expected in checksum_vectors.items():
         digest_words = struct.unpack("<4I", hashlib.md5(payload).digest())
@@ -466,7 +465,7 @@ def validate_filesystem_pure_pack_contract() -> None:
     require_order(
         get_mod_info,
         "!idGameDirPolicy::IsPortableSegment( modDir )",
-        "const char *search[ 3 ]",
+        "const char *search[ 4 ]",
         "mod directory validation before manifest roots",
     )
     require(
@@ -767,7 +766,7 @@ def validate_filesystem_pure_pack_contract() -> None:
     )
     require(
         licensee_header,
-        '#define PROJECT_REPO\t\t\t\t\t"https://github.com/themuffinator/openQ4"',
+        '#define PROJECT_REPO\t\t\t\t\t"https://github.com/themuffinator/openD3"',
         "HTTPS openD3 project destination",
     )
     require(
@@ -999,7 +998,7 @@ def validate_filesystem_pure_pack_contract() -> None:
 
     opend3_check = status[
         status.find("if ( IsopenD3PurePack( pak ) )") :
-        status.find("// Keep the stock Quake 4 base media")
+        status.find("// Keep stock Doom 3 base media")
     ]
     require(opend3_check, "pak->pureStatus = PURE_ALWAYS;", "openD3 pure-pack status")
     require(opend3_check, "return PURE_ALWAYS;", "openD3 pure-pack return")
@@ -1199,7 +1198,7 @@ def validate_build_pak0_contract() -> None:
             require(header, f'{{ "{spec.name}", {stem}_MD5,', f"generated {spec.name} table entry")
             if built.read_bytes() != (stage_dir / spec.name).read_bytes():
                 raise AssertionError(f"Staged {spec.name} does not match the generated pack")
-        require(header, "#define OPEND3_PAK1_CLIENT_ONLY 1", "pak1 is client-only")
+        require(header, "#define OPEND3_PAK2_CLIENT_ONLY 1", "pak2 is client-only")
         require(header, "#define OPEND3_PAK0_CLIENT_ONLY 0", "core pack is for every runtime")
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -1872,26 +1871,12 @@ def validate_verified_pack_record() -> None:
         subprocess.run([str(dedicated)], check=True)
 
 
-def validate_validation_coverage() -> None:
-    validator = read("tools/validation/opend3_validate.py")
-    workflow = read(".github/workflows/opend3-validation.yml")
-
-    require(validator, "opend3_pure_pack.py", "validation runner")
-
-    require(workflow, "content/baseod3/${pak}", "openD3 pak source roots")
-    require(workflow, "build_opend3_pack.py", "openD3 pak build workflow")
-    require(workflow, "write_pak_manifest.py", "openD3 pak manifest workflow")
-    require(workflow, ".install/baseod3/pak0.pk4", "staged pak0 verification")
-    require(workflow, ".install/baseod3/pak1.pk4", "staged pak1 verification")
-
-
 def main() -> None:
     validate_filesystem_pure_pack_contract()
     validate_install_error_console_contract()
     validate_packager_pure_pack_contract()
     validate_build_pak0_contract()
     validate_verified_pack_record()
-    validate_validation_coverage()
     print("opend3_pure_pack: ok")
 
 

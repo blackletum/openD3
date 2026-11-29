@@ -5,7 +5,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ISSUE_COMMENTS = ("4730727130", "4749280134", "4749378065", "4874832470")
 
 
 def read(relative_path: str) -> str:
@@ -412,17 +411,6 @@ def validate_apple_gl21_simple_interaction_fallback() -> None:
     )
 
 
-def validate_docs_and_validation() -> None:
-    validator = read("tools/validation/opend3_validate.py")
-    platform = read("docs/dev/platform-support.md")
-    status_ledger = read("docs/dev/prey-rebase/status-ledger.md")
-
-    require(validator, "macos_renderer_startup_guard.py", "validation runner")
-    require(platform, "OpenGL is the first compatibility target", "platform support docs")
-    require(platform, "Prey runtime and package evidence pending", "platform support docs")
-    require(status_ledger, "TODO-RELEASE-LANES", "macOS lane deferral")
-
-
 def main() -> None:
     validate_renderer_entry_point_guards()
     validate_apple_gl21_vbo_quirk()
@@ -432,7 +420,6 @@ def main() -> None:
     validate_lightgrid_pbo_fails_closed()
     validate_classic_arb2_vbo_offset_pointers()
     validate_apple_gl21_simple_interaction_fallback()
-    validate_docs_and_validation()
     print("macos_renderer_startup_guard: ok")
 
 

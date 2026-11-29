@@ -145,6 +145,7 @@ static void RetainedUI_FrameInput() { assert(false); }
 static void ClearMenuControllerRepeatState() {}
 static void PumpControllerMenuNavigation(idSessionLocal*) {}
 static void PumpControllerDetailStick(idSessionLocal*) {}
+static void Session_UpdateVR() {}  // the VR question and notices (Session_vr.cpp); no headset here
 static std::vector<idUserInterface*> synchronized;
 static void SyncMainMenuSettingsScrollPages(idUserInterface* gui) {
     assert(!gui || !gui->retired);

@@ -1652,10 +1652,8 @@ void idUserInterfaceLocal::Redraw( int _time, bool useAspectCorrection ) {
 			// The stock interface's HUD opacity and scale (idLegacyHudLayout):
 			// the windows start their scale groups from the centre.
 			// openD3: a GUI that keeps its canvas over the view ("softfocus",
-			// the PDA) softens and dims what shows beside it, unless the game
-			// says the view frames it (the PDA model held up, "opend3_viewHeld").
-			if ( useAspectCorrection && desktop->softFocus > 0.0f && ( xExpand > 0.0f || yExpand > 0.0f ) &&
-				!state.GetBool( "opend3_viewHeld" ) ) {
+			// the PDA) softens and dims what shows beside it.
+			if ( useAspectCorrection && desktop->softFocus > 0.0f && ( xExpand > 0.0f || yExpand > 0.0f ) ) {
 				DrawSoftFocusBackdrop();
 			}
 			uiManagerLocal.dc.SetDrawOpacity( useAspectCorrection ? legacyOpacity : 1.0f );

@@ -2,11 +2,9 @@
 // for the format and docs/dev/widescreen-layout.md for the rules. Names only:
 // no retail script text.
 //
-// The PDA keeps its 4:3 canvas. The game draws the view behind it. Raised in
-// the hand, the PDA model is brought up to frame the canvas and the view shows
-// as it is (the game sets opend3_viewHeld, which skips the soft focus);
-// opened without it, the screen beside the canvas shows that view softened
-// and dimmed instead of black.
+// The PDA keeps its 4:3 canvas, as the PDA model in the player's hand has a
+// 4:3 screen. The game draws the view behind it, and the screen beside the
+// canvas shows that view softened and dimmed instead of black.
 
 gui "guis/pda.gui" {
 	// Its panels wait beyond the canvas edges until they slide in.

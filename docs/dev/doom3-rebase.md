@@ -182,15 +182,7 @@ release of Doom 3 (1.3.1 packs):
   vertically at 4:5 with no parked panel in view. The HUD on
   `game/alphalabs1` sits in the screen corners at 16:9 and 21:9. The PDA,
   opened there with `give pda` and `impulse 19`, keeps its 4:3 canvas over the
-  softened view, also on Vulkan at 1920x1080. On 29 November 2026, on OpenGL
-  at 1280x720, 1680x720 and 720x1200 on `game/alphalabs1`: the PDA raised with
-  `_impulse19` (after `give pda` and closing its first-use pop-up with
-  `script $player1.openPDA();`) was captured at a fifth of normal speed;
-  the model came on from the end of its raise until its screen covered the
-  canvas, the PDA switched on framed by the model's edges (sides at the wide
-  shapes, top and bottom at the tall one) over an unsoftened view, and on
-  closing the model went back before the lowering. The first-use pop-up
-  still opens over the softened view. 4:3 was not run after the change. The loading screens
+  softened view, also on Vulkan at 1920x1080. The loading screens
   (`alphalabs1`, `generic`), the death screen, the multiplayer HUD, the
   scoreboard and the game-over screen were shown with `testGUI` at 21:9 and,
   for the loading screen and multiplayer HUD, at 4:5. On 20 November 2026, on

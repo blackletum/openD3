@@ -438,27 +438,13 @@ void idPlayerView::SingleView( idUserInterface *hud, const renderView_t *view ) 
 	gameSoundWorld->PlaceListener( view->vieworg, view->viewaxis, player->entityNumber + 1, gameLocal.time, hud ? hud->State().GetString( "location" ) : "Undefined" );
 
 	// if the objective system is up, don't do normal drawing
-	if ( player->objectiveSystemOpen && !player->PDAFrameMoving() ) {
+	if ( player->objectiveSystemOpen ) {
 		// openD3: the PDA keeps its 4:3 canvas, so a wider (or taller) screen
-		// shows the view beside it. Framed by the PDA model in the hand the view
-		// shows as it is; otherwise the PDA's layout softens it (softfocus,
-		// opend3_viewHeld).
+		// shows the view beside it, softened by the PDA's layout (softfocus).
 		if ( renderSystem->GetScreenWidth() * 3 != renderSystem->GetScreenHeight() * 4 ) {
-			renderView_t framedView = *view;
-			framedView.cramZNear = player->PDAFramed();
-			gameRenderWorld->RenderScene( &framedView );
+			gameRenderWorld->RenderScene( view );
 		}
-		player->objectiveSystem->SetStateBool( "opend3_viewHeld", player->PDAFramed() );
 		player->objectiveSystem->Redraw( gameLocal.time );
-		return;
-	}
-
-	// openD3: the PDA model on its way to framing the canvas or back: the view
-	// and the model only, near enough that the near plane must come in
-	if ( player->PDAFrameMoving() ) {
-		renderView_t framingView = *view;
-		framingView.cramZNear = true;
-		gameRenderWorld->RenderScene( &framingView );
 		return;
 	}
 

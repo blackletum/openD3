@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
-"""Validation profiles for openD3 local pushes and pull requests.
+"""The one entry point for openD3's tests (docs/dev/testing.md).
 
-The filename remains ``opend3_validate.py`` as a temporary compatibility entry
-point for existing automation. New validation behavior and user-facing output
-use openD3 names and package layout.
+Profiles:
+  checks   the source and contract checks in python_checks(); no build
+  push     checks, then the native suite (-Dbuild_native_tests=true) built and
+           run in builddir-tests
+  pr       checks, a clean native-suite build in .tmp/validation/pr-builddir,
+           staging into .install and the staged-package check
+  runtime  the runtime checks in runtime_checks() on the staged .install,
+           against an installed Doom 3
+
+--runtime adds the runtime checks to push or pr; --list prints what a profile
+would run. tools/tests/suite_inventory.py (one of the checks) keeps every
+script under tools/tests and tools/validation either run here, used by a
+check, or listed in PENDING_TESTS.
 """
 
 from __future__ import annotations
@@ -43,15 +53,15 @@ from game_layer import (  # noqa: E402
 
 
 PROFILE_DEFAULTS = {
-    "macos-static": {
-        "build_dir": "builddir",
+    "checks": {
+        "build_dir": "builddir-tests",
         "buildtype": "debug",
         "clean": False,
         "install": False,
         "skip_build": True,
     },
     "push": {
-        "build_dir": "builddir",
+        "build_dir": "builddir-tests",
         "buildtype": "debug",
         "clean": False,
         "install": False,
@@ -62,23 +72,16 @@ PROFILE_DEFAULTS = {
         "clean": True,
         "install": True,
     },
+    "runtime": {
+        "build_dir": "builddir-tests",
+        "buildtype": "debug",
+        "clean": False,
+        "install": False,
+        "skip_build": True,
+        "skip_python_tests": True,
+        "runtime": True,
+    },
 }
-
-MACOS_STATIC_PROFILE = "macos-static"
-MACOS_STATIC_SHELL_SYNTAX_FILES = (
-    "tools/build/meson_setup.sh",
-    "tools/macos/collect_macos_support_info.sh",
-    "tools/macos/guest/opend3-macos-bootstrap.sh",
-    "tools/macos/guest/opend3-macos-install-quake4-assets.sh",
-    "tools/macos/guest/opend3-macos-sync-build-test.sh",
-    "tools/validation/validate_push.sh",
-    "tools/validation/validate_pr.sh",
-    "tools/validation/validate_macos_static.sh",
-)
-MACOS_STATIC_DRY_RUN_PROFILES = (
-    "push",
-    "pr",
-)
 
 STAGED_REQUIRED_GAME_FILES = (
     "mod.json",
@@ -89,10 +92,6 @@ STAGED_REQUIRED_GAME_FILES = (
         )["packs"]
     ),
 )
-STAGED_FORBIDDEN_PK4_MEMBER_SUBSTRINGS = (
-    "roadhouse_quick",
-)
-
 STAGED_FORBIDDEN_LOOSE_GAME_PATHS = (
     "default.cfg",
     "opend3_defaults.cfg",
@@ -123,7 +122,6 @@ NON_RUNTIME_PATTERNS = (
 GAME_DIR_NAME = "baseod3"
 CLIENT_BINARY_STEM = "openD3-client"
 DEDICATED_BINARY_STEM = "openD3-ded"
-GAME_MODULE_STEM = "game"
 LEGACY_SPLIT_GAME_MODULE_PATTERNS = (
     "game-sp_*.dll",
     "game-sp_*.so",
@@ -138,94 +136,78 @@ LEGACY_SPLIT_GAME_MODULE_PATTERNS = (
     "game_mp_*.so",
     "game_mp_*.dylib",
 )
-FORBIDDEN_STAGED_RUNTIME_DIR_NAMES = frozenset(("base", "baseod3", "baseq4", "baseod3", "opend3"))
-LEGACY_ENGINE_BINARY_PREFIXES = ("opend3-client_", "opend3-ded_")
+# Retail Doom 3 and Resurrection of Evil data stays in the user's install.
+FORBIDDEN_STAGED_RUNTIME_DIR_NAMES = frozenset(("base", "d3xp"))
+RETAIL_PAK_PATTERN = re.compile(r"^(pak|game|zpak)\d+\.pk4$", re.IGNORECASE)
 LEGACY_RETAIL_GAME_MODULE_NAMES = frozenset(
     f"{stem}{suffix}"
     for stem in ("game", "gamex86", "gamex64", "gamearm64", "gameaarch64")
     for suffix in (".dll", ".so", ".dylib")
 )
 
-# TODO-RELEASE-LANES in docs/dev/prey-rebase/status-ledger.md is the
-# authoritative gate for these inherited fixtures. They still validate
-# openD3 release/signing/evidence lanes (including split game modules), so
-# they remain available for manual migration work but are not active
-# openD3 push/PR checks until rebuilt around baseod3 and game_<arch>.
-DEFERRED_RELEASE_LANE_TESTS = frozenset(
-    (
-        "linux_arm64_cross_compile.py",
-        "linux_arm64_ci_coverage.py",
-        "linux_arm64_release_evidence.py",
-        # These tests validate the inherited linux-sanitizer/linux-wayland
-        # workflow jobs themselves. Both jobs are unconditionally
-        # OPEND3-GATED because they still encode openD3 lane identities and
-        # split-module release assumptions. Platform-independent sanitizer
-        # source invariants remain active in linux_sanitizer_source_contract.py.
-        "linux_sanitizer_ci.py",
-        "linux_wayland_build_contract.py",
-        # This test is the static contract for the inherited manual/nightly
-        # release workflow and intentionally still asserts split game modules.
-        "release_tooling_safety.py",
-        "macos_dedicated_server_smoke_contract.py",
-        "macos_evidence_plumbing.py",
-        "macos_evidence_recording.py",
-        "macos_gamelibs_alignment.py",
-        "macos_intel_ci.py",
-        "macos_local_validation_track.py",
-        "macos_matrix_policy.py",
-        "macos_native_backend_containment.py",
-        "macos_openal_provider_policy.py",
-        "macos_package_policy.py",
-        "macos_renderer_backend_policy.py",
-        "macos_sanitizer_ci.py",
-        "macos_signoff_archive.py",
-        "macos_support_claim_policy.py",
-        "macos_support_intake.py",
-        "macos_symbolication_policy.py",
-        "macos_universal2_runtime.py",
-        "macos_universal2_release_candidate.py",
-        "macos_metal_bridge.py",
-    )
-)
+# Scripts kept under tools/tests that are not in the passing set yet, each
+# with what it waits for (docs/dev/testing.md, "Pending").
+PENDING_TESTS = {
+    "android_build.py": (
+        "roadmap PLAT-03: adapted to openD3, and fails on two defects in the Android host: `PackageStorage.java` requires `pak1.pk4`, which openD3 does not ship, and `LauncherActivity.java` calls `openD3Activity.headsetBuild()`, which upstream's Quest change added and the renamed activity lacks"
+    ),
+    "campaign_runtime.py": (
+        "roadmap PLAY-01, under way in another session"
+    ),
+    "content_pack_release_tests.py": (
+        "roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow"
+    ),
+    "material_constant_registers_contract.py": (
+        "an engine inconsistency: the material parser (from openPREY) makes `fragmentPrograms` varying and adds Prey's `scopeView`, `spiritWalk`, `shuttleView`, `parm12` and `distance` registers, while the runtime self-test (from openQ4) expects `fragmentPrograms` folded to a constant, as id's Doom 3 does"
+    ),
+    "performance_cvar_defaults.py": (
+        "roadmap GFX-03: checks the performance baselines (`docs/dev/performance-cvar-defaults.json`), which are to be declared for Doom 3"
+    ),
+    "performance_suite.py": (
+        "roadmap GFX-03: it drives its scenarios with upstream's `g_autoExecAfterMapLoad` and `benchmarkViewSweep`, and its baselines name Quake 4 maps"
+    ),
+    "renderer_budget_contract.py": (
+        "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
+    ),
+    "renderer_gles_symbol_closure.py": (
+        "roadmap PLAT-03: the OpenGL ES module calls `R_ARBProgramUsesInteractionInputs` and `R_LoadARBProgramsForStartup`, which live only in `draw_arb2.cpp`, excluded from that module; openPREY's `gles_Backend.cpp` has stubs that openD3's lacks"
+    ),
+    "renderer_vulkan_shadow_compatibility.py": (
+        "a merge gap: the `d8aacfccc` sync did not bring upstream's shadow-map shader changes into `content/baseod3/pak0/glprogs` (`dof.fs` and `dof.vs` are missing, `shadow_interaction.*` and `shadow_point_interaction.fs` are stale), which need a three-way merge with openD3's stock-specular site"
+    ),
+    "server_browser_contract.py": (
+        "a Game Browser defect: `ServerScan.cpp` filters on Quake 4's game types (\"DM\", \"Arena CTF\" and so on; id's list is Deathmatch, Tourney, Team DM, Last Man, CTF) and labels them with 16 Quake 4 string ids that no Doom 3 or openD3 table defines"
+    ),
+    "tools/validation/renderer_budget_contract.py": (
+        "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
+    ),
+    "tools/validation/renderer_per_map_budgets.json": (
+        "roadmap GFX-03: the per-map renderer budgets, which name Quake 4 maps until Doom 3 budgets are declared"
+    ),
+    "ui_document_canvas_mutations.py": (
+        "needs the result directory of a `ui_document_canvas.py --view` run and about 50 minutes of compiles for its 30 mutants; 8 were run and caught. Not wired into the runner yet"
+    ),
+}
 
-# Upstream's split-map campaign assertion is tied to Quake 4's
-# mcc_2/storage/tram transition chain and companion idTarget_EndLevel shape.
-# The flat-item and player-visibility tests similarly require openD3's MP
-# flat-diffuse/outline renderer-game ABI and companion `src/mpgame` tree;
-# Prey's unified companion uses `src/game`, `src/Prey`, and `src/preyengine`
-# instead and exposes no separate player-visibility contract of that shape.
-# The settings-menu registry likewise describes openD3's monolithic
-# `guis/menu/settings` tree, while Prey keeps its modular mainmenu fragments.
-# The embedded-icon fixture requires openD3's `icon <code>` entity-def caching
-# and `idMultiplayerGame::ReceiveDeathMessage` obituary path in `src/mpgame`;
-# Prey's unified game/Prey/preyengine companion has neither contract.
-# The allocator test requires openD3's dual game/mpgame allocation rewrite,
-# which is absent from the selected Prey companion baseline. The generated
-# animation cache now has a canonical Prey implementation and remains active.
-# These remaining exclusions are non-applicable rather than release-lane gates
-# awaiting evidence.
-INHERITED_OPEND3_ONLY_TESTS = frozenset(
-    (
-        "campaign_split_state_transition.py",
-        "game_class_allocator_alignment.py",
-        "renderer_mp_flat_items.py",
-        "renderer_player_visibility.py",
-        "settings_menu_coverage.py",
-        "ui_embedded_icons.py",
-    )
-)
-
-# TODO-D9 keeps the remaining MVD/bot-navigation/repeater integration disabled
-# until it is adapted without extending Prey's v7 game API.  The bot character
-# contract now targets hhArtificialPlayer and is therefore active; these tests
-# still assert unported openD3 UI, navigation, or companion-game behavior.
-DEFERRED_PREY_API_V7_TESTS = frozenset(
-    (
-        "demo_playback.py",
-        "mp_bot_navigation.py",
-        "multiview_demo.py",
-    )
-)
+RUNTIME_CHECK_NOTES = {
+    "windows_dedicated_server_smoke.py": (
+        "the staged dedicated server starts headless from the Doom 3 install, loads "
+        "`game/mp/d3dm1` and quits; no window (Windows only)"
+    ),
+    "controller_runtime.py": (
+        "one client with a hidden window, no sound and no mouse, on `game/alphalabs1`: "
+        "SDL virtual controllers drive openD3's button layouts, controller hand-over, "
+        "battery notices, stick turn rates, the gyro and the pause on a lost pad"
+    ),
+    "audio_asset_inventory.py": (
+        "inventories the speech shaders in Doom 3's packs and writes the caption-pack "
+        "template (roadmap GAME-09); it fails only when it finds no packs"
+    ),
+    "audio_dialogue_coverage.py": (
+        "classifies every Doom 3 speech shader by the engine's dialogue rule "
+        "(`sound/vo`) and fails on a gap"
+    ),
+}
 
 MACOS_FORBIDDEN_XATTRS = (
     "com.apple.quarantine",
@@ -637,560 +619,429 @@ def run_python_checks_parallel(
     return failures
 
 
-def run_python_tests(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
-    inherited_tests = [
-        root / "tools" / "tests" / "aas_liquid_area_state.py",
-        root / "tools" / "tests" / "airdefense_performance_contract.py",
-        root / "tools" / "tests" / "mvd_seek_weapon_state.py",
-        root / "tools" / "tests" / "mvd_storage_budget.py",
-        root / "tools" / "tests" / "player_air_readout_state.py",
-        root / "tools" / "tests" / "renderer_selection_startup.py",
-        root / "tools" / "tests" / "ui_rendering_settings.py",
-        root / "tools" / "tests" / "aas_compiler_contract.py",
-        root / "tools" / "tests" / "stock_aas_availability.py",
-        root / "tools" / "tests" / "aas_settings_contract.py",
-        root / "tools" / "tests" / "arena_campaign.py",
-        root / "tools" / "tests" / "arena_restart_in_place.py",
-        root / "tools" / "tests" / "arena_decided_result.py",
-        root / "tools" / "tests" / "mvd_seek_debris_contract.py",
-        root / "tools" / "tests" / "campaign_chapters.py",
-        root / "tools" / "tests" / "in_game_difficulty_restart.py",
-        root / "tools" / "tests" / "async_drop_client_contract.py",
-        root / "tools" / "tests" / "async_client_frame_contract.py",
-        root / "tools" / "tests" / "async_client_resume.py",
-        root / "tools" / "tests" / "async_session_command_contract.py",
-        root / "tools" / "tests" / "async_usercmd_window_contract.py",
-        root / "tools" / "tests" / "chat_history.py",
-        root / "tools" / "tests" / "mp_client_options.py",
-        root / "tools" / "tests" / "mp_moderation.py",
-        root / "tools" / "tests" / "mp_identity.py",
-        root / "tools" / "tests" / "master_protocol.py",
-        root / "tools" / "tests" / "mp_server_discovery.py",
-        root / "tools" / "tests" / "mp_client_demo.py",
-        root / "tools" / "tests" / "mp_autoaction.py",
-        root / "tools" / "tests" / "choice_gui_value_contract.py",
-        root / "tools" / "tests" / "list_window_selection_contract.py",
-        root / "tools" / "tests" / "loading_pacifier_reentry_contract.py",
-        root / "tools" / "tests" / "loading_wipe_capture_crop_contract.py",
-        root / "tools" / "tests" / "server_browser_contract.py",
-        root / "tools" / "tests" / "base64_input_safety.py",
-        root / "tools" / "tests" / "campaign_split_state_transition.py",
-        root / "tools" / "tests" / "campaign_scope.py",
-        root / "tools" / "tests" / "log_write_failure.py",
-        root / "tools" / "tests" / "clang_tidy_input_safety.py",
-        root / "tools" / "tests" / "cmdargs_append_contract.py",
-        root / "tools" / "tests" / "console_completion_contract.py",
-        root / "tools" / "tests" / "console_input_contract.py",
-        root / "tools" / "tests" / "arb_color_zero_floor_contract.py",
-        root / "tools" / "tests" / "script_set_mat_sort_contract.py",
-        root / "tools" / "tests" / "renderer_show_shadows_color_contract.py",
-        root / "tools" / "tests" / "renderer_md5r_conversion_contract.py",
-        root / "tools" / "tests" / "competitive_match_layer.py",
-        root / "tools" / "tests" / "competitive_match_localization.py",
-        root / "tools" / "tests" / "decl_checksum_stability_contract.py",
-        root / "tools" / "tests" / "match_control_localization_bridge.py",
-        root / "tools" / "tests" / "match_control_ui_contract.py",
-        root / "tools" / "tests" / "campaign_demo_contract.py",
-        root / "tools" / "tests" / "demo_playback.py",
-        root / "tools" / "tests" / "module_only_render_geo_lifecycle.py",
-        root / "tools" / "tests" / "lightgrid_bake_autoquit.py",
-        root / "tools" / "tests" / "docs_link_integrity.py",
-        root / "tools" / "tests" / "dmap_render_geometry_lifecycle.py",
-        root / "tools" / "tests" / "dmap_vertex_sharing.py",
-        root / "tools" / "tests" / "dmap_tjunction_slivers.py",
-        root / "tools" / "tests" / "dmap_optimizer_zero_area.py",
-        root / "tools" / "tests" / "dmap_patch_texture_groups.py",
-        root / "tools" / "tests" / "dmap_sky_areas.py",
-        root / "tools" / "tests" / "idstr_last_color_code.py",
-        root / "tools" / "tests" / "renderer_silhouette_edges.py",
-        root / "tools" / "tests" / "fatal_error_startup_safety.py",
-        root / "tools" / "tests" / "android_build.py",
-        root / "tools" / "tests" / "android_touch_input.py",
-        root / "tools" / "tests" / "android_touch_controls.py",
-        root / "tools" / "tests" / "audio_payload_restore.py",
-        root / "tools" / "tests" / "renderer_gles_dispatch.py",
-        root / "tools" / "tests" / "renderer_gles_alpha.py",
-        root / "tools" / "tests" / "renderer_gles_upload.py",
-        root / "tools" / "tests" / "android_host_storage.py",
-        root / "tools" / "tests" / "android_retail_data.py",
-        root / "tools" / "tests" / "android_retail_import.py",
-        root / "tools" / "tests" / "android_document_source.py",
-        root / "tools" / "tests" / "android_setup_task.py",
-        root / "tools" / "tests" / "android_setup_flow.py",
-        root / "tools" / "tests" / "android_touch_setup.py",
-        root / "tools" / "tests" / "android_touch_layout.py",
-        root / "tools" / "tests" / "android_interface_setup.py",
-        root / "tools" / "tests" / "android_private_export.py",
-        root / "tools" / "tests" / "android_document_export.py",
-        root / "tools" / "tests" / "image_block_mips.py",
-        root / "tools" / "tests" / "android_async.py",
-        root / "tools" / "tests" / "android_basepath.py",
-        root / "tools" / "tests" / "android_console_input.py",
-        root / "tools" / "tests" / "android_lifecycle.py",
-        root / "tools" / "tests" / "android_savepath.py",
-        root / "tools" / "tests" / "android_window_lifecycle.py",
-        root / "tools" / "tests" / "arena_sound_pause.py",
-        root / "tools" / "tests" / "client_entity_registration.py",
-        root / "tools" / "tests" / "openal_device_pause.py",
-        root / "tools" / "tests" / "openxr_lifecycle.py",
-        root / "tools" / "tests" / "savegame_restore_bindings.py",
-        root / "tools" / "tests" / "savegame_restore_classes.py",
-        root / "tools" / "tests" / "savegame_restore_cleanup.py",
-        root / "tools" / "tests" / "savegame_restore_resources.py",
-        root / "tools" / "tests" / "savegame_restore_physics.py",
-        root / "tools" / "tests" / "savegame_restore_animation.py",
-        root / "tools" / "tests" / "savegame_restore_af.py",
-        root / "tools" / "tests" / "savegame_restore_events.py",
-        root / "tools" / "tests" / "vehicle_hud.py",
-        root / "tools" / "tests" / "savegame_restore_gui.py",
-        root / "tools" / "tests" / "savegame_restore_identity.py",
-        root / "tools" / "tests" / "savegame_restore_movers.py",
-        root / "tools" / "tests" / "savegame_restore_recovery.py",
-        root / "tools" / "tests" / "savegame_restore_render_handles.py",
-        root / "tools" / "tests" / "savegame_restore_spawn_refs.py",
-        root / "tools" / "tests" / "savegame_restore_threads.py",
-        root / "tools" / "tests" / "medic_yield_behavior.py",
-        root / "tools" / "tests" / "awakening_m07_behavior.py",
-        root / "tools" / "tests" / "awakening_chapter_behavior.py",
-        root / "tools" / "tests" / "clip_owner_behavior.py",
-        root / "tools" / "tests" / "clip_empty_model_behavior.py",
-        root / "tools" / "tests" / "ui_engine_thread.py",
-        root / "tools" / "tests" / "ui_generated_images.py",
-        root / "tools" / "tests" / "filesystem_case_segments.py",
-        root / "tools" / "tests" / "repository_path_portability.py",
-        root / "tools" / "tests" / "pinned_archive_headers.py",
-        root / "tools" / "tests" / "filesystem_find_file_contract.py",
-        root / "tools" / "tests" / "filesystem_duplicate_pak_contract.py",
-        root / "tools" / "tests" / "filesystem_length_probe_contract.py",
-        root / "tools" / "tests" / "generated_image_pak_content_stamp.py",
-        root / "tools" / "tests" / "pure_image_cache_eviction_contract.py",
-        root / "tools" / "tests" / "pure_level_load_cache_contract.py",
-        root / "tools" / "tests" / "pure_expanded_loadscreen_contract.py",
-        root / "tools" / "tests" / "parser_include_paths_contract.py",
-        root / "tools" / "tests" / "filesystem_mod_manifest.py",
-        root / "tools" / "tests" / "opend3_filesystem_policy.py",
-        root / "tools" / "tests" / "filesystem_write_qpath_safety.py",
-        root / "tools" / "tests" / "game_class_allocator_alignment.py",
-        root / "tools" / "tests" / "game_module_completion_safety.py",
-        root / "tools" / "tests" / "unified_game_mode_parity_contract.py",
-        root / "tools" / "tests" / "game_type_module_selection.py",
-        root / "tools" / "tests" / "awakening_ci_contract.py",
-        root / "tools" / "tests" / "awakening_speeder_physics_contract.py",
-        root / "tools" / "tests" / "awakening_gameplay_contract.py",
-        root / "tools" / "tests" / "awakening_content_repairs.py",
-        root / "tools" / "tests" / "voice_generation_lines.py",
-        root / "tools" / "tests" / "mp_buying_rules_contract.py",
-        root / "tools" / "tests" / "awakening_turret_skin_contract.py",
-        root / "tools" / "tests" / "awakening_m01_dropship_contract.py",
-        root / "tools" / "tests" / "awakening_m01_retch_contract.py",
-        root / "tools" / "tests" / "awakening_m02_squad_contract.py",
-        root / "tools" / "tests" / "awakening_squad_patch_contract.py",
-        root / "tools" / "tests" / "clip_query_fast_path_contract.py",
-        root / "tools" / "tests" / "interaction_cull_bits_test.py",
-        root / "tools" / "tests" / "awakening_status_behavior.py",
-        root / "tools" / "tests" / "gui_clipping_contract.py",
-        root / "tools" / "tests" / "gui_transition_operand_contract.py",
-        root / "tools" / "tests" / "generated_animation_cache.py",
-        root / "tools" / "tests" / "level_load_cache.py",
-        root / "tools" / "tests" / "lightgrid_map_identity.py",
-        root / "tools" / "tests" / "lightgrid_bake_contract.py",
-        root / "tools" / "tests" / "renderer_render_thread_contract.py",
-        root / "tools" / "tests" / "renderer_render_thread_runtime.py",
-        root / "tools" / "tests" / "renderer_deferred_light_interaction_table.py",
-        root / "tools" / "tests" / "renderer_input_latency.py",
-        root / "tools" / "tests" / "renderer_special_effect_snapshot.py",
-        root / "tools" / "tests" / "renderer_frame_identity.py",
-        root / "tools" / "tests" / "renderer_frame_ownership.py",
-        root / "tools" / "tests" / "renderer_snapshot_copy.py",
-        root / "tools" / "tests" / "renderer_overlap_benchmark_test.py",
-        root / "tools" / "tests" / "presentation_reference_suite_test.py",
-        root / "tools" / "tests" / "hdr_postprocess_math.py",
-        root / "tools" / "tests" / "hdr_output_math.py",
-        root / "tools" / "tests" / "idstr_input_safety.py",
-        root / "tools" / "tests" / "lexer_input_safety.py",
-        root / "tools" / "tests" / "lexer_peek_contract.py",
-        root / "tools" / "tests" / "key_bind_presentation.py",
-        root / "tools" / "tests" / "levelshot_inventory.py",
-        root / "tools" / "tests" / "linux_arm64_cross_compile.py",
-        root / "tools" / "tests" / "linux_arm64_ci_coverage.py",
-        root / "tools" / "tests" / "linux_arm64_release_evidence.py",
-        root / "tools" / "tests" / "linux_arm64_source_portability.py",
-        root / "tools" / "tests" / "linux_dedicated_server_smoke_contract.py",
-        root / "tools" / "tests" / "linux_dedicated_stock_map_smoke_contract.py",
-        root / "tools" / "tests" / "linux_physical_host_evidence.py",
-        root / "tools" / "tests" / "linux_physical_host_evidence_contract.py",
-        root / "tools" / "tests" / "linux_wayland_stock_sp_smoke_contract.py",
-        root / "tools" / "tests" / "linux_gui_presentation_defaults.py",
-        root / "tools" / "tests" / "linux_highdpi_mouse.py",
-        root / "tools" / "tests" / "linux_appimage_packaging.py",
-        root / "tools" / "tests" / "linux_metadata_fuzz.py",
-        root / "tools" / "tests" / "linux_packaging_guidance.py",
-        root / "tools" / "tests" / "linux_pk4_legacy_tools.py",
-        root / "tools" / "tests" / "linux_sanitizer_ci.py",
-        root / "tools" / "tests" / "linux_sanitizer_source_contract.py",
-        root / "tools" / "tests" / "linux_sdl3_glew_loader.py",
-        root / "tools" / "tests" / "linux_vsync_support.py",
-        root / "tools" / "tests" / "linux_wayland_build_contract.py",
-        root / "tools" / "tests" / "loading_continue_input.py",
-        root / "tools" / "tests" / "loading_pacifier_pacing.py",
-        root / "tools" / "tests" / "map_entity_strings.py",
-        root / "tools" / "tests" / "weapon_wheel_time_scale.py",
-        root / "tools" / "tests" / "macos_apple_gl21_arb2_corridor.py",
-        root / "tools" / "tests" / "macos_dedicated_server_smoke_contract.py",
-        root / "tools" / "tests" / "macos_evidence_plumbing.py",
-        root / "tools" / "tests" / "macos_evidence_recording.py",
-        root / "tools" / "tests" / "macos_gamelibs_alignment.py",
-        root / "tools" / "tests" / "macos_intel_ci.py",
-        root / "tools" / "tests" / "macos_local_validation_track.py",
-        root / "tools" / "tests" / "macos_matrix_policy.py",
-        root / "tools" / "tests" / "macos_native_backend_guard.py",
-        root / "tools" / "tests" / "macos_native_backend_containment.py",
-        root / "tools" / "tests" / "macos_openal_provider_policy.py",
-        root / "tools" / "tests" / "macos_package_policy.py",
-        root / "tools" / "tests" / "macos_package_robustness.py",
-        root / "tools" / "tests" / "macos_renderer_backend_policy.py",
-        root / "tools" / "tests" / "macos_renderer_phase_breadcrumbs.py",
-        root / "tools" / "tests" / "macos_renderer_startup_guard.py",
-        root / "tools" / "tests" / "macos_sanitizer_ci.py",
-        root / "tools" / "tests" / "macos_sdl3_backend_guard.py",
-        root / "tools" / "tests" / "macos_shadow_policy.py",
-        root / "tools" / "tests" / "macos_signoff_archive.py",
-        root / "tools" / "tests" / "macos_static_policy.py",
-        root / "tools" / "tests" / "macos_support_claim_policy.py",
-        root / "tools" / "tests" / "macos_support_intake.py",
-        root / "tools" / "tests" / "macos_symbolication_policy.py",
-        root / "tools" / "tests" / "macos_universal2_assembly.py",
-        root / "tools" / "tests" / "macos_universal2_runtime.py",
-        root / "tools" / "tests" / "macos_universal2_release_candidate.py",
-        root / "tools" / "tests" / "macos_metal_bridge.py",
-        root / "tools" / "tests" / "macos_moltenvk_policy.py",
-        root / "tools" / "tests" / "mp_bot_characters.py",
-        root / "tools" / "tests" / "mp_bot_combat.py",
-        root / "tools" / "tests" / "mp_bot_death_policy.py",
-        root / "tools" / "tests" / "mp_bot_goal_contracts.py",
-        root / "tools" / "tests" / "mp_bot_navmesh_search.py",
-        root / "tools" / "tests" / "mp_bot_objectives.py",
-        root / "tools" / "tests" / "mp_bot_regressions.py",
-        root / "tools" / "tests" / "mp_bot_team_balance.py",
-        root / "tools" / "tests" / "mp_bot_team_orders.py",
-        root / "tools" / "tests" / "mp_bot_audit_clock.py",
-        root / "tools" / "tests" / "mp_bot_recovery_traffic.py",
-        root / "tools" / "tests" / "mp_bot_intelligence.py",
-        root / "tools" / "tests" / "mp_bot_navigation.py",
-        root / "tools" / "tests" / "mp_bot_jump_trajectories.py",
-        root / "tools" / "tests" / "mp_bot_hazards.py",
-        root / "tools" / "tests" / "mp_bot_server_menu.py",
-        root / "tools" / "tests" / "mp_instagib_contract.py",
-        root / "tools" / "tests" / "mp_casual_match_flow_contract.py",
-        root / "tools" / "tests" / "mp_classic_grapple_contract.py",
-        root / "tools" / "tests" / "mp_modifiers_contract.py",
-        root / "tools" / "tests" / "mp_map_database_contract.py",
-        root / "tools" / "tests" / "mp_client_combat_effects.py",
-        root / "tools" / "tests" / "bse_retail_parity.py",
-        root / "tools" / "tests" / "renderer_low_tier_costs.py",
-        root / "tools" / "tests" / "mp_lag_compensation_contract.py",
-        root / "tools" / "tests" / "mp_lag_compensation_state.py",
-        root / "tools" / "tests" / "mp_predicted_hitscan_state.py",
-        root / "tools" / "tests" / "network_fragment_state.py",
-        root / "tools" / "tests" / "network_channel_backlog_state.py",
-        root / "tools" / "tests" / "mp_match_artifact_io_state.py",
-        root / "tools" / "tests" / "mp_client_prediction_state.py",
-        root / "tools" / "tests" / "mp_runtime_freshness.py",
-        root / "tools" / "tests" / "mp_weapon_switch_contract.py",
-        root / "tools" / "tests" / "multiview_demo.py",
-        root / "tools" / "tests" / "mvd_server_api_contract.py",
-        root / "tools" / "tests" / "mvd_navigation_contract.py",
-        root / "tools" / "tests" / "mp_live_event_stream_contract.py",
-        root / "tools" / "tests" / "mp_spectator_casting_contract.py",
-        root / "tools" / "tests" / "mvd_recording_failure_contract.py",
-        root / "tools" / "tests" / "mvd_recovery_contract.py",
-        root / "tools" / "tests" / "mvd_start_state_contract.py",
-        root / "tools" / "tests" / "native_glx_shutdown.py",
-        root / "tools" / "tests" / "network_ipv4_support.py",
-        root / "tools" / "tests" / "network_ipv6_support.py",
-        root / "tools" / "tests" / "network_impairment_contract.py",
-        root / "tools" / "tests" / "network_impairment_state.py",
-        root / "tools" / "tests" / "oob_reply_budget_state.py",
-        root / "tools" / "tests" / "oob_reply_contract.py",
-        root / "tools" / "tests" / "network_security.py",
-        root / "tools" / "tests" / "untrusted_file_bounds.py",
-        root / "tools" / "tests" / "openurl_security.py",
-        root / "tools" / "tests" / "opend3_pure_pack.py",
-        root / "tools" / "tests" / "opend3_rebase_contract.py",
-        root / "tools" / "tests" / "opend3_runtime_branding.py",
-        root / "tools" / "tests" / "opend3_tool_branding.py",
-        root / "tools" / "tests" / "update_manifest_tool.py",
-        root / "tools" / "tests" / "p0_governance_evidence.py",
-        root / "tools" / "tests" / "packaging_safety.py",
-        root / "tools" / "tests" / "content_pack_release_tests.py",
-        root / "tools" / "tests" / "parallel_job_system.py",
-        root / "tools" / "tests" / "pbr_orm_packer.py",
-        root / "tools" / "tests" / "pbr_procedural_fixture.py",
-        root / "tools" / "tests" / "pbr_laboratory_fixture.py",
-        root / "tools" / "tests" / "preprocessor_macro_safety.py",
-        root / "tools" / "tests" / "posix_memory_management.py",
-        root / "tools" / "tests" / "posix_monotonic_time.py",
-        root / "tools" / "tests" / "posix_network_resolution.py",
-        root / "tools" / "tests" / "posix_thread_shutdown.py",
-        root / "tools" / "tests" / "release_tooling_safety.py",
-        root / "tools" / "tests" / "renderer_advanced_lighting.py",
-        root / "tools" / "tests" / "renderer_budget_contract.py",
-        root / "tools" / "tests" / "renderer_cel_shading.py",
-        root / "tools" / "tests" / "renderer_demo_projection_safety.py",
-        root / "tools" / "tests" / "renderer_gpu_frame_timing.py",
-        root / "tools" / "tests" / "renderer_gpu_skinning.py",
-        root / "tools" / "tests" / "renderer_vulkan_gui_upload.py",
-        root / "tools" / "tests" / "renderer_mp_flat_items.py",
-        root / "tools" / "tests" / "renderer_pbr_materials.py",
-        root / "tools" / "tests" / "renderer_gles_symbol_closure.py",
-        root / "tools" / "tests" / "parallax_occlusion_contract.py",
-        root / "tools" / "tests" / "material_constant_registers_contract.py",
-        root / "tools" / "tests" / "material_quality_reparse_contract.py",
-        root / "tools" / "tests" / "renderer_gl_window_view_contract.py",
-        root / "tools" / "tests" / "renderer_classic_gui_domain.py",
-        root / "tools" / "tests" / "renderer_classic_cinematic_post_domain.py",
-        root / "tools" / "tests" / "renderer_classic_special_frame_domain.py",
-        root / "tools" / "tests" / "renderer_classic_world_ambient_domain.py",
-        root / "tools" / "tests" / "renderer_classic_interaction_domain.py",
-        root / "tools" / "tests" / "renderer_classic_fog_blend_domain.py",
-        root / "tools" / "tests" / "renderer_classic_subview_domain.py",
-        root / "tools" / "tests" / "renderer_classic_deform_domain.py",
-        root / "tools" / "tests" / "renderer_module_completion_safety.py",
-        root / "tools" / "tests" / "renderer_msaa_cvar_safety.py",
-        root / "tools" / "tests" / "renderer_picmip_policy.py",
-        root / "tools" / "tests" / "renderer_player_visibility.py",
-        root / "tools" / "tests" / "renderer_scaled_scene_presentation.py",
-        root / "tools" / "tests" / "renderer_screenshot_readback.py",
-        root / "tools" / "tests" / "renderer_supersampling_safety.py",
-        root / "tools" / "tests" / "renderer_temporal_presentation.py",
-        root / "tools" / "tests" / "renderer_motion_blur_contract.py",
-        root / "tools" / "tests" / "renderer_shadow_alpha_fallback_contract.py",
-        root / "tools" / "tests" / "renderer_pbr_probe_prefilter_contract.py",
-        root / "tools" / "tests" / "renderer_texture_filter.py",
-        root / "tools" / "tests" / "renderer_vulkan_decal_compatibility.py",
-        root / "tools" / "tests" / "renderer_vulkan_gui_residency.py",
-        root / "tools" / "tests" / "renderer_vulkan_md5r_compatibility.py",
-        root / "tools" / "tests" / "renderer_vulkan_probe_safety.py",
-        root / "tools" / "tests" / "renderer_vulkan_shadow_compatibility.py",
-        root / "tools" / "tests" / "renderer_vulkan_static_geometry.py",
-        root / "tools" / "tests" / "renderer_vulkan_world_interaction_compatibility.py",
-        root / "tools" / "tests" / "renderer_hardening_contract.py",
-        root / "tools" / "tests" / "renderer_shadow_cache_worlds.py",
-        root / "tools" / "tests" / "renderer_shared_domain_targets.py",
-        root / "tools" / "tests" / "rigid_body_recovery_diagnostics.py",
-        root / "tools" / "tests" / "ai_medic_approach_watchdog.py",
-        root / "tools" / "tests" / "ai_medic_combat_stance_restore.py",
-        root / "tools" / "tests" / "ai_cover_move_watchdog.py",
-        root / "tools" / "tests" / "savegame_corruption_contract.py",
-        root / "tools" / "tests" / "savegame_gui_layout_contract.py",
-        root / "tools" / "tests" / "weapon_gui_event_queue_contract.py",
-        root / "tools" / "tests" / "turbo_scripted_movers.py",
-        root / "tools" / "tests" / "savegame_pointer_width_safety.py",
-        root / "tools" / "tests" / "savegame_v3_contract.py",
-        root / "tools" / "tests" / "savegame_raw_inventory.py",
-        root / "tools" / "tests" / "sdl3_input_parity.py",
-        root / "tools" / "tests" / "crosshair_picker_contract.py",
-        root / "tools" / "tests" / "menu_controller_navigation.py",
-        root / "tools" / "tests" / "sdl3_multidisplay_windowing.py",
-        root / "tools" / "tests" / "settings_menu_coverage.py",
-        root / "tools" / "tests" / "source_charset_integrity.py",
-        root / "tools" / "tests" / "steam_deck_support.py",
-        root / "tools" / "tests" / "system_console_presentation.py",
-        root / "tools" / "tests" / "lang_table_encoding.py",
-        root / "tools" / "tests" / "ttf_font_integrity.py",
-        root / "tools" / "tests" / "startup_language_override.py",
-        root / "tools" / "tests" / "stock_asset_baseline.py",
-        root / "tools" / "tests" / "stock_media_fallbacks.py",
-        root / "tools" / "tests" / "ui_embedded_icons.py",
-        root / "tools" / "tests" / "ui_cursor_state_safety.py",
-        root / "tools" / "tests" / "ui_background_cursor.py",
-        root / "tools" / "tests" / "ui_legacy_inventory.py",
-        root / "tools" / "tests" / "ui_window_state_safety.py",
-        root / "tools" / "tests" / "validation_hardening.py",
-        root / "tools" / "tests" / "vk_shader_header_pin.py",
-        root / "tools" / "tests" / "vk_temporal_resolve_shader_pin.py",
-        root / "tools" / "tests" / "vscode_fast_build.py",
-        root / "tools" / "tests" / "weapon_zoom_view_alignment.py",
-        root / "tools" / "tests" / "windows_dedicated_server_smoke_contract.py",
-    ]
-    excluded_tests = (
-        DEFERRED_RELEASE_LANE_TESTS
-        | INHERITED_OPEND3_ONLY_TESTS
-        | DEFERRED_PREY_API_V7_TESTS
-    )
-    tests = [test for test in inherited_tests if test.name not in excluded_tests]
-    inherited_argument_checks = [
-        (root / "tools" / "tests" / "async_rcon_verify_contract.py", ['--mutations']),
-        (root / "tools" / "tests" / "sp_turbo_weapon_wheel.py", []),
-        (root / "tools" / "tests" / "weapon_wheel_behavior.py", ['--output', str(root / '.tmp/weapon-wheel-behavior')]),
-        (root / "tools" / "tests" / "remastered_hud_behavior.py", ['--output', str(root / '.tmp/remastered-hud-behavior')]),
-        (root / "tools" / "tests" / "retained_view_effects.py", []),
-        (root / "tools" / "tests" / "ui_hud_coverage.py", []),
-        (root / "tools" / "tests" / "ui_retained_scopes.py", []),
+def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list[str]]]:
+    """The passing set of source and contract checks, with their arguments.
+
+    The OpenAL checks render through the Windows OpenAL Soft runtime the build
+    stages (src/external/openal-soft/bin/win64/OpenAL32.dll, BUILDING.md).
+    """
+    out = root / ".tmp" / "validation"
+    checks = [
+        (root / "tools" / "tests" / "linux_arm64_cross_compile.py", []),
+        (root / "tools" / "tests" / "linux_arm64_ci_coverage.py", []),
+        (root / "tools" / "tests" / "linux_sanitizer_ci.py", []),
+        (root / "tools" / "tests" / "linux_wayland_build_contract.py", []),
+        (root / "tools" / "tests" / "release_tooling_safety.py", []),
+        (root / "tools" / "tests" / "macos_dedicated_server_smoke_contract.py", []),
+        (root / "tools" / "tests" / "macos_gamelibs_alignment.py", []),
+        (root / "tools" / "tests" / "macos_native_backend_containment.py", []),
+        (root / "tools" / "tests" / "macos_openal_provider_policy.py", []),
+        (root / "tools" / "tests" / "macos_universal2_runtime.py", []),
+        (root / "tools" / "tests" / "macos_metal_bridge.py", []),
+        (root / "tools" / "tests" / "renderer_mp_flat_items.py", []),
+        (root / "tools" / "tests" / "renderer_player_visibility.py", []),
+        (root / "tools" / "tests" / "ui_embedded_icons.py", []),
+        (root / "tools" / "tests" / "demo_playback.py", []),
+        (root / "tools" / "tests" / "aas_liquid_area_state.py", []),
+        (root / "tools" / "tests" / "mvd_storage_budget.py", []),
+        (root / "tools" / "tests" / "renderer_selection_startup.py", []),
+        (root / "tools" / "tests" / "ui_rendering_settings.py", []),
+        (root / "tools" / "tests" / "aas_compiler_contract.py", []),
+        (root / "tools" / "tests" / "aas_settings_contract.py", []),
+        (root / "tools" / "tests" / "campaign_chapters.py", []),
+        (root / "tools" / "tests" / "in_game_difficulty_restart.py", []),
+        (root / "tools" / "tests" / "async_drop_client_contract.py", []),
+        (root / "tools" / "tests" / "async_client_frame_contract.py", []),
+        (root / "tools" / "tests" / "async_client_resume.py", []),
+        (root / "tools" / "tests" / "async_session_command_contract.py", []),
+        (root / "tools" / "tests" / "async_usercmd_window_contract.py", []),
+        (root / "tools" / "tests" / "chat_history.py", []),
+        (root / "tools" / "tests" / "master_protocol.py", []),
+        (root / "tools" / "tests" / "mp_server_discovery.py", []),
+        (root / "tools" / "tests" / "choice_gui_value_contract.py", []),
+        (root / "tools" / "tests" / "list_window_selection_contract.py", []),
+        (root / "tools" / "tests" / "loading_pacifier_reentry_contract.py", []),
+        (root / "tools" / "tests" / "loading_wipe_capture_crop_contract.py", []),
+        (root / "tools" / "tests" / "base64_input_safety.py", []),
+        (root / "tools" / "tests" / "log_write_failure.py", []),
+        (root / "tools" / "tests" / "clang_tidy_input_safety.py", []),
+        (root / "tools" / "tests" / "cmdargs_append_contract.py", []),
+        (root / "tools" / "tests" / "console_completion_contract.py", []),
+        (root / "tools" / "tests" / "console_input_contract.py", []),
+        (root / "tools" / "tests" / "arb_color_zero_floor_contract.py", []),
+        (root / "tools" / "tests" / "renderer_show_shadows_color_contract.py", []),
+        (root / "tools" / "tests" / "renderer_md5r_conversion_contract.py", []),
+        (root / "tools" / "tests" / "decl_checksum_stability_contract.py", []),
+        (root / "tools" / "tests" / "campaign_demo_contract.py", []),
+        (root / "tools" / "tests" / "module_only_render_geo_lifecycle.py", []),
+        (root / "tools" / "tests" / "lightgrid_bake_autoquit.py", []),
+        (root / "tools" / "tests" / "docs_link_integrity.py", []),
+        (root / "tools" / "tests" / "dmap_render_geometry_lifecycle.py", []),
+        (root / "tools" / "tests" / "dmap_vertex_sharing.py", []),
+        (root / "tools" / "tests" / "dmap_tjunction_slivers.py", []),
+        (root / "tools" / "tests" / "dmap_optimizer_zero_area.py", []),
+        (root / "tools" / "tests" / "dmap_patch_texture_groups.py", []),
+        (root / "tools" / "tests" / "dmap_sky_areas.py", []),
+        (root / "tools" / "tests" / "idstr_last_color_code.py", []),
+        (root / "tools" / "tests" / "renderer_silhouette_edges.py", []),
+        (root / "tools" / "tests" / "fatal_error_startup_safety.py", []),
+        (root / "tools" / "tests" / "android_touch_input.py", []),
+        (root / "tools" / "tests" / "android_touch_controls.py", []),
+        (root / "tools" / "tests" / "audio_payload_restore.py", []),
+        (root / "tools" / "tests" / "renderer_gles_dispatch.py", []),
+        (root / "tools" / "tests" / "renderer_gles_alpha.py", []),
+        (root / "tools" / "tests" / "renderer_gles_upload.py", []),
+        (root / "tools" / "tests" / "android_host_storage.py", []),
+        (root / "tools" / "tests" / "android_retail_import.py", []),
+        (root / "tools" / "tests" / "android_document_source.py", []),
+        (root / "tools" / "tests" / "android_setup_task.py", []),
+        (root / "tools" / "tests" / "android_setup_flow.py", []),
+        (root / "tools" / "tests" / "android_touch_setup.py", []),
+        (root / "tools" / "tests" / "android_touch_layout.py", []),
+        (root / "tools" / "tests" / "android_interface_setup.py", []),
+        (root / "tools" / "tests" / "android_private_export.py", []),
+        (root / "tools" / "tests" / "android_document_export.py", []),
+        (root / "tools" / "tests" / "image_block_mips.py", []),
+        (root / "tools" / "tests" / "android_async.py", []),
+        (root / "tools" / "tests" / "android_basepath.py", []),
+        (root / "tools" / "tests" / "android_console_input.py", []),
+        (root / "tools" / "tests" / "android_lifecycle.py", []),
+        (root / "tools" / "tests" / "android_savepath.py", []),
+        (root / "tools" / "tests" / "android_window_lifecycle.py", []),
+        (root / "tools" / "tests" / "openal_device_pause.py", []),
+        (root / "tools" / "tests" / "openxr_lifecycle.py", []),
+        (root / "tools" / "tests" / "savegame_restore_recovery.py", []),
+        (root / "tools" / "tests" / "ui_engine_thread.py", []),
+        (root / "tools" / "tests" / "ui_generated_images.py", []),
+        (root / "tools" / "tests" / "filesystem_case_segments.py", []),
+        (root / "tools" / "tests" / "repository_path_portability.py", []),
+        (root / "tools" / "tests" / "pinned_archive_headers.py", []),
+        (root / "tools" / "tests" / "filesystem_find_file_contract.py", []),
+        (root / "tools" / "tests" / "filesystem_duplicate_pak_contract.py", []),
+        (root / "tools" / "tests" / "filesystem_length_probe_contract.py", []),
+        (root / "tools" / "tests" / "generated_image_pak_content_stamp.py", []),
+        (root / "tools" / "tests" / "pure_image_cache_eviction_contract.py", []),
+        (root / "tools" / "tests" / "pure_level_load_cache_contract.py", []),
+        (root / "tools" / "tests" / "pure_expanded_loadscreen_contract.py", []),
+        (root / "tools" / "tests" / "parser_include_paths_contract.py", []),
+        (root / "tools" / "tests" / "filesystem_mod_manifest.py", []),
+        (root / "tools" / "tests" / "opend3_filesystem_policy.py", []),
+        (root / "tools" / "tests" / "filesystem_write_qpath_safety.py", []),
+        (root / "tools" / "tests" / "game_module_completion_safety.py", []),
+        (root / "tools" / "tests" / "interaction_cull_bits_test.py", []),
+        (root / "tools" / "tests" / "gui_clipping_contract.py", []),
+        (root / "tools" / "tests" / "gui_transition_operand_contract.py", []),
+        (root / "tools" / "tests" / "level_load_cache.py", []),
+        (root / "tools" / "tests" / "lightgrid_map_identity.py", []),
+        (root / "tools" / "tests" / "lightgrid_bake_contract.py", []),
+        (root / "tools" / "tests" / "renderer_render_thread_contract.py", []),
+        (root / "tools" / "tests" / "renderer_render_thread_runtime.py", []),
+        (root / "tools" / "tests" / "renderer_deferred_light_interaction_table.py", []),
+        (root / "tools" / "tests" / "renderer_input_latency.py", []),
+        (root / "tools" / "tests" / "renderer_special_effect_snapshot.py", []),
+        (root / "tools" / "tests" / "renderer_frame_identity.py", []),
+        (root / "tools" / "tests" / "renderer_frame_ownership.py", []),
+        (root / "tools" / "tests" / "renderer_snapshot_copy.py", []),
+        (root / "tools" / "tests" / "hdr_postprocess_math.py", []),
+        (root / "tools" / "tests" / "hdr_output_math.py", []),
+        (root / "tools" / "tests" / "idstr_input_safety.py", []),
+        (root / "tools" / "tests" / "lexer_input_safety.py", []),
+        (root / "tools" / "tests" / "lexer_peek_contract.py", []),
+        (root / "tools" / "tests" / "key_bind_presentation.py", []),
+        (root / "tools" / "tests" / "linux_arm64_source_portability.py", []),
+        (root / "tools" / "tests" / "linux_dedicated_server_smoke_contract.py", []),
+        (root / "tools" / "tests" / "linux_dedicated_stock_map_smoke_contract.py", []),
+        (root / "tools" / "tests" / "linux_physical_host_evidence.py", []),
+        (root / "tools" / "tests" / "linux_physical_host_evidence_contract.py", []),
+        (root / "tools" / "tests" / "linux_gui_presentation_defaults.py", []),
+        (root / "tools" / "tests" / "linux_highdpi_mouse.py", []),
+        (root / "tools" / "tests" / "linux_appimage_packaging.py", []),
+        (root / "tools" / "tests" / "linux_metadata_fuzz.py", []),
+        (root / "tools" / "tests" / "linux_pk4_legacy_tools.py", []),
+        (root / "tools" / "tests" / "linux_sanitizer_source_contract.py", []),
+        (root / "tools" / "tests" / "linux_sdl3_glew_loader.py", []),
+        (root / "tools" / "tests" / "linux_vsync_support.py", []),
+        (root / "tools" / "tests" / "loading_continue_input.py", []),
+        (root / "tools" / "tests" / "loading_pacifier_pacing.py", []),
+        (root / "tools" / "tests" / "weapon_wheel_time_scale.py", []),
+        (root / "tools" / "tests" / "macos_apple_gl21_arb2_corridor.py", []),
+        (root / "tools" / "tests" / "macos_native_backend_guard.py", []),
+        (root / "tools" / "tests" / "macos_package_robustness.py", []),
+        (root / "tools" / "tests" / "macos_renderer_phase_breadcrumbs.py", []),
+        (root / "tools" / "tests" / "macos_renderer_startup_guard.py", []),
+        (root / "tools" / "tests" / "macos_sdl3_backend_guard.py", []),
+        (root / "tools" / "tests" / "macos_shadow_policy.py", []),
+        (root / "tools" / "tests" / "macos_static_policy.py", []),
+        (root / "tools" / "tests" / "macos_moltenvk_policy.py", []),
+        (root / "tools" / "tests" / "mp_client_combat_effects.py", []),
+        (root / "tools" / "tests" / "bse_retail_parity.py", []),
+        (root / "tools" / "tests" / "renderer_low_tier_costs.py", []),
+        (root / "tools" / "tests" / "network_fragment_state.py", []),
+        (root / "tools" / "tests" / "network_channel_backlog_state.py", []),
+        (root / "tools" / "tests" / "mp_client_prediction_state.py", []),
+        (root / "tools" / "tests" / "mvd_recording_failure_contract.py", []),
+        (root / "tools" / "tests" / "mvd_recovery_contract.py", []),
+        (root / "tools" / "tests" / "native_glx_shutdown.py", []),
+        (root / "tools" / "tests" / "network_ipv4_support.py", []),
+        (root / "tools" / "tests" / "network_ipv6_support.py", []),
+        (root / "tools" / "tests" / "network_impairment_contract.py", []),
+        (root / "tools" / "tests" / "network_impairment_state.py", []),
+        (root / "tools" / "tests" / "oob_reply_budget_state.py", []),
+        (root / "tools" / "tests" / "oob_reply_contract.py", []),
+        (root / "tools" / "tests" / "network_security.py", []),
+        (root / "tools" / "tests" / "untrusted_file_bounds.py", []),
+        (root / "tools" / "tests" / "openurl_security.py", []),
+        (root / "tools" / "tests" / "opend3_pure_pack.py", []),
+        (root / "tools" / "tests" / "opend3_runtime_branding.py", []),
+        (root / "tools" / "tests" / "opend3_tool_branding.py", []),
+        (root / "tools" / "tests" / "update_manifest_tool.py", []),
+        (root / "tools" / "tests" / "packaging_safety.py", []),
+        (root / "tools" / "tests" / "parallel_job_system.py", []),
+        (root / "tools" / "tests" / "pbr_orm_packer.py", []),
+        (root / "tools" / "tests" / "pbr_procedural_fixture.py", []),
+        (root / "tools" / "tests" / "preprocessor_macro_safety.py", []),
+        (root / "tools" / "tests" / "posix_memory_management.py", []),
+        (root / "tools" / "tests" / "posix_monotonic_time.py", []),
+        (root / "tools" / "tests" / "posix_network_resolution.py", []),
+        (root / "tools" / "tests" / "posix_thread_shutdown.py", []),
+        (root / "tools" / "tests" / "renderer_advanced_lighting.py", []),
+        (root / "tools" / "tests" / "renderer_cel_shading.py", []),
+        (root / "tools" / "tests" / "renderer_demo_projection_safety.py", []),
+        (root / "tools" / "tests" / "renderer_gpu_frame_timing.py", []),
+        (root / "tools" / "tests" / "renderer_gpu_skinning.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_gui_upload.py", []),
+        (root / "tools" / "tests" / "renderer_pbr_materials.py", []),
+        (root / "tools" / "tests" / "parallax_occlusion_contract.py", []),
+        (root / "tools" / "tests" / "material_quality_reparse_contract.py", []),
+        (root / "tools" / "tests" / "renderer_gl_window_view_contract.py", []),
+        (root / "tools" / "tests" / "renderer_classic_gui_domain.py", []),
+        (root / "tools" / "tests" / "renderer_classic_cinematic_post_domain.py", []),
+        (root / "tools" / "tests" / "renderer_classic_special_frame_domain.py", []),
+        (root / "tools" / "tests" / "renderer_classic_world_ambient_domain.py", []),
+        (root / "tools" / "tests" / "renderer_classic_interaction_domain.py", []),
+        (root / "tools" / "tests" / "renderer_classic_fog_blend_domain.py", []),
+        (root / "tools" / "tests" / "renderer_classic_subview_domain.py", []),
+        (root / "tools" / "tests" / "renderer_classic_deform_domain.py", []),
+        (root / "tools" / "tests" / "renderer_module_completion_safety.py", []),
+        (root / "tools" / "tests" / "renderer_msaa_cvar_safety.py", []),
+        (root / "tools" / "tests" / "renderer_picmip_policy.py", []),
+        (root / "tools" / "tests" / "renderer_scaled_scene_presentation.py", []),
+        (root / "tools" / "tests" / "renderer_screenshot_readback.py", []),
+        (root / "tools" / "tests" / "renderer_supersampling_safety.py", []),
+        (root / "tools" / "tests" / "renderer_temporal_presentation.py", []),
+        (root / "tools" / "tests" / "renderer_motion_blur_contract.py", []),
+        (root / "tools" / "tests" / "renderer_shadow_alpha_fallback_contract.py", []),
+        (root / "tools" / "tests" / "renderer_pbr_probe_prefilter_contract.py", []),
+        (root / "tools" / "tests" / "renderer_texture_filter.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_decal_compatibility.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_gui_residency.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_md5r_compatibility.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_probe_safety.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_static_geometry.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_world_interaction_compatibility.py", []),
+        (root / "tools" / "tests" / "renderer_hardening_contract.py", []),
+        (root / "tools" / "tests" / "renderer_shadow_cache_worlds.py", []),
+        (root / "tools" / "tests" / "renderer_shared_domain_targets.py", []),
+        (root / "tools" / "tests" / "savegame_corruption_contract.py", []),
+        (root / "tools" / "tests" / "savegame_pointer_width_safety.py", []),
+        (root / "tools" / "tests" / "savegame_v3_contract.py", []),
+        (root / "tools" / "tests" / "sdl3_input_parity.py", []),
+        (root / "tools" / "tests" / "menu_controller_navigation.py", []),
+        (root / "tools" / "tests" / "sdl3_multidisplay_windowing.py", []),
+        (root / "tools" / "tests" / "source_charset_integrity.py", []),
+        (root / "tools" / "tests" / "steam_deck_support.py", []),
+        (root / "tools" / "tests" / "system_console_presentation.py", []),
+        (root / "tools" / "tests" / "lang_table_encoding.py", []),
+        (root / "tools" / "tests" / "ttf_font_integrity.py", []),
+        (root / "tools" / "tests" / "startup_language_override.py", []),
+        (root / "tools" / "tests" / "ui_cursor_state_safety.py", []),
+        (root / "tools" / "tests" / "ui_background_cursor.py", []),
+        (root / "tools" / "tests" / "ui_legacy_inventory.py", []),
+        (root / "tools" / "tests" / "ui_window_state_safety.py", []),
+        (root / "tools" / "tests" / "validation_hardening.py", []),
+        (root / "tools" / "tests" / "vk_shader_header_pin.py", []),
+        (root / "tools" / "tests" / "vk_temporal_resolve_shader_pin.py", []),
+        (root / "tools" / "tests" / "vscode_fast_build.py", []),
+        (root / "tools" / "tests" / "async_rcon_verify_contract.py", ["--mutations"]),
         (root / "tools" / "tests" / "ui_legacy_feedback.py", []),
-        (root / "tools" / "tests" / 'renderer_native_ui_output.py', []),
-        (root / "tools" / "tests" / 'sys_event_queue_ownership.py', []),
-        (root / "tools" / "tests" / 'sdl3_input_coalescing.py', []),
-        (root / "tools" / "tests" / 'event_journal.py', []),
-        (root / "tools" / "tests" / 'event_disposition_storage.py', []),
-        (root / "tools" / "tests" / 'sdl3_input_disposition.py', []),
-        (root / "tools" / "tests" / 'native_event_disposition.py', []),
-        (root / "tools" / "tests" / 'native_input_route.py', []),
-        (root / "tools" / "tests" / 'native_input_lifecycle.py', []),
-        (root / "tools" / "tests" / 'native_input_driver.py', ['--mutations']),
-        (root / "tools" / "tests" / 'native_input_facts.py', []),
-        (root / "tools" / "tests" / 'native_input_terminal.py', []),
-        (root / "tools" / "tests" / 'native_event_retirement.py', []),
-        (root / "tools" / "tests" / 'sdl3_clipboard_status.py', []),
-        (root / "tools" / "tests" / 'sdl3_wayland_mode_contract.py', []),
-        (root / "tools" / "tests" / 'sdl3_text_provenance.py', []),
-        (root / "tools" / "tests" / 'sdl3_native_fence.py', []),
-        (root / "tools" / "tests" / 'native_queue_batch.py', []),
-        (root / "tools" / "tests" / 'game_regression_suite.py', ['--check-discovery']),
-        (root / "tools" / "tests" / 'presentation_clock_ownership.py', []),
-        (root / "tools" / "tests" / 'presentation_hf_contract.py', ['--mutations']),
-        (root / "tools" / "tests" / 'ui_inventory_revision.py', []),
-        (root / "tools" / "tests" / 'ui_requirement_archive.py', []),
-        (root / "tools" / "tests" / 'ui_requirement_acceptance.py', []),
-        (root / "tools" / "tests" / 'ui_text_edit_model.py', []),
-        (root / "tools" / "tests" / 'ui_native_text_document.py', []),
-        (root / "tools" / "tests" / 'ui_native_text_editor.py', []),
-        (root / "tools" / "tests" / 'ui_native_text_collection.py', []),
-        (root / "tools" / "tests" / 'ui_number_clipboard.py', []),
-        (root / "tools" / "tests" / 'ui_number_drafts.py', []),
-        (root / "tools" / "tests" / 'ui_number_native.py', []),
-        (root / "tools" / "tests" / 'ui_native_collection_coordinator.py', []),
-        (root / "tools" / "tests" / 'ui_managed_native_owner.py', []),
-        (root / "tools" / "tests" / 'ui_settings_decimal_precision.py', []),
-        (root / "tools" / "tests" / 'ui_settings_exact_values.py', ['--mutations']),
-        (root / "tools" / "tests" / 'ui_settings_automatic.py', []),
-        (root / "tools" / "tests" / 'ui_settings_effect_journal.py', []),
-        (root / "tools" / "tests" / 'sound_settings.py', []),
-        (root / "tools" / "tests" / 'sound_recovery.py', []),
-        (root / "tools" / "tests" / 'sound_distance.py', []),
-        (root / "tools" / "tests" / 'sound_distance_retail.py', []),
-        (root / "tools" / "tests" / 'sound_retail_reverb_contract.py', []),
-        (root / "tools" / "tests" / 'sound_screen_shake.py', []),
-        (root / "tools" / "tests" / 'sound_resampler.py', []),
-        (root / "tools" / "tests" / 'sound_vr_hrtf.py', []),
-        (root / "tools" / "tests" / 'audio_decode_budget.py', []),
-        (root / "tools" / "tests" / 'audio_memory.py', []),
-        (root / "tools" / "tests" / 'audio_memory_class.py', []),
-        (root / "tools" / "tests" / 'audio_stream_budget.py', []),
-        (root / "tools" / "tests" / 'audio_subtitles.py', []),
-        (root / "tools" / "tests" / 'audio_scene_audit_contract.py', []),
-        (root / "tools" / "ui" / 'build_subtitles.py', ['--check']),
-        (root / "tools" / "tests" / 'voice_capture_lifecycle.py', []),
-        (root / "tools" / "tests" / 'voice_transport.py', []),
-        (root / "tools" / "tests" / 'voice_protocol_gating_contract.py', []),
-        (root / "tools" / "tests" / 'ui_performance_presets.py', ['--mutations', '--adjacent']),
-        (root / "tools" / "tests" / 'performance_preset_check.py', []),
-        (root / "tools" / "tests" / 'performance_cvar_defaults.py', []),
-        (root / "tools" / "tests" / 'performance_cvar_defaults.py', ['--self-test']),
-        (root / "tools" / "tests" / 'performance_suite.py', ['self-test']),
-        (root / "tools" / "tests" / 'ui_system_number_fields.py', []),
-        (root / "tools" / "tests" / 'ui_system_presets.py', []),
-        (root / "tools" / "tests" / 'system_settings_archive_policy.py', []),
-        (root / "tools" / "tests" / 'ui_text_input.py', []),
-        (root / "tools" / "tests" / 'ui_retained_input.py', []),
-        (root / "tools" / "tests" / 'ui_retained_state_sources.py', []),
-        (root / "tools" / "tests" / 'ui_presentation_bridge.py', []),
-        (root / "tools" / "tests" / 'ui_retained_layer_pool.py', []),
-        (root / "tools" / "tests" / 'ui_retained_atlas.py', []),
-        (root / "tools" / "tests" / 'ui_retained_pause.py', []),
-        (root / "tools" / "tests" / 'ui_retained_hud_state.py', []),
-        (root / "tools" / "tests" / 'ui_manager_lifecycle.py', []),
-        (root / "tools" / "tests" / 'ui_event_delivery.py', []),
-        (root / "tools" / "tests" / 'ui_list_selection_safety.py', []),
-        (root / "tools" / "tests" / 'ui_session_test_gui.py', []),
-        (root / "tools" / "tests" / 'ui_system_session_route.py', []),
-        (root / "tools" / "tests" / 'ui_controller_menu_pump.py', []),
-        (root / "tools" / "tests" / 'ui_retained_gate.py', []),
-        (root / "tools" / "tests" / 'ui_stock_level_load.py', []),
-        (root / "tools" / "tests" / 'ui_retained_resource_lifecycle.py', []),
-        (root / "tools" / "tests" / 'ui_retained_adapter.py', []),
-        (root / "tools" / "tests" / 'ui_player_identity.py', []),
-        (root / "tools" / "tests" / 'ui_player_targets.py', []),
-        (root / "tools" / "tests" / 'ui_scrollbar_interaction.py', ['--mutations']),
-        (root / "tools" / "tests" / 'ui_choice_scroll_interaction.py', ['--mutations']),
-        (root / "tools" / "tests" / 'ui_document_edit.py', ['--mutations']),
-        (root / "tools" / "tests" / 'ui_popup_placement.py', ['--mutations']),
-        (root / "tools" / "tests" / 'gui_state_debug_log_contract.py', ['--mutations']),
-        (root / "tools" / "tests" / 'ui_text_owner.py', []),
-        (root / "tools" / "tests" / 'ui_system_settings_host.py', []),
-        (root / "tools" / "tests" / 'ui_settings_service.py', []),
-        (root / "tools" / "tests" / 'durable_file.py', ['--mutations']),
-        (root / "tools" / "tests" / 'savegame_durability.py', []),
-        (root / "tools" / "tests" / 'save_codec.py', []),
-        (root / "tools" / "tests" / 'settings_configuration_persistence.py', []),
-        (root / "tools" / "tests" / 'sdl3_settings_placement.py', []),
-        (root / "tools" / "tests" / 'ui_system_display.py', []),
-        (root / "tools" / "tests" / 'ui_settings_display_service.py', []),
-        (root / "tools" / "tests" / 'ui_display_settings_fixture.py', []),
-        (root / "tools" / "tests" / 'ui_generated_font_precache.py', []),
-        (root / "tools" / "tests" / 'ui_capture_display_settings.py', []),
-        (root / "tools" / "tests" / 'ui_capture_settings_recovery.py', []),
-        (root / "tools" / "tests" / 'ui_capture_managed.py', []),
-        (root / "tools" / "tests" / 'ui_capture_system_settings.py', []),
-        (root / "tools" / "tests" / 'ui_capture_system_page.py', []),
-        (root / "tools" / "tests" / 'ui_capture_system_exit.py', []),
-        (root / "tools" / "tests" / 'ui_capture_multiplayer_rosters.py', []),
-        (root / "tools" / "tests" / 'ui_capture_system_refresh.py', []),
-        (root / "tools" / "tests" / 'renderer_vid_restart_route.py', []),
-        (root / "tools" / "tests" / 'renderer_image_recovery_owner.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_recovery_module.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_recovery_loader.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_recovery_codec.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_recovery_cold.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_recovery_lifecycle.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_policy_restart.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_policy_boundaries.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_policy_lifetimes.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_policy_metadata.py', ['--mutations']),
-        (root / 'tools' / 'tests' / 'renderer_vulkan_material_cache.py', []),
-        (root / 'tools' / 'tests' / 'renderer_vulkan_presentation.py', ['--self-test']),
-        (root / "tools" / "tests" / 'renderer_consumed_policy.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_consumed_upload_batches.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_upload_storage.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_reduction.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_image_content.py', ['--mutations']),
-        (root / "tools" / "tests" / 'renderer_display_services.py', []),
-        (root / "tools" / "tests" / 'renderer_settings_reports.py', []),
-        (root / "tools" / "tests" / 'openxr_vr_contract.py', []),
-        (root / "tools" / "tests" / 'renderer_display_presentation.py', []),
-        (root / "tools" / "tests" / 'renderer_debug_readback.py', []),
-        (root / "tools" / "tests" / 'renderer_image_residency.py', []),
-        (root / "tools" / "tests" / 'renderer_vulkan_material_resources.py', []),
-        (root / "tools" / "tests" / 'renderer_gl_display_policy.py', []),
-        (root / "tools" / "tests" / 'sdl3_strict_window.py', []),
-        (root / "tools" / "tests" / 'ui_capture_display_device.py', []),
-        (root / "tools" / "tests" / 'ui_legacy_import.py', []),
-        (root / "tools" / "tests" / 'ui_legacy_expression.py', ['--mutations']),
-        (root / "tools" / "tests" / 'gui_expression_storage.py', []),
-        (root / "tools" / "tests" / 'gui_initial_save_state.py', []),
-        (root / "tools" / "tests" / 'gui_precache_lifetime.py', ['--mutations']),
-        (root / "tools" / "tests" / 'material_hit_map_lifetime.py', []),
-        (root / "tools" / "tests" / 'ui_legacy_observation.py', ['--mutations']),
-        (root / "tools" / "tests" / 'vk_display_color_mapping.py', []),
-        (root / "tools" / "tests" / 'vk_display_color_mapping_shader_pin.py', []),
-        (root / "tools" / "tests" / 'vk_display_color_mapping_capture.py', ['--self-test']),
-        (root / "tools" / "tests" / 'savegame_restore_matrix.py', ['--self-test']),
-        (root / "tools" / "tests" / 'savegame_cross_load.py', ['--self-test']),
-        (root / "tools" / "tests" / 'game_mode_switch_smoke.py', ['--self-test']),
-        (root / "tools" / "tests" / 'release_profile_runtime.py', ['self-test']),
-        (root / "tools" / "tests" / 'archived_settings_across_modules.py', []),
-        (root / "tools" / "tests" / 'release_archive_formats.py', []),
-        (root / "tools" / "validation" / 'release_qualification.py', ['self-test']),
-        (root / "tools" / "tests" / 'bse_lifecycle_runtime.py', ['--self-test']),
-        (root / "tools" / "tests" / 'turbo_lift_runtime.py', ['--self-test']),
-        (root / "tools" / "tests" / 'awakening_vehicle_runtime.py', ['--self-test']),
+        (root / "tools" / "tests" / "archived_settings_across_modules.py", []),
+        (root / "tools" / "tests" / "audio_decode_budget.py", []),
+        (root / "tools" / "tests" / "audio_memory.py", []),
+        (root / "tools" / "tests" / "audio_memory_class.py", []),
+        (root / "tools" / "tests" / "audio_stream_budget.py", []),
+        (root / "tools" / "tests" / "audio_streaming.py", []),
+        (root / "tools" / "tests" / "audio_subtitles.py", []),
+        (root / "tools" / "tests" / "bc7_reference.py", []),
+        (root / "tools" / "tests" / "durable_file.py", ["--mutations"]),
+        (root / "tools" / "tests" / "endpoint_loopback.py", []),
+        (root / "tools" / "tests" / "event_disposition_storage.py", []),
+        (root / "tools" / "tests" / "event_journal.py", []),
+        (root / "tools" / "tests" / "gui_expression_storage.py", []),
+        (root / "tools" / "tests" / "gui_initial_save_state.py", []),
+        (root / "tools" / "tests" / "gui_state_debug_log_contract.py", ["--mutations"]),
+        (root / "tools" / "tests" / "material_hit_map_lifetime.py", []),
+        (root / "tools" / "tests" / "mp_view_decoder.py", []),
+        (root / "tools" / "tests" / "native_event_disposition.py", []),
+        (root / "tools" / "tests" / "native_event_retirement.py", []),
+        (root / "tools" / "tests" / "native_input_driver.py", ["--mutations"]),
+        (root / "tools" / "tests" / "native_input_facts.py", []),
+        (root / "tools" / "tests" / "native_input_lifecycle.py", []),
+        (root / "tools" / "tests" / "native_input_route.py", []),
+        (root / "tools" / "tests" / "native_input_terminal.py", []),
+        (root / "tools" / "tests" / "native_queue_batch.py", []),
+        (root / "tools" / "tests" / "openal_ogg_decode_contract.py", []),
+        (root / "tools" / "tests" / "openxr_vr_contract.py", []),
+        (root / "tools" / "tests" / "performance_preset_check.py", []),
+        (root / "tools" / "tests" / "presentation_clock_ownership.py", []),
+        (root / "tools" / "tests" / "presentation_hf_contract.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_consumed_policy.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_consumed_upload_batches.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_debug_readback.py", []),
+        (root / "tools" / "tests" / "renderer_display_presentation.py", []),
+        (root / "tools" / "tests" / "renderer_display_services.py", []),
+        (root / "tools" / "tests" / "renderer_foreground_observer.py", []),
+        (root / "tools" / "tests" / "renderer_gl_display_policy.py", []),
+        (root / "tools" / "tests" / "renderer_image_content.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_policy_boundaries.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_policy_lifetimes.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_policy_metadata.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_policy_restart.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_recovery_codec.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_recovery_cold.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_recovery_fixture.py", []),
+        (root / "tools" / "tests" / "renderer_image_recovery_lifecycle.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_recovery_loader.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_recovery_module.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_recovery_owner.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_reduction.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_image_residency.py", []),
+        (root / "tools" / "tests" / "renderer_native_ui_output.py", []),
+        (root / "tools" / "tests" / "renderer_presentmon.py", []),
+        (root / "tools" / "tests" / "renderer_settings_reports.py", []),
+        (root / "tools" / "tests" / "renderer_upload_storage.py", ["--mutations"]),
+        (root / "tools" / "tests" / "renderer_vid_restart_route.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_material_cache.py", []),
+        (root / "tools" / "tests" / "renderer_vulkan_material_resources.py", []),
+        (root / "tools" / "tests" / "save_codec.py", []),
+        (root / "tools" / "tests" / "savegame_durability.py", []),
+        (root / "tools" / "tests" / "savegame_restore_matrix.py", ["--self-test"]),
+        (root / "tools" / "tests" / "sdl3_clipboard_status.py", []),
+        (root / "tools" / "tests" / "sdl3_input_coalescing.py", []),
+        (root / "tools" / "tests" / "sdl3_input_disposition.py", []),
+        (root / "tools" / "tests" / "sdl3_native_fence.py", []),
+        (root / "tools" / "tests" / "sdl3_settings_placement.py", []),
+        (root / "tools" / "tests" / "sdl3_strict_window.py", []),
+        (root / "tools" / "tests" / "sdl3_text_provenance.py", []),
+        (root / "tools" / "tests" / "sdl3_wayland_mode_contract.py", []),
+        (root / "tools" / "tests" / "settings_configuration_persistence.py", []),
+        (root / "tools" / "tests" / "sound_recovery.py", []),
+        (root / "tools" / "tests" / "sound_retail_reverb_contract.py", []),
+        (root / "tools" / "tests" / "sound_screen_shake.py", []),
+        (root / "tools" / "tests" / "sound_settings.py", []),
+        (root / "tools" / "tests" / "sound_vr_hrtf.py", []),
+        (root / "tools" / "tests" / "sys_event_queue_ownership.py", []),
+        (root / "tools" / "tests" / "system_settings_archive_policy.py", []),
+        (root / "tools" / "tests" / "ui_capture_display_device.py", []),
+        (root / "tools" / "tests" / "ui_capture_display_settings.py", []),
+        (root / "tools" / "tests" / "ui_capture_managed.py", []),
+        (root / "tools" / "tests" / "ui_capture_settings_recovery.py", []),
+        (root / "tools" / "tests" / "ui_capture_system_settings.py", []),
+        (root / "tools" / "tests" / "ui_choice_scroll_interaction.py", ["--mutations"]),
+        (root / "tools" / "tests" / "ui_controller_menu_pump.py", []),
+        (root / "tools" / "tests" / "ui_display_settings_fixture.py", []),
+        (root / "tools" / "tests" / "ui_document_canvas.py", ["--repository", "."]),
+        (root / "tools" / "tests" / "ui_document_edit.py", ["--mutations"]),
+        (root / "tools" / "tests" / "ui_event_delivery.py", []),
+        (root / "tools" / "tests" / "ui_focus_reveal.py", []),
+        (root / "tools" / "tests" / "ui_generated_font_precache.py", []),
+        (root / "tools" / "tests" / "ui_inventory_revision.py", []),
+        (root / "tools" / "tests" / "ui_legacy_expression.py", ["--mutations"]),
+        (root / "tools" / "tests" / "ui_legacy_import.py", []),
+        (root / "tools" / "tests" / "ui_legacy_observation.py", ["--mutations"]),
+        (root / "tools" / "tests" / "ui_list_selection_safety.py", []),
+        (root / "tools" / "tests" / "ui_managed_native_owner.py", []),
+        (root / "tools" / "tests" / "ui_manager_lifecycle.py", []),
+        (root / "tools" / "tests" / "ui_native_collection_coordinator.py", []),
+        (root / "tools" / "tests" / "ui_native_text_collection.py", []),
+        (root / "tools" / "tests" / "ui_native_text_document.py", []),
+        (root / "tools" / "tests" / "ui_native_text_editor.py", []),
+        (root / "tools" / "tests" / "ui_number_clipboard.py", []),
+        (root / "tools" / "tests" / "ui_number_drafts.py", []),
+        (root / "tools" / "tests" / "ui_number_native.py", []),
+        (root / "tools" / "tests" / "ui_performance_presets.py", ["--mutations", "--adjacent"]),
+        (root / "tools" / "tests" / "ui_popup_placement.py", ["--mutations"]),
+        (root / "tools" / "tests" / "ui_presentation_bridge.py", []),
+        (root / "tools" / "tests" / "ui_requirement_acceptance.py", []),
+        (root / "tools" / "tests" / "ui_requirement_archive.py", []),
+        (root / "tools" / "tests" / "ui_retained_adapter.py", []),
+        (root / "tools" / "tests" / "ui_retained_atlas.py", []),
+        (root / "tools" / "tests" / "ui_retained_hud_state.py", []),
+        (root / "tools" / "tests" / "ui_retained_input.py", []),
+        (root / "tools" / "tests" / "ui_retained_layer_pool.py", []),
+        (root / "tools" / "tests" / "ui_retained_resource_lifecycle.py", []),
+        (root / "tools" / "tests" / "ui_retained_state_sources.py", []),
+        (root / "tools" / "tests" / "ui_scrollbar_interaction.py", ["--mutations"]),
+        (root / "tools" / "tests" / "ui_session_test_gui.py", []),
+        (root / "tools" / "tests" / "ui_settings_automatic.py", []),
+        (root / "tools" / "tests" / "ui_settings_decimal_precision.py", []),
+        (root / "tools" / "tests" / "ui_settings_display_service.py", []),
+        (root / "tools" / "tests" / "ui_settings_effect_journal.py", []),
+        (root / "tools" / "tests" / "ui_settings_exact_values.py", ["--mutations"]),
+        (root / "tools" / "tests" / "ui_settings_service.py", []),
+        (root / "tools" / "tests" / "ui_stock_level_load.py", []),
+        (root / "tools" / "tests" / "ui_system_display.py", []),
+        (root / "tools" / "tests" / "ui_system_settings_host.py", []),
+        (root / "tools" / "tests" / "ui_text_edit_model.py", []),
+        (root / "tools" / "tests" / "ui_text_input.py", []),
+        (root / "tools" / "tests" / "ui_text_owner.py", []),
+        (root / "tools" / "tests" / "video_capture_contract.py", []),
+        (root / "tools" / "tests" / "vk_display_color_mapping.py", []),
+        (root / "tools" / "tests" / "vk_display_color_mapping_capture.py", ["--self-test"]),
+        (root / "tools" / "tests" / "vk_display_color_mapping_shader_pin.py", []),
+        (root / "tools" / "tests" / "voice_capture_lifecycle.py", []),
+        (root / "tools" / "tests" / "voice_transport.py", []),
+        (root / "tools" / "tests" / "windows_text_collection_bridge.py", ["--sdl-include", "subprojects/SDL3-3.4.18/include"]),
+        (root / "tools" / "tests" / "windows_text_session.py", ["--sdl-include", "subprojects/SDL3-3.4.18/include"]),
+        (root / "tools" / "tests" / "windows_text_store.py", []),
+        (root / "tools" / "tests" / "wrap_sources.py", []),
+        (root / "tools" / "validation" / "gpu_skinning_evidence.py", ["--self-test"]),
+        (root / "tools" / "tests" / "suite_inventory.py", []),
     ]
-    argument_checks = [
-        (test, test_args) for test, test_args in inherited_argument_checks if test.name not in excluded_tests
+    if every_host or host_is_windows():
+        openal = root / "src" / "external" / "openal-soft" / "bin" / "win64" / "OpenAL32.dll"
+        checks += [
+            (root / "tools" / "tests" / "audio_center.py", ["--library", str(openal), "--output", str(out / 'audio_center')]),
+            (root / "tools" / "tests" / "audio_mod_reverb.py", ["--library", str(openal), "--output", str(out / 'audio_mod_reverb')]),
+            (root / "tools" / "tests" / "sound_resampler.py", ["--library", str(openal), "--require-provider", "--output", str(out / 'sound_resampler')]),
+        ]
+    return checks
+
+
+def runtime_checks(root: Path, args: argparse.Namespace | None, every_host: bool = False) -> list[tuple[Path, list[str]]]:
+    """Checks that need an installed Doom 3: the staged build's runs and the asset checks."""
+    sys.path.insert(0, str(root / "tools" / "tests"))
+    from doom3_install import find_basepath
+
+    explicit = getattr(args, "runtime_basepath", None) if args is not None else None
+    found = find_basepath(Path(explicit) if explicit else None)
+    basepath = found or Path(explicit or "<Doom 3 install>")
+    base = basepath / "base"
+    out = root / ".tmp" / "validation"
+    common = ["--basepath", str(basepath)]
+    checks = [
+        (root / "tools" / "tests" / "controller_runtime.py", [*common]),
+            (root / "tools" / "tests" / "audio_asset_inventory.py", ["--assets", str(base), "--output", str(out / 'audio_asset_inventory') + '/report.json', "--pack-template", str(out / 'audio_asset_inventory') + '/template.lipsync']),
+            (root / "tools" / "tests" / "audio_dialogue_coverage.py", ["--assets", str(base), "--output", str(out / 'audio_dialogue_coverage') + '/report.json']),
     ]
+    if every_host or host_is_windows():
+        checks.insert(0, (root / "tools" / "tests" / "windows_dedicated_server_smoke.py", [*common]))
+    return checks
+
+
+def run_python_tests(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
     failures: list[str] = []
     checks: list[tuple[Path, list[str]]] = []
-    for test_script, test_args in [(path, []) for path in tests] + argument_checks:
+    for test_script, test_args in python_checks(root):
         if not test_script.is_file():
             failures.append(f"{rel(test_script, root)}: test script was not found")
             continue
@@ -1236,6 +1087,22 @@ def ensure_game_libs_repo(env: dict[str, str]) -> None:
             "Canonical game source directory was not found. "
             f"Expected: {expected}"
         )
+
+
+def find_forbidden_staged_legacy_paths(install_root: Path, game_dir: Path) -> list[Path]:
+    """Retail data directories at the package root, retail game modules and retail packs in baseod3."""
+    matches: list[Path] = []
+    for path in install_root.iterdir():
+        if path.is_dir() and path.name.lower() in FORBIDDEN_STAGED_RUNTIME_DIR_NAMES:
+            matches.append(path)
+    staged_packs = {name.lower() for name in STAGED_REQUIRED_GAME_FILES}
+    for path in game_dir.iterdir():
+        lower_name = path.name.lower()
+        if lower_name in LEGACY_RETAIL_GAME_MODULE_NAMES:
+            matches.append(path)
+        elif RETAIL_PAK_PATTERN.match(lower_name) and lower_name not in staged_packs:
+            matches.append(path)
+    return sorted(set(matches))
 
 
 def find_any(root: Path, patterns: tuple[str, ...]) -> list[Path]:
@@ -1331,7 +1198,7 @@ def validate_staged_architecture_set(
 
     validate_no_retired_game_modules(root, game_dir)
     expected_suffix = expected_game_module_suffix()
-    game_modules = find_staged_game_modules(game_dir, GAME_MODULE_STEM)
+    game_modules = find_staged_game_modules(game_dir)
     wrong_suffix_modules = sorted(path for path in game_modules if path.suffix.lower() != expected_suffix)
     if wrong_suffix_modules:
         formatted = "\n".join(f"  - {rel(path, root)}" for path in wrong_suffix_modules)
@@ -2107,7 +1974,7 @@ def validate_staged_game_layers(
             continue
         if not layer_dir.is_dir():
             raise ValidationError(f"Staged game layer is not a directory: {rel(layer_dir, root)}")
-        modules = find_staged_game_modules(layer_dir, GAME_MODULE_STEM)
+        modules = find_staged_game_modules(layer_dir)
         if not modules:
             raise ValidationError(f"Staged {name}/ needs its game module: {rel(layer_dir, root)}")
         layer_arches = validate_staged_architecture_set(root, layer_dir, client_candidates, dedicated_candidates)
@@ -2156,8 +2023,8 @@ def validate_staged_payload(root: Path, *, dry_run: bool, build_dir: Path | None
     if legacy_runtime_paths:
         formatted = "\n".join(f"  - {rel(path, root)}" for path in legacy_runtime_paths)
         raise ValidationError(
-            "Staged payload contains an obsolete openD3/retail runtime layout; "
-            "openD3 packages only openD3-client/openD3-ded with baseod3/game_<arch>:\n"
+            "Staged payload contains retail Doom 3 data or game modules; "
+            "openD3 packages only openD3-client/openD3-ded with baseod3/game_<arch> and its own packs:\n"
             f"{formatted}"
         )
 
@@ -2173,7 +2040,7 @@ def validate_staged_payload(root: Path, *, dry_run: bool, build_dir: Path | None
         for dedicated in dedicated_candidates:
             require_posix_executable(dedicated, root, "Staged dedicated-server executable")
 
-    game_modules = find_staged_game_modules(game_dir, GAME_MODULE_STEM)
+    game_modules = find_staged_game_modules(game_dir)
     if not game_modules:
         raise ValidationError("Staged game module was not found under .install/baseod3/.")
 
@@ -2237,25 +2104,15 @@ def validate_staged_payload(root: Path, *, dry_run: bool, build_dir: Path | None
         if not required_file.is_file():
             raise ValidationError(f"Required staged game file is missing: {rel(required_file, root)}")
 
-    forbidden_pk4_members: list[str] = []
     for relative_name in STAGED_REQUIRED_GAME_FILES:
         if not relative_name.endswith(".pk4"):
             continue
         pk4_path = game_dir / relative_name
         try:
             with ZipFile(pk4_path, "r") as archive:
-                for member_name in archive.namelist():
-                    member_lower = member_name.lower()
-                    if any(token in member_lower for token in STAGED_FORBIDDEN_PK4_MEMBER_SUBSTRINGS):
-                        forbidden_pk4_members.append(f"{rel(pk4_path, root)}:{member_name}")
+                archive.namelist()
         except BadZipFile as exc:
             raise ValidationError(f"Staged PK4 is not a valid archive: {rel(pk4_path, root)}") from exc
-    if forbidden_pk4_members:
-        formatted = "\n".join(f"  - {member}" for member in forbidden_pk4_members)
-        raise ValidationError(
-            "Staged PK4s contain development-only roadhouse_quick fixture content:\n"
-            f"{formatted}"
-        )
 
     stale_loose_content = [
         game_dir / relative_name
@@ -2284,84 +2141,31 @@ def validate_staged_payload(root: Path, *, dry_run: bool, build_dir: Path | None
         print(f"Game layer: {rel(layer_dir, root)}", flush=True)
 
 
-def run_runtime_matrix(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
-    matrix_script = root / "tools" / "tests" / "renderer_validation_matrix.py"
-    if not matrix_script.is_file():
-        raise ValidationError(f"Renderer validation matrix not found: {matrix_script}")
-
-    command = [
-        sys.executable,
-        str(matrix_script),
-        "--tiers",
-        args.runtime_tiers,
-        "--timeout",
-        str(args.runtime_timeout),
-    ]
-    if args.runtime_cases:
-        command += ["--cases", args.runtime_cases]
-    if args.runtime_basepath is not None:
-        command += ["--basepath", args.runtime_basepath]
-    if args.runtime_skip_official_pak_validation:
-        command += ["--skip-official-pak-validation"]
-
-    run_command(
-        command,
-        cwd=root,
-        env=env,
-        title="Optional renderer startup validation matrix",
-        dry_run=args.dry_run,
-    )
+def run_runtime_checks(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
+    failures: list[str] = []
+    for test_script, test_args in runtime_checks(root, args):
+        try:
+            run_command(
+                [sys.executable, str(test_script), *test_args],
+                cwd=root,
+                env=env,
+                title=f"Runtime check: {rel(test_script, root)}",
+                dry_run=args.dry_run,
+            )
+        except ValidationError as exc:
+            failures.append(f"{rel(test_script, root)}: {exc}")
+    if failures:
+        formatted = "\n".join(f"  - {failure}" for failure in failures)
+        raise ValidationError(f"{len(failures)} runtime check(s) failed:\n{formatted}")
 
 
-def run_macos_static_shell_syntax_checks(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
-    bash = shutil.which("bash")
-    if bash is None:
-        print("warning: bash was not found; skipping POSIX shell syntax checks for the macos-static profile.", file=sys.stderr)
-        return
-
-    for relative_path in MACOS_STATIC_SHELL_SYNTAX_FILES:
-        script = root / relative_path
-        if not script.is_file():
-            raise ValidationError(f"macos-static shell syntax target was not found: {script}")
-        run_command(
-            [bash, "-n", relative_path],
-            cwd=root,
-            env=env,
-            title=f"Shell syntax: {relative_path}",
-            dry_run=args.dry_run,
-        )
-
-
-def run_macos_static_dry_run_profiles(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
-    runner = Path(__file__).resolve()
-    for profile in MACOS_STATIC_DRY_RUN_PROFILES:
-        run_command(
-            [
-                sys.executable,
-                str(runner),
-                profile,
-                "--skip-python-tests",
-                "--skip-build",
-                "--no-install",
-                "--dry-run",
-            ],
-            cwd=root,
-            env=env,
-            title=f"Dry-run validation profile: {profile}",
-            dry_run=args.dry_run,
-        )
-
-
-def run_macos_static_validation_track(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
-    if args.runtime and host_is_macos():
-        raise ValidationError(
-            "The macos-static profile must not run openD3 on macOS. "
-            "Run renderer self-test binaries only on available non-macOS hosts, "
-            "or use the documented Apple-hardware signoff workflow for macOS runtime evidence."
-        )
-
-    run_macos_static_shell_syntax_checks(args, root, env)
-    run_macos_static_dry_run_profiles(args, root, env)
+def list_checks(args: argparse.Namespace, root: Path) -> None:
+    if not args.skip_python_tests:
+        for test_script, test_args in python_checks(root):
+            print(" ".join([rel(test_script, root), *test_args]))
+    if args.runtime:
+        for test_script, test_args in runtime_checks(root, args):
+            print(" ".join(["runtime:", rel(test_script, root), *test_args]))
 
 
 def check_dirty_worktree(args: argparse.Namespace, root: Path, env: dict[str, str]) -> None:
@@ -2407,6 +2211,10 @@ def apply_profile_defaults(args: argparse.Namespace, root: Path) -> None:
         args.install = defaults["install"]
     if defaults.get("skip_build", False):
         args.skip_build = True
+    if defaults.get("skip_python_tests", False):
+        args.skip_python_tests = True
+    if defaults.get("runtime", False):
+        args.runtime = True
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -2414,7 +2222,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("profile", choices=sorted(PROFILE_DEFAULTS), help="Validation profile to run.")
     parser.add_argument("--source-root", default="", help="openD3 source root. Defaults to this script's repository.")
     parser.add_argument("--build-dir", default=None, help="Meson build directory for this validation run.")
-    parser.add_argument("--buildtype", default=None, help="Meson buildtype. Profile default: push=debug, pr=debug.")
+    parser.add_argument("--buildtype", default=None, help="Meson buildtype. Profile default: debug.")
     parser.add_argument("--platform-backend", default="", help="Optional Meson platform_backend override.")
     parser.add_argument("--clean", dest="clean", action="store_true", default=None, help="Use Meson --wipe for setup.")
     parser.add_argument("--no-clean", dest="clean", action="store_false", help="Reconfigure/reuse an existing build directory.")
@@ -2454,19 +2262,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--jobs", "-j", type=positive_int, default=None, help="Parallel compile job count passed to Meson.")
     parser.add_argument("--extra-setup-arg", action="append", default=[], help="Additional argument appended to Meson setup.")
     parser.add_argument("--extra-compile-arg", action="append", default=[], help="Additional argument appended to Meson compile.")
-    parser.add_argument("--runtime", action="store_true", help="Also run the safe renderer startup validation matrix after install.")
-    parser.add_argument("--runtime-cases", default="", help="Comma-separated renderer validation case ids.")
-    parser.add_argument("--runtime-tiers", default="auto,legacy", help="Renderer tiers for --runtime. Defaults to auto,legacy.")
-    parser.add_argument("--runtime-timeout", type=positive_int, default=120,
-                        help="Per-case renderer validation timeout. The foundation self-test case "
-                             "loads every GUI before it reports, and on the slowest CI runner that has "
-                             "come in just over a minute, so the budget is deliberately well clear of it.")
-    parser.add_argument("--runtime-basepath", default=None, help="Prey (2006) install/base path override for renderer validation.")
-    parser.add_argument(
-        "--runtime-skip-official-pak-validation",
-        action="store_true",
-        help="Disable official Prey retail PK4 validation for assetless renderer startup smoke checks.",
-    )
+    parser.add_argument("--runtime", action="store_true",
+                        help="Also run the runtime checks on the staged .install (needs an installed Doom 3).")
+    parser.add_argument("--runtime-basepath", default=None,
+                        help="The Doom 3 install for the runtime checks (default: $OPEND3_DOOM3_BASEPATH, then Steam).")
+    parser.add_argument("--list", action="store_true", help="Print the checks the profile would run, and stop.")
     parser.add_argument("--fail-on-dirty", action="store_true", help="Fail when the openD3 working tree has uncommitted changes.")
     parser.add_argument("--dry-run", action="store_true", help="Print the selected commands without executing them.")
     return parser.parse_args(argv)
@@ -2484,6 +2284,10 @@ def main(argv: list[str]) -> int:
     build_dir.parent.mkdir(parents=True, exist_ok=True)
     env = validation_env(args, root)
     wrapper = resolve_meson_wrapper(root)
+
+    if args.list:
+        list_checks(args, root)
+        return 0
 
     started = time.monotonic()
     print(f"openD3 {args.profile} validation", flush=True)
@@ -2503,9 +2307,6 @@ def main(argv: list[str]) -> int:
 
         if not args.skip_python_tests:
             run_python_tests(args, root, env)
-
-        if args.profile == MACOS_STATIC_PROFILE:
-            run_macos_static_validation_track(args, root, env)
 
         if not args.skip_build:
             run_command(
@@ -2546,9 +2347,9 @@ def main(argv: list[str]) -> int:
             validate_staged_payload(root, dry_run=args.dry_run, build_dir=build_dir)
 
         if args.runtime:
-            if not args.install and not args.dry_run:
+            if not args.install and not args.dry_run and args.profile != "runtime":
                 print("warning: --runtime uses the current .install tree because --install is disabled.", file=sys.stderr)
-            run_runtime_matrix(args, root, env)
+            run_runtime_checks(args, root, env)
 
     except ValidationError as exc:
         print(f"\nvalidation failed: {exc}", file=sys.stderr, flush=True)

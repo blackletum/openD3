@@ -477,8 +477,6 @@ def validate_vulkan_consumer() -> None:
 def validate_control_and_evidence() -> None:
     init = read("src/renderer/RenderSystem_init.cpp")
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
-    baseline = read("tools/validation/stock_asset_baseline.py")
-    validation_matrix = read("tools/tests/renderer_validation_matrix.py")
     require(
         init,
         'idCVar r_rendererSharedWorldAmbient( "r_rendererSharedWorldAmbient", "0"',
@@ -492,16 +490,6 @@ def validate_control_and_evidence() -> None:
     require(bootstrap, "sharedWorldAmbient=%d", "renderer bootstrap safety report")
     # the gameplay benchmark runs Prey maps and is retired, and its
     # world-ambient case was Quake 4's maps/tools/mv2: its checks are gone
-    require(
-        baseline,
-        'add_set(args, "r_rendererSharedWorldAmbient", 0)',
-        "stock baseline launch isolation",
-    )
-    require(
-        baseline,
-        '"r_rendererSharedWorldAmbient 0"',
-        "stock baseline capture-script isolation",
-    )
     require(
         init,
         "RendererClassicWorldAmbientDomain_RunSelfTest()",
@@ -521,16 +509,6 @@ def validate_control_and_evidence() -> None:
         init,
         "Renderer shared world ambient: requested=%d prepared=%d valid=%d",
         "world ambient gfx-info marker",
-    )
-    require(
-        validation_matrix,
-        '"+rendererClassicWorldAmbientDomainSelfTest"',
-        "runtime self-test validation matrix",
-    )
-    require(
-        validation_matrix,
-        '"RendererClassicWorldAmbientDomain self-test passed"',
-        "runtime self-test success marker",
     )
 
 

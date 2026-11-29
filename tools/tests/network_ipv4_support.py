@@ -156,7 +156,6 @@ def validate_network_contract_wiring() -> None:
         "tools/tests/network_ipv4_support.py",
         "tools/tests/network_ipv6_support.py",
         "tools/tests/posix_network_resolution.py",
-        "tools/tests/game_type_module_selection.py",
     )
     validator = read("tools/validation/opend3_validate.py")
     for test_path in test_paths:

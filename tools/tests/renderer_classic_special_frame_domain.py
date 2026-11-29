@@ -139,8 +139,6 @@ def validate_controls_and_evidence() -> None:
     init = read("src/renderer/RenderSystem_init.cpp")
     local = read("src/renderer/tr_local.h")
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
-    matrix = read("tools/tests/renderer_validation_matrix.py")
-    baseline = read("tools/validation/stock_asset_baseline.py")
     registry = read("tools/validation/opend3_validate.py")
     # openD3 does not carry upstream's modernization roadmap or the domain
     # document, and the gameplay benchmark (Prey maps) is retired
@@ -150,12 +148,8 @@ def validate_controls_and_evidence() -> None:
     require(init, "Renderer shared special frame:", "gfxInfo diagnostics")
     require(local, "extern idCVar r_rendererSharedSpecialFrame;", "renderer cvar API")
     require(bootstrap, '{ "r_rendererSharedSpecialFrame", &r_rendererSharedSpecialFrame, 0 }', "default safety")
-    for source, context in (
-        (matrix, "safe renderer matrix"),
-        (baseline, "stock-baseline isolation"),
-    ):
-        require(source, "r_rendererSharedSpecialFrame", context)
-    require(matrix, "+rendererClassicSpecialFrameDomainSelfTest", "safe native self-test")
+    # openPREY's renderer matrix and the stock-asset baseline were retired
+    # (QA-02): nothing runs the self-test at start-up, so no isolation check there.
     require(registry, '"renderer_classic_special_frame_domain.py"', "validation registry")
 
 

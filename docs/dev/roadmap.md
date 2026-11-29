@@ -47,12 +47,12 @@ roadmap.
 | [Interface and settings (MENU)](#interface-and-settings) | 9 | On-screen keyboard, settings with no row, the HUD |
 | [Rendering and performance (GFX)](#rendering-and-performance) | 6 | A measurement harness, Vulkan on Doom 3, the default renderer |
 | [Platforms and release (PLAT)](#platforms-and-release) | 6 | Linux and Steam Deck, a first release, the master server |
-| [Tooling and documentation (QA)](#tooling-and-documentation) | 5 | CI and tests that run on Doom 3 |
+| [Tooling and documentation (QA)](#tooling-and-documentation) | 4 | CI, the start-up warnings, the last Quake 4 and Prey handling |
 
 ## Priorities and sequence
 
-1. **Evidence first** (P0): CI (QA-01), tests that test Doom 3 (QA-02), a way
-   to drive maps for measurements and playthroughs (GFX-03, PLAY-01).
+1. **Evidence first** (P0): CI (QA-01) running the [test set](testing.md), a
+   way to drive maps for measurements and playthroughs (GFX-03, PLAY-01).
 2. **Gaps a player meets** (P1): the menus that cannot be reached without a
    keyboard (MENU-01), settings that exist only as CVars (MENU-02 to
    MENU-04), saves that survive a new build (GAME-02), smooth motion above
@@ -80,8 +80,11 @@ Upstream syncs (SYNC) continue throughout; each one is checked against
     own saves.
 
   Upstream's enhanced physics and vehicle crosshairs are game-tree work and
-  stay out. Done when merged as "Syncing with upstream" describes and the
-  checks under "Verified" pass again.
+  stay out. Also bring in what the `d8aacfccc` sync missed: upstream's
+  shadow-map shaders in `content/baseod3/pak0/glprogs` (open item 15;
+  `renderer_vulkan_shadow_compatibility.py` is pending on them). Done when
+  merged as "Syncing with upstream" describes and the checks under
+  "Verified" pass again.
 
 ## Play evidence
 
@@ -253,7 +256,9 @@ settings exist only as CVars because no page names them.
   It still checks Quake 4's pak CRCs (`RetailData.java`), loads `quake4`
   from a `q4base` folder, uses Quake 4's icon and packs no `game-d3xp`
   module. The Quake 4 checks go by the project's rule; a qualified APK
-  that reaches `mars_city1` is P3.
+  that reaches `mars_city1` is P3. `android_build.py` and
+  `renderer_gles_symbol_closure.py` are pending on the defects in open
+  item 15.
 - **PLAT-04** Prepare the first release. *P1 before 0.1, Process; upstream
   REL-01 to REL-04, PKG-06.* The packager and installer have not been run
   for openD3, upstream's release-qualification tooling was not kept, the
@@ -271,17 +276,22 @@ settings exist only as CVars because no page names them.
 ## Tooling and documentation
 
 - **QA-01** CI. *P0, Process.* Open item 7: openQ4's workflows were removed.
-- **QA-02** Tests that test Doom 3. *P0, Process.* Open item 6. Among the
-  inherited checks, `controller_runtime.py` expects upstream's layouts,
-  `campaign_demo_contract.py` checks Awakening-era demo matching,
-  `performance_suite.py` needs GFX-03, and the native suite will not
-  configure. Adapt each or retire it.
+  The entry point is ready ([Testing openD3](testing.md)):
+  `opend3_validate.py checks` runs on a configured tree with Python,
+  `clang++`, a JDK and the Vulkan SDK's `glslangValidator`, and can be split
+  across jobs with `--python-shard`; `push` adds the native suite; `runtime`
+  needs a Doom 3 install, so it belongs on a machine that has one. Done when
+  every push runs `checks` and the native suite, and the pending tests join
+  as their items close.
 - **QA-03** Clear the start-up warnings. *P1.* Open item 4.
 - **QA-04** Remove the remaining Quake 4 and Prey handling. *P2.* Open item 3
   and the smaller items in 13: Prey image aliases, Quake 4 HUD routes,
   language-pack listing, image and font fallbacks, `ArenaCampaign.cpp`'s
   module names, `g_roadhouseCompleted` and `ui_hitscanTint`, the Prey
   subtitle table behind `listSubtitles`, Prey wording in the macOS
-  launcher, and the stock splash on the fallback screen.
+  launcher, and the stock splash on the fallback screen. Also open item
+  15's Game Browser game types and Prey's material registers
+  (`server_browser_contract.py` and `material_constant_registers_contract.py`
+  are pending on them).
 - **QA-05** Player guides. *P2.* Open item 8: display, input, gameplay and
   rendering guides once their features are checked with Doom 3.

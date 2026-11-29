@@ -140,7 +140,12 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
 
     probe = function(usercmd_cpp, "void idUsercmdGenLocal::MouseProbe( void )", "mouse probe")
     require(probe, "mouseDx += counts;", "mouse probe enters the ordinary mouse path")
-    reject(probe, "continuousMouseX", "mouse probe never moves a GUI cursor")
+    # openD3 (da47d2242): the probe also advances the running counts a real
+    # mouse advances, which the weapon wheel's cursor reads; only there
+    opend3_site = probe[probe.index("#if defined( OPEND3 )"):probe.index("#endif")] if "#if defined( OPEND3 )" in probe else ""
+    require(opend3_site, "continuousMouseX += counts;", "mouse probe feeds the weapon wheel's cursor under OPEND3")
+    if probe.count("continuousMouseX") != 1:
+        raise AssertionError("mouse probe touches the GUI cursor counts outside its OPEND3 site")
     require(usercmd_cpp, 'in_presentationViewProbe( "in_presentationViewProbe", "0", CVAR_SYSTEM | CVAR_CHEAT | CVAR_FLOAT', "mouse probe is a cheat-gated dev cvar")
     require(usercmd_cpp, 'in_presentationViewProbeZoom( "in_presentationViewProbeZoom", "0", CVAR_SYSTEM | CVAR_CHEAT | CVAR_BOOL', "zoom probe is a cheat-gated dev cvar")
     buttons = function(usercmd_cpp, "void idUsercmdGenLocal::CmdButtons( void )", "zoom probe")

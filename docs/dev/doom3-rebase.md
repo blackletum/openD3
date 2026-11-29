@@ -382,6 +382,25 @@ release of Doom 3 (1.3.1 packs):
   maps. The shadow-map report confirms that the test light was shadow-mapped
   in each case, with the player's models among its casters.
 - The dedicated server spawns `game/mp/d3dm1` (887 entities).
+- The test set ([Testing openD3](testing.md), roadmap QA-02, 2026-11-29).
+  Each of the 789 Python scripts inherited from openQ4 was run against
+  openD3: 379 tested Quake 4 or Prey content, upstream's game library or
+  removed features and were retired, and of the 410 kept, 163 were adapted;
+  13 wait for other roadmap items. `tools/validation/opend3_validate.py
+  checks` runs the 381 source and contract checks, which pass on a configured
+  and built tree. The native suite (`-Dbuild_native_tests=true`) configures
+  again, and its 209 tests pass in a `debugoptimized` build run through
+  `meson_setup.ps1`. The `runtime` profile passes on the staged build against
+  the Steam install: the dedicated server loads `game/mp/d3dm1` headless and
+  quits cleanly, the two asset checks read Doom 3's 593 speech shaders, and
+  one hidden-window client on `game/alphalabs1` passes every scenario of
+  `controller_runtime.py`: openD3's four button layouts and both resets,
+  controller hand-over, twin devices, the battery notices, the stick turn
+  rates (157.7 degrees a second at full stick against 157.5, the Dynamic
+  preset 356.3 against 357.5), the gyro (quarter turns within 1.3 degrees)
+  and the pause when the pad in use is lost. The turn-rate and gyro figures
+  are measured against real time, so they need a machine with no other
+  client running.
 - The VS Code tasks and launches. The default build task compiles `builddir`
   and fast-stages `.install`. Run with their own arguments and an isolated
   `fs_savepath`, these launches load their map and exit cleanly on the given
@@ -994,19 +1013,17 @@ and with what counts as done.
    is the stock one. openD3 ships no retained HUD artwork or Remastered HUD
    documents, so under `OPEND3` the retained HUD no longer warns at every map
    load that they are missing, nor precaches upstream's HUD images.
-6. **Tooling under `tools/` is inherited and unadapted.** The test corpus,
-   validation profiles, packaging, installer and release scripts were written
-   for openQ4. They were renamed mechanically and have not been run for
-   openD3; many still test Quake 4 maps and content. The optional native test
-   suite (`-Dbuild_native_tests=true`) references Quake 4 interface files that
-   are no longer in the tree and will not configure. The build helpers Meson
-   invokes are adapted and exercised, as are the VS Code tasks, launches and
-   `tools/tests/vscode_fast_build.py`. Of the release tooling, only the
-   documentation side has been run: `generate_release_docs.py` builds the
-   offline documentation site and `tools/tests/docs_link_integrity.py` passes
-   over it, the source documents and the two HTML readmes. The packager,
-   installer and release verifiers still name Quake 4 and Prey layers and have
-   not been run.
+6. **Packaging and release tooling is inherited and unadapted.** The tests
+   now test openD3 ([Testing openD3](testing.md); see "Verified"), but
+   coverage that upstream had on Quake 4 content was retired with its
+   scripts rather than rebuilt for Doom 3: renderer qualification and capture
+   runs on maps (GFX-02), the PBR laboratory, performance (GFX-03), Linux,
+   macOS and Android lanes (PLAT-01 to PLAT-03), and multiplayer, bot and VR
+   runtime smokes. 13 scripts are pending, each on a named defect or roadmap
+   item. The packager, installer and release verifiers still name Quake 4
+   and Prey layers (`content_pack_release_tests.py` fails on them) and have
+   not been run; of the release tooling only the documentation side has
+   (`generate_release_docs.py` and `docs_link_integrity.py`).
 7. **No CI.** openQ4's GitHub workflows were removed rather than left to fail;
    they need rebuilding for openD3.
 8. **Player guides are a first pass.** openQ4's documentation was removed
@@ -1128,8 +1145,40 @@ and with what counts as done.
       with the scores held in a match RB runs `buymenu`, and D-pad up
       becomes voice chat when two buttons show the scores (none of openD3's
       layouts does that). Doom 3 has neither.
-    - `tools/tests/controller_runtime.py` still expects upstream's layouts
-      and its `g_autoExecAfterMapLoad`, so it fails against openD3's.
+    - Doom 3's View button is the PDA (`_impulse19`), a toggle that opens
+      on the press. Holding it for the campaign context actions (A quick
+      save, X quick load) therefore opens the PDA as well, and an open PDA
+      holds the view still; Quake 4 showed its objectives only while the
+      button was held. Found by `controller_runtime.py`, whose layout
+      scenario presses View a fourth time to close it.
+
+15. **Defects the test pass found** (2026-11-29, QA-02). Each keeps a test
+    pending ([Testing openD3](testing.md)):
+    - The Game Browser (`ServerScan.cpp`) filters on Quake 4's game types
+      ("DM", "Arena CTF" and so on, where id's list is Deathmatch, Tourney,
+      Team DM, Last Man, CTF) and labels them with 16 Quake 4 string ids that
+      no Doom 3 or openD3 table defines, so a game-type filter hides every
+      Doom 3 deathmatch server and a Team DM server shows a raw `#str_` id.
+    - The material parser (from openPREY) treats `fragmentPrograms` as
+      varying and adds Prey's `scopeView`, `spiritWalk`, `shuttleView`,
+      `parm12` and `distance` registers; the runtime self-test
+      (`R_MaterialConstantRegistersSelfTest`, from openQ4) expects
+      `fragmentPrograms` folded to a constant, as id's Doom 3 does.
+    - The `d8aacfccc` sync did not bring upstream's shadow-map shader changes
+      into `content/baseod3/pak0/glprogs`: `dof.fs` and `dof.vs` are missing
+      (OpenGL depth of field loads `glprogs/dof.fs`) and
+      `shadow_interaction.*` and `shadow_point_interaction.fs` are stale
+      (the engine sets a `uShadowSunPenumbra` uniform they do not declare).
+      They need a three-way merge with openD3's stock-specular site.
+    - The Android host requires a `pak1.pk4` openD3 does not ship and calls
+      `openD3Activity.headsetBuild()`, which upstream's Quest change added
+      and the renamed activity lacks; the OpenGL ES module calls two ARB
+      helpers that only `draw_arb2.cpp`, which it excludes, defines.
+    - Fixed in the same pass: the uncompiled GLEW mirror
+      (`src/external/glew/glew.c`) kept upstream's loader names, the Turkish
+      and Ukrainian string tables lacked ten strings the `d8aacfccc` merge
+      added to the others, and a Russian string carried a semicolon (a
+      choice-list separator) the English has not.
 
 ## Naming
 

@@ -668,7 +668,7 @@ def validate_windows_unified_staged_payload() -> None:
         False,
         lambda: expect_validation_error(
             lambda: VALIDATOR.validate_staged_payload(root, dry_run=False),
-            "obsolete openD3/retail runtime layout",
+            "retail Doom 3 data or game modules",
             "retail game-module alias in unified Windows payload",
         ),
     )
@@ -691,7 +691,7 @@ def validate_windows_unified_staged_payload() -> None:
 def validate_python_test_failure_aggregation() -> None:
     original_run_command = VALIDATOR.run_command
     observed: list[str] = []
-    simulated_failures = {"arena_campaign.py", "vscode_fast_build.py"}
+    simulated_failures = {"docs_link_integrity.py", "vscode_fast_build.py"}
 
     def fake_run_command(command, *, cwd, env, title, dry_run) -> None:
         test_name = Path(command[1]).name

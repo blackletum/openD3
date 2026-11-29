@@ -558,11 +558,8 @@ def test_runtime_selftest_is_registered_and_required() -> None:
     init = read(ROOT / "src/renderer/RenderSystem_init.cpp")
     material = read(ROOT / "src/renderer/Material.cpp")
     table = read(ROOT / "src/renderer/MaterialResourceTable.cpp")
-    matrix = read(ROOT / "tools/tests/renderer_validation_matrix.py")
     require(init, '"rendererPBRMaterialSelfTest"', "renderer command registration")
     require(init, '"RendererPBRMaterial self-test passed\\n"', "runtime success marker")
-    require(matrix, '"RendererPBRMaterial self-test passed"', "matrix result contract")
-    require(matrix, '"+rendererPBRMaterialSelfTest"', "matrix command contract")
     require(material, "generatedClassicInteractionFallback", "complete classic fallback parser coverage")
     for token in (
         "material->GetNumStages() == 3",
@@ -944,8 +941,6 @@ def test_pbr_display_calibration_contract() -> None:
             "Vulkan native emission takes the display transfer")
     require(read(ROOT / "src/renderer/Vulkan/shaders/gui.frag"), "if (pc.params.x > 3.5) {",
             "Vulkan native emission encode")
-    laboratory = read(ROOT / "tools/tests/renderer_pbr_laboratory.py")
-    require(laboratory, "'r_pbrLinearScene': '1',", "the laboratory pins its linear-scene machinery explicitly")
 
 
 def test_gl_classic_loop_native_pbr_contract() -> None:
@@ -1084,8 +1079,6 @@ def test_pbr_production_environment_contract() -> None:
         source = read(ROOT / relative_path)
         for token in tokens:
             require(source, token, f"production environment sources in {relative_path}")
-    require(read(ROOT / "tools/tests/renderer_pbr_laboratory.py"), "'r_pbrAnalyticEnvironment': '1',",
-            "the laboratory keeps its analytic reference lighting")
     program = read(ROOT / "src/imagetools/Image_program.cpp")
     for token in ('if (!token.Icmp("packORM")) {', 'if (src.ReadToken(&source) && !source.Icmp("_white")) {',
                   "(*pic)[p * 4 + c] = sources[c] != NULL ? sources[c][p * 4] : 255;"):
@@ -1225,8 +1218,6 @@ def test_pbr_ssao_indirect_contract() -> None:
                   '"pbr-ssao-indirect-only"',
                   "R_ModernGLExecutor_DeclinePBRUnderSSAO( packetFrame, graph, stats );"):
         require(modern, token, "modern visible GL declines SSAO frames with PBR")
-    require(read(ROOT / "tools/tests/renderer_pbr_laboratory.py"), "'reason=pbr-ssao-indirect-only' not in visible",
-            "the laboratory proves the modern path's SSAO decline")
 
 
 def test_pbr_default_promotion_contract() -> None:

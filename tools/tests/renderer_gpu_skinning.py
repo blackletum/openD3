@@ -507,7 +507,6 @@ def validate_backend_execution_and_cpu_invariants() -> None:
 
 def validate_runtime_commands_matrix_and_docs() -> None:
     render_init = read(RENDERER / "RenderSystem_init.cpp")
-    matrix = read(ROOT / "tools" / "tests" / "renderer_validation_matrix.py")
     # upstream's roadmap, capability matrix, GPU modernization, validation
     # matrix and release documents are not part of openD3's documentation
     require_all(
@@ -528,17 +527,6 @@ def validate_runtime_commands_matrix_and_docs() -> None:
         r'idCVar\s+r_gpuSkinning\s*\(\s*"r_gpuSkinning"\s*,\s*"0"\s*,\s*'
         r'CVAR_RENDERER\s*\|\s*CVAR_ARCHIVE\s*\|\s*CVAR_BOOL',
         "default-off archived GPU skinning CVar",
-    )
-    require_all(
-        matrix,
-        (
-            '"RendererContracts self-test passed"',
-            '"RendererGpuSkinning self-test passed"',
-            '"GPU skinning:"',
-            '"+rendererContractsSelfTest"',
-            '"+rendererGpuSkinningSelfTest"',
-        ),
-        "renderer validation matrix GPU contract coverage",
     )
 
 

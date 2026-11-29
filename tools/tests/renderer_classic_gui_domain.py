@@ -420,9 +420,6 @@ def validate_vulkan_consumer() -> None:
 def validate_control_and_evidence() -> None:
     init = read("src/renderer/RenderSystem_init.cpp")
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
-    baseline = read("tools/validation/stock_asset_baseline.py")
-    baseline_contract = read("tools/tests/stock_asset_baseline.py")
-    validation_matrix = read("tools/tests/renderer_validation_matrix.py")
     require(
         init,
         'idCVar r_rendererSharedGui( "r_rendererSharedGui", "0"',
@@ -440,22 +437,6 @@ def validate_control_and_evidence() -> None:
         "in-world GUI rollback report",
     )
     # the gameplay benchmark runs Prey maps and is retired: no isolation check
-    require(baseline, 'add_set(args, "r_rendererSharedGui", 0)', "stock baseline isolation")
-    require(
-        baseline,
-        'add_set(args, "r_rendererSharedInWorldGui", 0)',
-        "in-world GUI stock baseline isolation",
-    )
-    require(
-        baseline_contract,
-        'cvar_value(plan.args, "r_rendererSharedInWorldGui") == "0"',
-        "in-world GUI stock baseline assertion",
-    )
-    require(
-        validation_matrix,
-        '"r_rendererSharedInWorldGui",\n        "0",',
-        "in-world GUI renderer validation isolation",
-    )
 
 
 def validate_ci_registration() -> None:

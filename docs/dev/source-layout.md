@@ -4,8 +4,8 @@ This is the contract for where code lives in the repository and how files and
 folders are named. It follows openQ4's
 [source layout](https://github.com/themuffinator/openQ4/blob/main/docs/dev/source-layout.md),
 so engine work merged from upstream lands where upstream put it.
-`tools/tests/repository_path_portability.py` checks the path rules; it is
-inherited from openQ4 and has not been run for openD3.
+`tools/tests/repository_path_portability.py` checks the path rules; it is one
+of the checks in [Testing openD3](testing.md).
 
 ## Repository Root
 

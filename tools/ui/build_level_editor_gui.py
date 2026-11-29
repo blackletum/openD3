@@ -242,8 +242,9 @@ def build() -> str:
                                ('panels', '#str_42960', 'panels')])
     out += f'windowDef lock_state {{ rect (8),(100),(80),(22) noevents "gui::ed_confirm" background "gfx/guis/mainmenu/b6_light" matcolor 0.545,0.588,0.294,(0.3+0.5*"gui::ed_lock")\n onAction {{ set "cmd" "play main_menu_selection ; editorExperimentalAction lock"; }} }}\n'
     out += f'windowDef lock_state_label {{ rect (16),(103),(70),(22) noevents 1 text "gui::ed_lockText" {FONT} textscale .14 forecolor 1,1,1,0.8 }}\n'
-    # Weighted by the longest translations (see the fit phase of
-    # tools/tests/level_editor_authoring.py).
+    # Weighted by the longest translations (measured by the fit phase of
+    # upstream's level_editor_authoring.py, retired from openD3 with its
+    # Quake 4 map; docs/dev/testing.md).
     out += toolbar('edit', 100, [('brush', '#str_42961', 'brush', 0.85), ('patch', '#str_42962', 'patch', 0.85),
                                 ('duplicate', '#str_42963', 'duplicate', 1.15), ('remove', '#str_42919', 'remove'),
                                 ('group', '#str_42964', 'group'), ('ungroup', '#str_42965', 'ungroup', 1.2),

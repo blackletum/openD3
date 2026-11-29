@@ -649,9 +649,6 @@ def validate_controls_diagnostics_and_tooling() -> None:
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
     scene_packets = read("src/renderer/ScenePackets.cpp")
     modern = read("src/renderer/ModernGLExecutor.cpp")
-    baseline = read("tools/validation/stock_asset_baseline.py")
-    baseline_test = read("tools/tests/stock_asset_baseline.py")
-    matrix = read("tools/tests/renderer_validation_matrix.py")
     registry = read("tools/validation/opend3_validate.py")
 
     require(
@@ -675,31 +672,12 @@ def validate_controls_diagnostics_and_tooling() -> None:
     require(scene_packets, "|| r_rendererSharedDeform.GetBool()", "scene-packet activation")
     require(modern, "&& !r_rendererSharedDeform.GetBool()", "aggregate modern isolation")
 
-    for source, tokens, context in (
-        (
-            baseline,
-            (
-                'add_set(args, "r_rendererSharedDeform", 0)',
-                '"r_rendererSharedDeform 0"',
-            ),
-            "stock baseline isolation",
-        ),
-        (
-            baseline_test,
-            ('cvar_value(plan.args, "r_rendererSharedDeform") == "0"',),
-            "stock baseline unit contract",
-        ),
-    ):
-        for token in tokens:
-            require(source, token, context)
+    # openPREY's renderer matrix and the stock-asset baseline were retired
+    # (QA-02): nothing runs the self-test at start-up, so no isolation check there.
 
     # the gameplay benchmark runs Prey maps and is retired, and its deform
     # scene was Quake 4's maps/tools/mv2: its checks are gone
 
-    if matrix.count("+rendererClassicDeformDomainSelfTest") < 2:
-        raise AssertionError("Foundation and Vulkan safe cases must run the deform self-test")
-    if matrix.count("RendererClassicDeformDomain self-test passed") < 2:
-        raise AssertionError("Foundation and Vulkan safe cases must check the deform marker")
     # the matrix's sp-mv2-deform case ran Quake 4's maps/tools/mv2
     require_count(
         registry,

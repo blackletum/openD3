@@ -88,15 +88,21 @@ Pass with `-D<name>=<value>` at configure time.
 | `use_pch` | `true` | Use precompiled headers |
 | `platform_backend` | `sdl3` | Window and input backend |
 
-`meson_options.txt` lists the rest, most of them inherited from openQ4. The optional native test suite (`-Dbuild_native_tests=true`) references Quake 4 interface files that are no longer in the tree and will not configure.
+`meson_options.txt` lists the rest, most of them inherited from openQ4. `-Dbuild_native_tests=true` adds the native test suite (209 tests of engine code, each built from the engine's own sources); the validation runner builds it in its own directory, so it can stay off in `builddir`.
 
 ---
 
 ## Validation Scripts
 
-The scripts under `tools/tests/` and `tools/validation/` are inherited from openQ4. They were renamed mechanically and most still test Quake 4 maps and content; treat them as unadapted until someone has run them for openD3. The ones that have been run for openD3:
+`tools/validation/opend3_validate.py` runs openD3's tests; [Testing openD3](docs/dev/testing.md) lists them, how to run them, and the inherited scripts that were retired. From the repository root:
 
-- `python tools/tests/vk_shader_header_pin.py` checks the committed Vulkan SPIR-V headers against the shader sources (needs `glslangValidator` on `PATH`) and prints the exact command for a stale one.
+```powershell
+python tools/validation/opend3_validate.py checks
+```
+
+runs the source and contract checks, which need no build (Python 3.11, and `clang++` or `CXX` for the checks that compile a C++ fixture). `push` adds the native suite, built in `builddir-tests`; `pr` builds it clean, stages `.install/` and checks the staged package; `runtime` runs the dedicated server and one hidden-window client on the staged build against an installed Doom 3. `tools/validation/validate_push.ps1` and `validate_pr.ps1` (and their `.sh` twins) run the first two.
+
+`python tools/tests/vk_shader_header_pin.py`, one of the checks, compares the committed Vulkan SPIR-V headers with the shader sources (needs `glslangValidator` on `PATH`) and prints the exact command for a stale one.
 
 ### Regenerating the Vulkan shader headers
 

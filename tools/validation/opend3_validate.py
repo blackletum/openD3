@@ -798,7 +798,6 @@ def python_checks(root: Path, every_host: bool = False) -> list[tuple[Path, list
         (root / "tools" / "tests" / "packaging_safety.py", []),
         (root / "tools" / "tests" / "parallel_job_system.py", []),
         (root / "tools" / "tests" / "pbr_orm_packer.py", []),
-        (root / "tools" / "tests" / "pbr_procedural_fixture.py", []),
         (root / "tools" / "tests" / "preprocessor_macro_safety.py", []),
         (root / "tools" / "tests" / "posix_memory_management.py", []),
         (root / "tools" / "tests" / "posix_monotonic_time.py", []),
@@ -1028,13 +1027,15 @@ def runtime_checks(root: Path, args: argparse.Namespace | None, every_host: bool
     base = basepath / "base"
     out = root / ".tmp" / "validation"
     common = ["--basepath", str(basepath)]
+    timeout = getattr(args, "runtime_timeout", None) if args is not None else None
+    launch = [*common, *(["--timeout", str(timeout)] if timeout else [])]
     checks = [
-        (root / "tools" / "tests" / "controller_runtime.py", [*common]),
+        (root / "tools" / "tests" / "controller_runtime.py", launch),
             (root / "tools" / "tests" / "audio_asset_inventory.py", ["--assets", str(base), "--output", str(out / 'audio_asset_inventory') + '/report.json', "--pack-template", str(out / 'audio_asset_inventory') + '/template.lipsync']),
             (root / "tools" / "tests" / "audio_dialogue_coverage.py", ["--assets", str(base), "--output", str(out / 'audio_dialogue_coverage') + '/report.json']),
     ]
     if every_host or host_is_windows():
-        checks.insert(0, (root / "tools" / "tests" / "windows_dedicated_server_smoke.py", [*common]))
+        checks.insert(0, (root / "tools" / "tests" / "windows_dedicated_server_smoke.py", launch))
     return checks
 
 
@@ -2264,6 +2265,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--extra-compile-arg", action="append", default=[], help="Additional argument appended to Meson compile.")
     parser.add_argument("--runtime", action="store_true",
                         help="Also run the runtime checks on the staged .install (needs an installed Doom 3).")
+    parser.add_argument("--runtime-timeout", type=positive_int, default=None,
+                        help="Seconds each runtime launch may take (default: each check's own).")
     parser.add_argument("--runtime-basepath", default=None,
                         help="The Doom 3 install for the runtime checks (default: $OPEND3_DOOM3_BASEPATH, then Steam).")
     parser.add_argument("--list", action="store_true", help="Print the checks the profile would run, and stop.")

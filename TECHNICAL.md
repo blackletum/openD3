@@ -115,7 +115,7 @@ The stock Doom 3 menus cover the usual options. These settings are the ones that
 - `logFile 2`, `logFileName`: write a log under the save path.
 - `com_platformProfile`: platform profile, for example `steamdeck`.
 
-The renderer and platform features inherited from openQ4 (shadow maps, light grids, post-processing, presets, controller support) are described in [openQ4's guides](https://github.com/themuffinator/openQ4/tree/main/docs/user). None has been checked with Doom 3 yet. The [client settings guide](docs/user/client-settings.md) puts the common launch options in player terms.
+The renderer and platform features inherited from openQ4 (shadow maps, light grids, post-processing, presets, controller support) are described in [openQ4's guides](https://github.com/themuffinator/openQ4/tree/main/docs/user). What has been checked with Doom 3 since is listed under "Verified" in the [rebase record](docs/dev/doom3-rebase.md), and the automated checks that cover the engine are in [Testing openD3](docs/dev/testing.md). The [client settings guide](docs/user/client-settings.md) puts the common launch options in player terms.
 
 ---
 

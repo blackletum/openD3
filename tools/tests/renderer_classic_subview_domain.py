@@ -248,8 +248,6 @@ def validate_controls_diagnostics_and_registration() -> None:
     init = read("src/renderer/RenderSystem_init.cpp")
     local = read("src/renderer/tr_local.h")
     bootstrap = read("src/renderer/RendererBootstrap.cpp")
-    matrix = read("tools/tests/renderer_validation_matrix.py")
-    baseline = read("tools/validation/stock_asset_baseline.py")
     registry = read("tools/validation/opend3_validate.py")
     # openD3 does not carry upstream's subview domain document or GitHub
     # workflows, and the gameplay benchmark (Prey maps) is retired
@@ -267,11 +265,8 @@ def validate_controls_diagnostics_and_registration() -> None:
         require(init, token, "default-off subview control and diagnostics")
     require(local, "extern idCVar r_rendererSharedSubview;", "renderer cvar API")
     require(bootstrap, '"r_rendererSharedSubview", &r_rendererSharedSubview, 0', "bootstrap default")
-    for source, context in (
-        (matrix, "renderer validation matrix"),
-        (baseline, "stock-baseline isolation"),
-    ):
-        require(source, "r_rendererSharedSubview", context)
+    # openPREY's renderer matrix and the stock-asset baseline were retired
+    # (QA-02): nothing runs the self-test at start-up, so no isolation check there.
     require(registry, '"renderer_classic_subview_domain.py"', "validation registry")
 
 

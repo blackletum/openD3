@@ -99,8 +99,6 @@ def main() -> None:
     vk_shadow = read("src/renderer/Vulkan/vk_ShadowMap.cpp")
     vk_shadow_h = read("src/renderer/Vulkan/vk_ShadowMap.h")
     vk_executor = read("src/renderer/Vulkan/vk_GuiExecutor.cpp")
-    baseline = read("tools/validation/stock_asset_baseline.py")
-    matrix = read("tools/tests/renderer_validation_matrix.py")
     validation = read("tools/validation/opend3_validate.py")
 
     for symbol in (
@@ -1778,8 +1776,6 @@ def main() -> None:
         "features=%d+%d+%d+%d",
         "per-map static/dynamic/alpha/translucent diagnostics",
     )
-    require(baseline, 'add_set(args, "r_rendererSharedWorldInteraction", 0)', "stock baseline isolation")
-    require(matrix, "+rendererClassicInteractionDomainSelfTest", "safe startup self-test")
     # the matrix's sp-mv2-interaction case ran Quake 4's maps/tools/mv2
 
     test_path = "tools/tests/renderer_classic_interaction_domain.py"

@@ -263,21 +263,9 @@ def validate_controls_diagnostics_and_build() -> None:
 def validate_tooling_registration() -> None:
     # the gameplay benchmark runs Prey maps and is retired, and its fog/blend
     # scene was Quake 4's maps/tools/mv2: its profile checks are gone
-    baseline = read("tools/validation/stock_asset_baseline.py")
-    baseline_test = read("tools/tests/stock_asset_baseline.py")
-    matrix = read("tools/tests/renderer_validation_matrix.py")
+    # openPREY's renderer matrix and the stock-asset baseline were retired
+    # (QA-02): nothing runs the self-test at start-up, so no isolation check there.
     registry = read("tools/validation/opend3_validate.py")
-    for source, context in (
-        (baseline, "stock baseline default isolation"),
-        (baseline_test, "stock baseline unit contract"),
-    ):
-        require(source, "r_rendererSharedWorldFogBlend", context)
-    for token in (
-        "rendererClassicFogBlendDomainSelfTest",
-        "RendererClassicFogBlendDomain self-test passed",
-        "sharedWorldFogBlend=0",
-    ):
-        require(matrix, token, "renderer validation matrix")
     require(
         registry,
         '"renderer_classic_fog_blend_domain.py"',

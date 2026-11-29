@@ -23,6 +23,7 @@ from doom3_menu_kit import (
     nav_button, number, outset, outset_box, path, picture, radial, rgb, solid, stroke, token, track, transform,
     typeface, vector, held, nav_modes, pinned,
 )
+from doom3_menu_prompts import STANDARD, VERB_DELETE
 
 ROWS = 64           # RETAINED_LOAD_ROWS: the saves the list holds at a time
 ROW_H = 14.5         # u: the stock list shows 16 rows in 232 u
@@ -317,7 +318,7 @@ SAVE_FLAIRS = [[(490, 259), (497, 252), (497, 333), (490, 340)], [(328, 380), (4
 
 
 def page_frame(doc: Document, shell: list, content: list, owner: dict, modals: list, on_canvas: bool,
-               content_box: tuple = (53, 48, 540, 330), *, back: str) -> dict:
+               content_box: tuple = (53, 48, 540, 330), *, back: str, prompts: list | None = None) -> dict:
     """A page over the home that handed off to it: the plate and the content
     on the centred 4:3 canvas (section 3), the owning nav button drawn again
     in its home place as the way back, the hint line, the edge glow and the
@@ -364,7 +365,7 @@ def page_frame(doc: Document, shell: list, content: list, owner: dict, modals: l
     # SYSTEM page under the in-game menu's strip at the top edge; the session
     # sets it.
     doc.state["page.lift"] = {"type": "number", "initial": 0}
-    stage = group("stage", {**pinned("bottom"), "transform": transform()}, [canvas, *sides, doc.hint_line()])
+    stage = group("stage", {**pinned("bottom"), "transform": transform()}, [canvas, *sides, doc.hint_line(prompts or STANDARD)])
     doc.bind("stage.transform", "stage", "transform", [0, {"op": "*", "args": [{"state": "page.lift"}, -1]}, 1, 1, 0])
     doc.events["onActivate"] = [{"op": "setState", "values": {"page.shown": False, "page.closing": False}},
                                 {"op": "playTimeline", "timeline": "pageEnter"},
@@ -443,11 +444,14 @@ def load_game_document() -> dict:
     doc.events["deleteAsk"] = [{"op": "action", "action": "soundForward"}, {"op": "call", "event": "deleteModalShow"}]
     doc.events["deleteCancel"] = [{"op": "action", "action": "soundBack"}, {"op": "call", "event": "deleteModalHide"}]
     doc.events["deleteConfirm"] = [{"op": "action", "action": "delete"}, {"op": "call", "event": "deleteModalHide"}]
+    # The west face button deletes the chosen save, as DELETE does (section 12.5).
+    doc.events["onSecondary"] = [{"op": "if", "condition": {"op": "&&", "args": [chosen, {"op": "!", "args": [{"state": "deleteModal.visible"}]}]},
+                                  "then": [{"op": "call", "event": "deleteAsk"}]}]
     doc.events["onBack"] = [{"op": "call", "event": "pageClose"}]
 
     owner = nav_button(doc, "page_close", STR["load"], SECOND_PLACE, event="pageClose", hint=STR["load.close"])
     return page_frame(doc, page_shell(doc, LOAD_PLATE, LOAD_BRIDGE, LOAD_FLAIRS), content, owner, [delete_modal], on_canvas=True,
-                      back="back")
+                      back="back", prompts=[*STANDARD, ("secondary", VERB_DELETE, {"when": chosen})])
 
 
 def save_game_document() -> dict:

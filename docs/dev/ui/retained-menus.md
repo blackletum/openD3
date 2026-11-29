@@ -542,7 +542,15 @@ two options pages. `tools/ui/doom3_menu_system.py` holds the SYSTEM page: the
 group box, the stepping rows over the service's draft and its two dialogs.
 `tools/ui/doom3_menu_credits.py` holds the Credits page and the Mods panel.
 `tools/ui/doom3_menu_death.py` holds the death screen's choices and their
-typing.
+typing. `tools/ui/doom3_menu_prompts.py` holds the bind prompts (section 12.4):
+the device glyphs, the keycap, and the row that heads the hint line
+(`Document.hint_line(prompts)`) or stands in its place (`prompt_bar`). Every
+screen but the credits, the message box and the loading screens has one:
+SELECT and BACK everywhere, DELETE on Load Game, CLEAR (DEL) on CONTROLS and
+the in-game Controls tab, REFRESH on the Game Browser. They read the adapter's
+`prompt.glyphs`, `prompt.swapped`, `prompt.accept` and openD3's
+`prompt.pointer` (the mouse leads; `UserInterfaceRetained.cpp`, OPEND3). The
+Load Game page's west face button deletes the chosen save (`onSecondary`).
 `tools/ui/doom3_menu_init.py` holds the start-up screen: one function for
 each element of the stock picture, and `piece`, which gives a piece that is
 animated on its own a node no larger than itself, or makes it a symbol
@@ -972,6 +980,19 @@ from the window.
   batches a vector's alike paths), the first frame 393 ms and the rest a
   median of 24 ms, with `step` reaching 6. A browser run logs 7 warnings
   where it logged about 265.
+
+- Bind prompts, 2026-11-29, at 1280x720: on the title the row shows ESC BACK
+  until a control is focused, then ENTER SELECT and the hint; with the
+  pointer leading SELECT goes. `testPromptDevice controller` with
+  `in_promptStyle` 1 to 4 and 0 (no pad: generic) draws the Xbox,
+  PlayStation, Nintendo (confirming on east, so Accept shows A), Steam Deck
+  and generic buttons; `in_swapConfirmBack 2` exchanges B and A. CONTROLS
+  shows B BACK and X CLEAR, then ESC BACK and DEL CLEAR on the keyboard; the
+  pointer lights a prompt, and a click on BACK closed the page to the title.
+  Load Game, Save Game, GAME OPTIONS, SYSTEM, the browser, Create Server, the
+  pause, the death screen, the system check and the in-game menu loaded under
+  `testGUI` with their rows (DELETE and REFRESH on the west face). No real
+  controller was used.
 
 Not verified: Resurrection of Evil, Vulkan, a controller, touch, reduced
 motion, languages other than English, the multiplayer pause, a mod's menu, and

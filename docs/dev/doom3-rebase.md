@@ -811,6 +811,12 @@ quicksave, not during combat or with projectiles in flight, not on Vulkan and
 not in Resurrection of Evil, whose module carries the same fixes but has not
 run a map.
 
+- Bind prompts in the retained menus (2026-11-29, OpenGL, 1280x720): the
+  hint line's SELECT, BACK, CLEAR, DELETE and REFRESH prompts follow mouse,
+  keyboard and a simulated controller (`testPromptDevice`, `in_promptStyle`,
+  `in_swapConfirmBack`), and a click on BACK closes CONTROLS
+  (`docs/dev/ui/retained-menus.md`, Verified). No physical controller.
+
 ## Open items
 
 Listed roughly by how much they block a player.

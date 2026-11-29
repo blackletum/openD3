@@ -34,6 +34,7 @@ from doom3_menu_kit import (
 from doom3_menu_multiplayer import SKINS, edit_row, flag_row, skin_swatch, step_row
 from doom3_menu_options import CATEGORIES, STR as OPTION_STR, bind_row, choice_row, slider_row
 from doom3_menu_pages import EDGE, PLACEHOLDER, WHOLE, name_field
+from doom3_menu_prompts import KEY_DEL, STANDARD, VERB_CLEAR, prompt_bar
 
 # Section 10.13's tokens.
 STRIP = rgb("#336666", 0.6)
@@ -483,7 +484,11 @@ def multiplayer_menu_document() -> dict:
     # left edge on a wide one, where the stock line docks too (mphud.layout).
     low = group("stage-low", {**pinned("bottom"), **NO_POINTER}, [
         group("canvas-low", {**absolute(top=0, left=0, width=CANVAS_W, height=0)}, [hint])])
-    stage = group("stage", {**FULL, "display": keyword("none")}, [low, canvas])
+    # Section 12.4: the card's prompts in the hint line's place at the
+    # bottom-leading corner; CLEAR only on the Controls tab.
+    controls_tab = {"op": "==", "args": [{"state": "mp.tab"}, PANEL_TABS["controls"]]}
+    prompts = group("stage-prompts", pinned("bottom"), [prompt_bar(doc, [*STANDARD, ("secondary", VERB_CLEAR, {"key": KEY_DEL, "when": controls_tab})])])
+    stage = group("stage", {**FULL, "display": keyword("none")}, [low, prompts, canvas])
     doc.bind("stage.display", "stage", "display", {"op": "select", "args": [{"state": "mp.shown"}, "block", "none"]})
     # The session raises `open` as the card covers the game's menu and
     # `release` as the menu closes.

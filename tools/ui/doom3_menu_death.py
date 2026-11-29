@@ -21,8 +21,9 @@ from __future__ import annotations
 
 from doom3_menu_kit import (
     CANVAS_H, CANVAS_W, FACE_BANK, FACE_DEFAULT, FULL, NO_POINTER, U, Document, absolute, box, colour, font, group,
-    label, length, number, track, typeface,
+    label, length, number, track, typeface, pinned,
 )
+from doom3_menu_prompts import VERB_SELECT, prompt_bar
 
 # The stock choices: the control's id, its top on the canvas, when it starts
 # typing after the screen opens (the stock Open window's resets), its typed
@@ -92,5 +93,8 @@ def death_document() -> dict:
     canvas = group("canvas", {**absolute(top=0, width=CANVAS_W, height=0), "left": length(50, "%"), "margin-left": length(-CANVAS_W / 2)}, choices)
     stage = group("stage", {**absolute(left=0), "width": length(100, "%"), "height": length(CANVAS_H), "top": length(50, "%"),
                             "margin-top": length(-CANVAS_H / 2)}, [canvas])
-    root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])}, [stage])
+    # Section 12.4: Accept's prompt in the hint line's place once the
+    # choices take input; the screen has no Back.
+    low = group("stage-low", pinned("bottom"), [prompt_bar(doc, [("accept", VERB_SELECT, {"when": {"state": "death.ready"}})])])
+    root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])}, [stage, low])
     return doc.build(root)

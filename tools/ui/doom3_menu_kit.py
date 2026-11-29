@@ -425,13 +425,17 @@ class Document:
             ids[state] = ident
         return ids
 
-    def hint_line(self) -> dict:
+    def hint_line(self, prompts: list | None = None) -> dict:
         """Section 7.3's hint line: Bank 0.25 at 17, 470, anchored to the
         bottom-leading corner, naming the control under the pointer or the
         focus. Each new hint wipes in from the leading end in 150 ms while it
         falls from white at 50 % to its rest at 20 % in 250 ms; the runtime
         plays that for the document each time the subject changes
-        (detail.shown). A hint leaves with its subject, in one frame."""
+        (detail.shown). A hint leaves with its subject, in one frame.
+
+        Section 12.4: `prompts` (doom3_menu_prompts.prompt_row) head the line,
+        the actions the screen accepts for the device in use, and the
+        description follows them; the line keeps its 420 u."""
         self.state["hint"] = {"type": "number", "initial": -1}
         self.detail = {"state": "hint", "none": -1, "shown": "hintShown"}
         value = ""
@@ -441,11 +445,18 @@ class Document:
         words = label("hint-text", self.hints[0] if self.hints else "#str_01998", {
             **place, **typeface(FACE_BANK, 0.25, 12, rgb("#FFFFFF")), **NO_POINTER, "opacity": number(TOKENS["text.hint"][1])})
         self.bind("hint-line.text", "hint-text", "text", value)
-        wipe = group("hint-wipe", {**place, "overflow": keyword("hidden"), **NO_POINTER}, [words])
         self.timeline("hintShown", 250, [
             track("hint-wipe", "width", held([(0, length(0)), (150, length(U * 420)), (250, length(U * 420))])),
             track("hint-text", "opacity", held([(0, number(0.5)), (250, number(TOKENS["text.hint"][1]))]))])
-        return group("hint-line", {**box(17, 468, 420, 12), **NO_POINTER, "opacity": number(1)}, [wipe])
+        if prompts is None:
+            wipe = group("hint-wipe", {**place, "overflow": keyword("hidden"), **NO_POINTER}, [words])
+            return group("hint-line", {**box(17, 468, 420, 12), **NO_POINTER, "opacity": number(1)}, [wipe])
+        from doom3_menu_prompts import prompt_row
+        wipe = group("hint-wipe", {"position": keyword("relative"), "width": length(U * 420), "height": length(U * 12),
+                                   "flex-shrink": number(0), "overflow": keyword("hidden"), **NO_POINTER}, [words])
+        return group("hint-line", {**box(17, 468, 420, 12), "display": keyword("flex"), "flex-direction": keyword("row"),
+                                   "align-items": keyword("center"), "overflow": keyword("hidden"), "opacity": number(1)},
+                     [prompt_row(self, prompts), wipe])
 
     def build(self, root: dict) -> dict:
         result = {"format": "retained-ui", "version": 1, "id": self.ident,

@@ -1109,6 +1109,18 @@ struct idUserInterfaceRetained::Impl {
 				state.Set(accept,verb.c_str()); changed.emplace(accept,verb);
 			}
 		}
+#if defined(OPEND3)
+		// openD3: whether the mouse leads, which prompts tell from the
+		// keyboard: a menu's Accept prompt stands down while it does
+		// (docs/dev/ui-visual-design.md section 12.4).
+		static const char* const pointer = "prompt.pointer";
+		if (document.Model().state.contains(pointer)) {
+			const bool leads = RuntimeView()->PointerLeads();
+			if (!state.FindKey(pointer) || state.GetBool(pointer) != leads) {
+				state.SetBool(pointer,leads); changed.emplace(pointer,leads);
+			}
+		}
+#endif
 		std::string error;
 		if (!changed.empty() && !RuntimeView()->SetState(changed,error,RetainedUI_PresentationTime())) Error(error);
 	}

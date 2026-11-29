@@ -428,6 +428,10 @@ public:
 	void					SelectWeapon( int num, bool force );
 	// openD3: the weapon wheel (docs/dev/weapon-wheel.md)
 	bool					CanUseWeaponWheel( void ) const;
+	// openD3: the PDA model in the hand framing the open PDA (docs/dev/widescreen-layout.md)
+	bool					PDAFramed( void ) const;
+	bool					PDAFrameMoving( void ) const;
+	void					PDAFrameWeaponPos( idVec3 &origin, idMat3 &axis ) const;
 	bool					WeaponWheelHeld( void ) const;
 	void					SelectWheelWeapon( int num );
 	void					WeaponWheelPick( int num );
@@ -552,6 +556,24 @@ private:
 	int						weaponSwitchTime;
 	bool					weaponEnabled;
 	bool					showWeaponViewModel;
+
+	// openD3: the PDA model brought from the end of its raise to frame the open
+	// PDA's canvas, and back before it lowers (not saved: a restored game opens
+	// the PDA without it)
+	int						pdaFrameTime;
+	bool					pdaFrameValid;
+	bool					pdaFrameIn;
+	bool					pdaFrameActivated;
+	idVec3					pdaFrameCenter;
+	idMat3					pdaFrameAxis;
+	float					pdaFrameHalfWidth;
+	float					pdaFrameHalfHeight;
+
+	bool					PDAHeldInView( void ) const;
+	bool					FindPDAScreen( void );
+	float					PDAFrameFraction( void ) const;
+	void					StartPDAFrame( bool in );
+	void					UpdatePDAFrame( void );
 
 	const idDeclSkin *		skin;
 	const idDeclSkin *		powerUpSkin;

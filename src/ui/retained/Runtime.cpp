@@ -4739,6 +4739,7 @@ bool Runtime::CanDispatchControlAction(const ControlAction& action, double secon
 }
 std::string Runtime::FocusedControl() const { return impl->interaction.Focused(); }
 std::string Runtime::HoveredControl() const { return impl->interaction.Hovered(); }
+bool Runtime::PointerLeads() const { return impl->pointerNavigation; }
 std::string Runtime::AcceptPrompt(const std::string& fallback, double seconds) {
 	const auto id = FocusedControl();
 	if (id.empty() || !CanActivateControl(id,seconds)) return {};

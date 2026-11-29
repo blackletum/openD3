@@ -35,6 +35,7 @@ from doom3_menu_kit import (
     stroke, token, trail, typeface, vector, pinned,
 )
 from doom3_menu_options import row_plate
+from doom3_menu_prompts import STANDARD, VERB_REFRESH
 from doom3_menu_pages import EDGE, PLACEHOLDER, WHOLE, glow_button, name_field, page_shell, row_parts, scroll_bar
 
 JOIN_ROWS = 64      # RETAINED_JOIN_ROWS
@@ -67,12 +68,13 @@ def top_frame() -> dict:
     return vector("frame", {**FULL, **NO_POINTER}, paths)
 
 
-def tall_stage(doc: Document, canvas: dict, trail_side: dict) -> dict:
+def tall_stage(doc: Document, canvas: dict, trail_side: dict, prompts: list | None = None) -> dict:
     """A multiplayer page's stage (section 3): its frame is the title's
     mirrored to the top, so on a tall view the frame, the title, the tabs and
     the panel that hangs from them stay under the top edge, and the hint line
     stands on the bottom edge."""
-    low = group("stage-low", {**pinned("bottom"), **NO_POINTER}, [doc.hint_line()])
+    # The hint line's prompts take the pointer: nothing above them may refuse it.
+    low = group("stage-low", pinned("bottom"), [doc.hint_line(prompts or STANDARD)])
     return group("stage", FULL, [low, group("stage-top", pinned("top"), [top_frame(), canvas, trail_side])])
 
 
@@ -181,7 +183,7 @@ def join_game_document() -> dict:
     canvas_parts, trail_side = page_furniture(doc, "tab_browser", {"action": "joinRefresh"}, {"action": "joinCreate"}, "joinBack")
     canvas = group("canvas", {**absolute(top=0, width=CANVAS_W, height=0), "left": length(50, "%"), "margin-left": length(-CANVAS_W / 2)},
                    [*canvas_parts, panel])
-    stage = tall_stage(doc, canvas, trail_side)
+    stage = tall_stage(doc, canvas, trail_side, [*STANDARD, ("secondary", VERB_REFRESH)])
     doc.events["onActivate"] = [{"op": "playTimeline", "timeline": "edgeGlow"}]
     root = group("screen", {**FULL, "font-family": font(FACE_DEFAULT), "font-size": length(18), "color": colour([1, 1, 1, 1])},
                  [stage, edge_glow(doc)])

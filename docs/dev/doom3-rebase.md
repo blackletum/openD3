@@ -182,7 +182,15 @@ release of Doom 3 (1.3.1 packs):
   vertically at 4:5 with no parked panel in view. The HUD on
   `game/alphalabs1` sits in the screen corners at 16:9 and 21:9. The PDA,
   opened there with `give pda` and `impulse 19`, keeps its 4:3 canvas over the
-  softened view, also on Vulkan at 1920x1080. The loading screens
+  softened view, also on Vulkan at 1920x1080. On 29 November 2026, on OpenGL
+  at 1280x720, 1680x720 and 720x1200 on `game/alphalabs1`: the PDA raised with
+  `_impulse19` (after `give pda` and closing its first-use pop-up with
+  `script $player1.openPDA();`) was captured at a fifth of normal speed;
+  the model came on from the end of its raise until its screen covered the
+  canvas, the PDA switched on framed by the model's edges (sides at the wide
+  shapes, top and bottom at the tall one) over an unsoftened view, and on
+  closing the model went back before the lowering. The first-use pop-up
+  still opens over the softened view. 4:3 was not run after the change. The loading screens
   (`alphalabs1`, `generic`), the death screen, the multiplayer HUD, the
   scoreboard and the game-over screen were shown with `testGUI` at 21:9 and,
   for the loading screen and multiplayer HUD, at 4:5. On 20 November 2026, on
@@ -432,7 +440,10 @@ release of Doom 3 (1.3.1 packs):
   edges; and the start-up screen, shown through `testGUI` at seven shapes
   from 32:9 to 9:16 and traced through a real start-up, and the same
   screen standing in for the fallback loading screen on
-  `testmaps/test_box`, with the planet's fires drawn on the turning globe.
+  `testmaps/test_box`, with the planet's fires drawn on the turning globe;
+  and (29 November) the session's stand-in frame between start-up and that
+  level's loading screen, which had drawn the stock launch picture and now
+  draws the start-up screen on, seen in window grabs of a `+devmap` start.
   [Retained Doom 3 menus](ui/retained-menus.md) lists each check and
   what was not seen. From the merge of 18 November until 20 November the
   settings service refused the retained SYSTEM page (upstream's catalog
@@ -821,6 +832,12 @@ loaded only in the states listed above: not from the menus, not an autosave or
 quicksave, not during combat or with projectiles in flight, not on Vulkan and
 not in Resurrection of Evil, whose module carries the same fixes but has not
 run a map.
+
+- Bind prompts in the retained menus (2026-11-29, OpenGL, 1280x720): the
+  hint line's SELECT, BACK, CLEAR, DELETE and REFRESH prompts follow mouse,
+  keyboard and a simulated controller (`testPromptDevice`, `in_promptStyle`,
+  `in_swapConfirmBack`), and a click on BACK closes CONTROLS
+  (`docs/dev/ui/retained-menus.md`, Verified). No physical controller.
 
 ## Open items
 

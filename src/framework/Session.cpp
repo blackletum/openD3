@@ -3126,6 +3126,15 @@ void idSessionLocal::PrimeMainMenuGuiResources( void ) {
 }
 
 static void Session_DrawFallbackLoadingScreen() {
+	// The retained start-up screen's view outlives start-up (Common.cpp's
+	// InitializationScope): until a menu or a level presents, it goes on here
+	// with its last line, menus initialising, instead of the stock picture.
+#if defined( OPEND3 )
+	// Doom 3 numbers that line #str_04351.
+	if ( RetainedUI_DrawInitialization( common->GetLanguageDict()->GetString( "#str_04351" ) ) ) return;
+#else
+	if ( RetainedUI_DrawInitialization( common->GetLanguageDict()->GetString( "#str_104351" ) ) ) return;
+#endif
 	const float virtualWidth = static_cast<float>( SCREEN_WIDTH );
 	const float virtualHeight = static_cast<float>( SCREEN_HEIGHT );
 	float splashX = 0.0f;

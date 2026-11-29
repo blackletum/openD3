@@ -77,12 +77,34 @@ guis/opend3/wheel/shade
 	}
 }
 
-// both: nodes, sparks and the cursor
+// both: nodes and sparks
 guis/opend3/wheel/disc
 {
 	{
 		blend gl_src_alpha, gl_one
 		map	guis/assets/opend3/wheel/disc.tga
+		colored
+		clamp
+	}
+}
+
+// both: the cursor dot's hard core
+guis/opend3/wheel/dot
+{
+	{
+		blend gl_src_alpha, gl_one
+		map	guis/assets/opend3/wheel/dot.tga
+		colored
+		clamp
+	}
+}
+
+// HUD: the cursor dot's hairline ring
+guis/opend3/wheel/ring
+{
+	{
+		blend gl_src_alpha, gl_one
+		map	guis/assets/opend3/wheel/ring.tga
 		colored
 		clamp
 	}

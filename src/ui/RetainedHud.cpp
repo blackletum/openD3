@@ -280,6 +280,12 @@ constexpr RemasteredRoute RemasteredRoutes[]={
 	{"guis/wristcomm_strogg.gui","guis/hud/remastered_objectives_strogg.rui"},
 	// The scoreboard (14.14), Tourney's bracket tree included.
 	{"guis/scoreboard.gui","guis/hud/remastered_scoreboard.rui"},
+#if defined( OPEND3 )
+	// openD3's weapon wheels (docs/dev/weapon-wheel.md): the vector versions of
+	// the stock wheels, fed the same state by the game.
+	{"guis/weaponwheel.gui","guis/hud/weaponwheel.rui"},
+	{"guis/weaponwheel_pentagram.gui","guis/hud/weaponwheel_pentagram.rui"},
+#endif
 };
 constexpr int AudioColumns=40;   // the playback graph's 650 ms history (section 14.8)
 // ui_hudProfile N: where a Remastered HUD's frame goes, averaged over N frames

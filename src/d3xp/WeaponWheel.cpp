@@ -33,8 +33,8 @@ version.
 
 static idCVar g_weaponWheelSlowMo( "g_weaponWheelSlowMo", "0.3", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
 	"single-player world speed while the weapon wheel is open; 1 keeps full speed (never applied in multiplayer)", 0.1f, 1.0f );
-static idCVar g_weaponWheelSensitivity( "g_weaponWheelSensitivity", "12", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
-	"weapon wheel mouse cursor speed, in canvas units per degree of look", 1.0f, 64.0f );
+static idCVar g_weaponWheelMouseSpeed( "g_weaponWheelMouseSpeed", "0.9", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
+	"weapon wheel cursor speed for the mouse, in canvas units per mouse count (the raw motion, whatever the view's sensitivity)", 0.1f, 8.0f );
 static idCVar g_weaponWheelTap( "g_weaponWheelTap", "9", CVAR_GAME | CVAR_ARCHIVE | CVAR_INTEGER,
 	"impulse a short tap of the weapon wheel button sends: 9 is retail Doom 3's Q (the soul cube), -1 none", -1, 63 );
 static idCVar g_weaponWheelDebug( "g_weaponWheelDebug", "0", CVAR_GAME | CVAR_BOOL,
@@ -46,8 +46,12 @@ static_assert( MAX_WEAPONS <= WEAPONWHEEL_SLOTS, "the weapon wheel holds MAX_WEA
 
 static const int	WHEEL_SHOW_DELAY_MS		= 120;		// a hold this long draws the sigil
 static const int	WHEEL_TAP_MS			= 200;		// a release sooner than this is a tap
-static const float	WHEEL_CURSOR_RADIUS		= 100.0f;	// canvas units
-static const float	WHEEL_DEAD_ZONE			= 30.0f;	// canvas units of cursor that light nothing
+// the cursor's travel ends on each wheel's outer rim (canvas units): the HUD
+// cells' outer edge, the pentagram's circle
+static const float	WHEEL_RIM_HUD			= 150.0f;
+static const float	WHEEL_RIM_PENTAGRAM		= 124.0f;
+static const float	WHEEL_MOUSE_DEAD_ZONE	= 0.27f;	// of the rim: the mouse's cursor lights nothing inside it
+static const float	WHEEL_REST_REACH		= 0.75f;	// of the rim: where a stepped or let-go point holds the cursor
 static const float	WHEEL_STICK_THRESHOLD	= 0.35f;	// the engine's radial threshold (sdl3_backend.cpp)
 static const float	WHEEL_CENTER_X			= 320.0f;
 static const float	WHEEL_CENTER_Y			= 240.0f;
@@ -219,8 +223,13 @@ idWeaponWheel::idWeaponWheel() {
 	holdStartMs = 0;
 	shownMs = 0;
 	lastAngles[0] = lastAngles[1] = 0;
+	lastMouse[0] = lastMouse[1] = 0;
 	cursor.Zero();
 	stickMode = false;
+	aim.Zero();
+	aimLive = false;
+	dot.Zero();
+	dotMs = 0;
 	attackWasDown = false;
 	lit = -1;
 	steppedSlot = -1;
@@ -615,6 +624,7 @@ void idWeaponWheel::Open( int nowMs ) {
 	shown = true;
 	shownMs = nowMs;
 	loggedFocus = false;
+	dotMs = 0;		// the dot starts where the aim is, without sliding there
 	if ( gui != NULL ) {
 		gui->Activate( true, nowMs );
 		gui->HandleNamedEvent( "wheelOpen" );
@@ -718,10 +728,52 @@ void idWeaponWheel::Step( int direction ) {
 	}
 	lit = order[at][0];
 	steppedSlot = order[at][1];
-	// park the cursor on the point, so the mouse goes on from there
-	const float radians = DEG2RAD( lit * 36.0f );
-	cursor.Set( idMath::Sin( radians ) * WHEEL_CURSOR_RADIUS * 0.75f, -idMath::Cos( radians ) * WHEEL_CURSOR_RADIUS * 0.75f );
+	// a cursor out on the ring turns to the choice at the same reach, or its
+	// direction would light the old point again at the next motion; one in
+	// the dead zone stays there
+	const float reach = cursor.Length();
+	if ( reach >= CursorDeadZone() ) {
+		const float radians = DEG2RAD( lit * 36.0f );
+		cursor.Set( idMath::Sin( radians ) * reach, -idMath::Cos( radians ) * reach );
+	}
 	Open( WheelRealMs() );
+}
+
+/*
+================
+idWeaponWheel::CursorRim
+
+The cursor's travel: the style's outer rim, so the whole ring is in reach.
+================
+*/
+float idWeaponWheel::CursorRim( void ) const {
+	return style == WHEEL_STYLE_PENTAGRAM ? WHEEL_RIM_PENTAGRAM : WHEEL_RIM_HUD;
+}
+
+/*
+================
+idWeaponWheel::CursorDeadZone
+================
+*/
+float idWeaponWheel::CursorDeadZone( void ) const {
+	return CursorRim() * WHEEL_MOUSE_DEAD_ZONE;
+}
+
+/*
+================
+idWeaponWheel::BoundCursor
+
+The cursor never leaves the wheel. A push past the rim holds it on the rim,
+where further motion slides it round the ring; nothing of the overshoot is
+kept, so reversing the mouse starts back at once.
+================
+*/
+void idWeaponWheel::BoundCursor( void ) {
+	const float length = cursor.Length();
+	const float rim = CursorRim();
+	if ( length > rim ) {
+		cursor *= rim / length;
+	}
 }
 
 /*
@@ -751,6 +803,8 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 		holdStartMs = nowMs;
 		lastAngles[0] = cmd.angles[PITCH];
 		lastAngles[1] = cmd.angles[YAW];
+		lastMouse[0] = cmd.mx;
+		lastMouse[1] = cmd.my;
 		cursor.Zero();
 		stickMode = false;
 		lit = -1;
@@ -794,16 +848,24 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 	}
 	attackWasDown = attackDown;
 
-	// the look input since the last frame: the view itself is held still
+	// the input since the last frame: the mouse's raw counts, and the view
+	// angles' change for look input that is not a mouse. The view itself is
+	// held still.
+	const short mouseDx = (short)( cmd.mx - lastMouse[0] );
+	const short mouseDy = (short)( cmd.my - lastMouse[1] );
+	lastMouse[0] = cmd.mx;
+	lastMouse[1] = cmd.my;
 	const short pitchDelta = (short)( cmd.angles[PITCH] - lastAngles[0] );
 	const short yawDelta = (short)( cmd.angles[YAW] - lastAngles[1] );
 	lastAngles[0] = cmd.angles[PITCH];
 	lastAngles[1] = cmd.angles[YAW];
+	const float rim = CursorRim();
 
 	const int oldLit = lit;
 	const float stickX = cvarSystem->GetCVarFloat( "ui_radialStickX" );
 	const float stickY = cvarSystem->GetCVarFloat( "ui_radialStickY" );
 	const bool controller = cvarSystem->GetCVarBool( "ui_radialStickActive" );
+	aimLive = false;
 	if ( controller && idMath::Sqrt( stickX * stickX + stickY * stickY ) >= WHEEL_STICK_THRESHOLD ) {
 		// the stick points; letting go keeps the point lit
 		stickMode = true;
@@ -814,19 +876,39 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 		}
 		cursor.Set( stickX, stickY );
 		cursor.Normalize();
-		cursor *= WHEEL_CURSOR_RADIUS * 0.75f;
-	} else if ( !controller || !stickMode ) {
-		// the mouse (or a stick whose direction is not published) moves a cursor
-		const float scale = controller ? cvarSystem->GetCVarFloat( "in_weaponWheelSensitivity" ) : g_weaponWheelSensitivity.GetFloat();
-		if ( pitchDelta != 0 || yawDelta != 0 ) {
+		cursor *= rim * WHEEL_REST_REACH;
+		// the dot follows the stick itself, its tilt included; let go, it
+		// settles on the lit point (the cursor above)
+		aim.Set( stickX, stickY );
+		if ( aim.Length() > 1.0f ) {
+			aim.Normalize();
+		}
+		aim *= rim;
+		aimLive = true;
+	} else if ( mouseDx != 0 || mouseDy != 0 || !controller || !stickMode ) {
+		// The mouse moves a cursor by its raw counts, as the menus' cursor
+		// moves: the view's sensitivity, inverted pitch, smoothing and
+		// acceleration do not change it, and the view angles' share of the
+		// same motion is left alone (smoothing would deliver it again a frame
+		// later). A controller whose stick direction is not published moves
+		// it by the view angles' change at the controller's cursor speed.
+		bool moved = false;
+		if ( mouseDx != 0 || mouseDy != 0 ) {
+			const float speed = g_weaponWheelMouseSpeed.GetFloat();
+			cursor.x += mouseDx * speed;
+			cursor.y += mouseDy * speed;
+			moved = true;
+		} else if ( controller && ( pitchDelta != 0 || yawDelta != 0 ) ) {
+			const float speed = cvarSystem->GetCVarFloat( "in_weaponWheelSensitivity" );
+			// turning right lowers yaw; the wheel's x grows to the right
+			cursor.x -= SHORT2ANGLE( yawDelta ) * speed;
+			cursor.y += SHORT2ANGLE( pitchDelta ) * speed;
+			moved = true;
+		}
+		if ( moved ) {
 			stickMode = false;
-			cursor.x -= SHORT2ANGLE( yawDelta ) * scale;
-			cursor.y += SHORT2ANGLE( pitchDelta ) * scale;
-			const float length = cursor.Length();
-			if ( length > WHEEL_CURSOR_RADIUS ) {
-				cursor *= WHEEL_CURSOR_RADIUS / length;
-			}
-			if ( cursor.Length() >= WHEEL_DEAD_ZONE ) {
+			BoundCursor();
+			if ( cursor.Length() >= CursorDeadZone() ) {
 				const int point = PointForDirection( cursor.x, cursor.y );
 				if ( point != lit ) {
 					lit = point;
@@ -959,10 +1041,46 @@ idWeaponWheel::SetColor
 */
 void idWeaponWheel::SetColor( const char *key, float r, float g, float b, float a ) {
 	const idStr base = key;
-	gui->SetStateFloat( ( base + "_r" ).c_str(), r );
-	gui->SetStateFloat( ( base + "_g" ).c_str(), g );
-	gui->SetStateFloat( ( base + "_b" ).c_str(), b );
-	gui->SetStateFloat( ( base + "_a" ).c_str(), a );
+	PublishFloat( ( base + "_r" ).c_str(), r );
+	PublishFloat( ( base + "_g" ).c_str(), g );
+	PublishFloat( ( base + "_b" ).c_str(), b );
+	PublishFloat( ( base + "_a" ).c_str(), a );
+}
+
+/*
+================
+idWeaponWheel::PublishFloat
+
+Writes a value only when it moved by more than the GUI could show. Most of the
+wheel's three hundred values hold still from frame to frame, and every write
+costs a dictionary update, and in the retained interface a forward to the
+document and a re-evaluation of what binds it.
+================
+*/
+void idWeaponWheel::PublishFloat( const char *key, float value ) {
+	float *last = NULL;
+	idHashTable<float> &cache = publishedFloats[ style ];
+	if ( cache.Get( key, &last ) && idMath::Fabs( *last - value ) < 0.002f ) {
+		return;
+	}
+	cache.Set( key, value );
+	gui->SetStateFloat( key, value );
+}
+
+/*
+================
+idWeaponWheel::PublishString
+================
+*/
+void idWeaponWheel::PublishString( const char *key, const char *value ) {
+	idStr *last = NULL;
+	idHashTable<idStr> &cache = publishedStrings[ style ];
+	if ( cache.Get( key, &last ) && !last->Cmp( value ) ) {
+		return;
+	}
+	idStr copy = value;
+	cache.Set( key, copy );
+	gui->SetStateString( key, value );
 }
 
 /*
@@ -1021,7 +1139,7 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	// the HUD's furniture breathes on a slow flicker, within a few per cent
 	const float breathe = reduced ? 0.97f : 0.94f + 0.06f * ( WheelFlicker( nowMs, 7.0f ) - 0.64f ) / 0.36f;
 
-	gui->SetStateFloat( "open", open );
+	PublishFloat( "open", open );
 
 	// ui_weaponWheelOffset (the engine's, openQ4's 27 by default) moves the wheel
 	// sideways by a share of the view's width, in canvas units: the canvas widens
@@ -1036,32 +1154,32 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 		const float share = idMath::ClampFloat( -40.0f, 40.0f, cvarSystem->GetCVarFloat( "ui_weaponWheelOffset" ) ) * 0.01f;
 		const float limit = Max( 0.0f, canvasWidth * 0.5f - ( hell ? 195.0f : 158.0f ) );
 		wheelOffset = idMath::ClampFloat( -limit, limit, share * canvasWidth );
-		gui->SetStateFloat( "wheel_x", wheelOffset );
+		PublishFloat( "wheel_x", wheelOffset );
 	}
-	gui->SetStateFloat( "veil", open * st.veil[ sp ? 0 : 1 ] );
+	PublishFloat( "veil", open * st.veil[ sp ? 0 : 1 ] );
 	if ( hell ) {
-		gui->SetStateFloat( "backing", open * 0.42f );
-		gui->SetStateFloat( "faces", open * ( sp ? 0.07f : 0.04f ) );
-		gui->SetStateFloat( "sigil", open * 0.16f * flicker );
-		gui->SetStateFloat( "sigil_rot", reduced ? 0.0f : idMath::AngleNormalize360( nowMs * 0.006f ) );
-		gui->SetStateFloat( "shade", open * 0.35f );
+		PublishFloat( "backing", open * 0.42f );
+		PublishFloat( "faces", open * ( sp ? 0.07f : 0.04f ) );
+		PublishFloat( "sigil", open * 0.16f * flicker );
+		PublishFloat( "sigil_rot", reduced ? 0.0f : idMath::AngleNormalize360( nowMs * 0.006f ) );
+		PublishFloat( "shade", open * 0.35f );
 		// the circle burns round in ten pieces, then the star is traced point to
 		// point from the bottom, each stroke with a spark at its burning end
 		for ( int k = 0; k < WEAPONWHEEL_ARCS; k++ ) {
 			const float burn = reduced ? 1.0f : WheelClamp01( ( since - k * 10.0f ) / 70.0f );
-			gui->SetStateFloat( va( "arc%d", k ), open * burn * 0.7f * flicker );
+			PublishFloat( va( "arc%d", k ), open * burn * 0.7f * flicker );
 		}
 		SetColor( "line", st.owned.x, st.owned.y, st.owned.z, 1.0f );
 		for ( int k = 0; k < WEAPONWHEEL_LINES; k++ ) {
 			const float burn = reduced ? 1.0f : WheelClamp01( ( since - 70.0f - k * 40.0f ) / 90.0f );
-			gui->SetStateFloat( va( "l%d", k ), burn );
-			gui->SetStateFloat( va( "l%d_a", k ), open * ( burn > 0.0f ? 0.75f : 0.0f ) * ( reduced ? 1.0f : WheelFlicker( nowMs, 1.0f + k ) ) );
-			gui->SetStateFloat( va( "l%d_spark", k ), ( burn > 0.0f && burn < 1.0f ) ? open : 0.0f );
+			PublishFloat( va( "l%d", k ), burn );
+			PublishFloat( va( "l%d_a", k ), open * ( burn > 0.0f ? 0.75f : 0.0f ) * ( reduced ? 1.0f : WheelFlicker( nowMs, 1.0f + k ) ) );
+			PublishFloat( va( "l%d_spark", k ), ( burn > 0.0f && burn < 1.0f ) ? open : 0.0f );
 		}
 	} else {
-		gui->SetStateFloat( "scan", open * 0.08f * breathe );
-		gui->SetStateFloat( "plate_a", open * 0.42f );
-		gui->SetStateFloat( "plate_e", open * 0.5f * breathe );
+		PublishFloat( "scan", open * 0.08f * breathe );
+		PublishFloat( "plate_a", open * 0.42f );
+		PublishFloat( "plate_e", open * 0.5f * breathe );
 	}
 	const float lightUp = reduced ? 1.0f : WheelClamp01( ( since - 40.0f ) / 160.0f );
 
@@ -1096,9 +1214,9 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			nodeColor.Lerp( nodeColor, st.hot, Max( h, flash ) );
 			const float nodeAlpha = points[p].numSlots == 0 ? 0.2f : ( owned ? 0.5f + 0.5f * h : 0.15f + 0.3f * h );
 			SetColor( ( key + "_n" ).c_str(), nodeColor.x, nodeColor.y, nodeColor.z, a * Min( 1.0f, nodeAlpha * ( owned ? ember : 1.0f ) + flash ) );
-			gui->SetStateFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.55f + 0.3f * ember ) : 0.0f );
+			PublishFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.55f + 0.3f * ember ) : 0.0f );
 			// the lit point burns: an ember glow behind its icon, dull red where it cannot be taken
-			gui->SetStateFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.8f : 0.35f ) * h * ember + 0.7f * flash ) );
+			PublishFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.8f : 0.35f ) * h * ember + 0.7f * flash ) );
 		} else {
 			// cell: a faint plate and hairline; owned cells firmer, the lit one bright
 			idVec3 fill = hudPlate;
@@ -1118,8 +1236,17 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			SetColor( ( key + "_f" ).c_str(), fill.x, fill.y, fill.z, a * Min( 1.0f, Max( fillAlpha, white * 0.4f ) ) );
 			SetColor( ( key + "_e" ).c_str(), edge.x, edge.y, edge.z, a * Min( 1.0f, Max( edgeAlpha, white * 0.85f ) ) );
 			// the HUD's pip: owned at 40%, in hand at 90%
-			gui->SetStateFloat( ( key + "_pip" ).c_str(), owned ? a * ( holdsInHand ? 0.9f : 0.4f ) : 0.0f );
+			PublishFloat( ( key + "_pip" ).c_str(), owned ? a * ( holdsInHand ? 0.9f : 0.4f ) : 0.0f );
 		}
+
+		// what the retained documents compose their cells from: the point's
+		// alpha, heat and flash, its kind (0 no weapon, 1 not found, 2 ready,
+		// 3 dry) and whether it holds the weapon in hand
+		PublishFloat( ( key + "_a" ).c_str(), a );
+		PublishFloat( ( key + "_h" ).c_str(), h );
+		PublishFloat( ( key + "_w" ).c_str(), white );
+		PublishFloat( ( key + "_k" ).c_str(), slot < 0 ? 0.0f : ( !owned ? 1.0f : ( usable ? 2.0f : 3.0f ) ) );
+		PublishFloat( ( key + "_in" ).c_str(), holdsInHand ? 1.0f : 0.0f );
 
 		// icon (or the weapon's name where no retail icon is installed)
 		idStr icon = slot >= 0 ? slotIcons[slot] : idStr();
@@ -1128,9 +1255,11 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			label = slotDefs[slot]->dict.GetString( "inv_name", slotDefs[slot]->GetName() );
 			label = language->GetString( label );
 		}
-		gui->SetStateString( ( key + "_icon" ).c_str(), icon.c_str() );
-		gui->SetStateFloat( ( key + "_wide" ).c_str(), ( slot >= 0 && slotIconWide[slot] ) ? 1.0f : 0.0f );
-		gui->SetStateString( ( key + "_label" ).c_str(), label.c_str() );
+		PublishString( ( key + "_icon" ).c_str(), icon.c_str() );
+		// the retained route turns a key ending in "icon" into a bare name; images go by path
+		PublishString( ( key + "_image" ).c_str(), icon.c_str() );
+		PublishFloat( ( key + "_wide" ).c_str(), ( slot >= 0 && slotIconWide[slot] ) ? 1.0f : 0.0f );
+		PublishString( ( key + "_label" ).c_str(), label.c_str() );
 		idVec3 iconColor;
 		float iconAlpha;
 		if ( slot < 0 ) {
@@ -1160,20 +1289,20 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 				partner = other;
 			}
 		}
-		gui->SetStateString( ( key + "_alt" ).c_str(), partner >= 0 ? slotIcons[partner].c_str() : "" );
-		gui->SetStateFloat( ( key + "_altwide" ).c_str(), ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
-		gui->SetStateFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.3f + 0.25f * h ) : 0.0f );
+		PublishString( ( key + "_alt" ).c_str(), partner >= 0 ? slotIcons[partner].c_str() : "" );
+		PublishFloat( ( key + "_altwide" ).c_str(), ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
+		PublishFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.3f + 0.25f * h ) : 0.0f );
 
 		// ammunition
 		const int rounds = SlotRounds( slot );
-		gui->SetStateString( ( key + "_ammo" ).c_str(), ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
+		PublishString( ( key + "_ammo" ).c_str(), ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
 		idVec3 textColor = usable ? st.digit : st.dry;
 		textColor.Lerp( textColor, st.hot, h );
 		SetColor( ( key + "_t" ).c_str(), textColor.x, textColor.y, textColor.z, a * ( 0.4f + 0.6f * h ) );
 
 		// the soul cube's spiked halo turns when it is charged, as on the HUD
 		const bool charged = owned && SlotHasAmmo( slot ) && !idStr::Icmp( slotDefs[slot]->GetName(), "weapon_soulcube" );
-		gui->SetStateFloat( ( key + "_halo" ).c_str(), charged ? a * 0.6f : 0.0f );
+		PublishFloat( ( key + "_halo" ).c_str(), charged ? a * 0.6f : 0.0f );
 	}
 
 	// the centre names the lit point
@@ -1194,9 +1323,9 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 			ammoLine = va( "%d", rounds );
 		}
 	}
-	gui->SetStateString( "name", name.c_str() );
-	gui->SetStateString( "ammo", ammoLine.c_str() );
-	gui->SetStateString( "note", note.c_str() );
+	PublishString( "title", name.c_str() );	// "name" is reserved in retained documents
+	PublishString( "ammo", ammoLine.c_str() );
+	PublishString( "note", note.c_str() );
 	const float centerHeat = lit >= 0 ? heat[lit] : 0.0f;
 	idVec3 nameColor;
 	nameColor.Lerp( st.name, st.nameHot, centerHeat );
@@ -1205,9 +1334,34 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	digitColor.Lerp( st.digit, st.hot, centerHeat * 0.5f );
 	SetColor( "digit", digitColor.x, digitColor.y, digitColor.z, open * lightUp * ( 0.4f + 0.6f * centerHeat ) );
 
-	// the cursor: a mote where the mouse points
-	const bool showCursor = holding && !consumed && !stickMode;
-	gui->SetStateFloat( "cx", WHEEL_CENTER_X + cursor.x );
-	gui->SetStateFloat( "cy", WHEEL_CENTER_Y + cursor.y );
-	gui->SetStateFloat( "cur_a", showCursor ? open * ( hell ? flicker : breathe ) : 0.0f );
+	// the cursor dot, for the mouse and the stick alike: where the aim is,
+	// eased over a few frames. It is dimmer in the dead zone, where letting go
+	// takes nothing, and gathers in while it lights a point: its ring tightens
+	// and brightens with the point's heat. HUD: a hard teal dot in a hairline
+	// ring; pentagram: an ember in a burnt ring.
+	idVec2 target = aimLive ? aim : cursor;
+	if ( !aimLive && stickMode && lit >= 0 ) {
+		// the stick let go: the dot settles on the lit point itself
+		const float radians = DEG2RAD( lit * 36.0f );
+		target.Set( idMath::Sin( radians ) * CursorRim() * WHEEL_REST_REACH, -idMath::Cos( radians ) * CursorRim() * WHEEL_REST_REACH );
+	}
+	const int dotDt = nowMs - dotMs;
+	if ( dotMs == 0 || dotDt <= 0 || dotDt > 250 || reduced ) {
+		dot = target;
+	} else {
+		dot += ( target - dot ) * ( 1.0f - idMath::Exp( -dotDt / 35.0f ) );
+	}
+	dotMs = nowMs;
+	const bool showCursor = holding && !consumed;
+	const float aimed = WheelClamp01( ( dot.Length() - CursorDeadZone() * 0.5f ) / ( CursorDeadZone() * 0.5f ) );
+	const float locked = lit >= 0 ? heat[lit] : 0.0f;
+	const float dotAlpha = showCursor ? open * ( 0.45f + 0.55f * aimed ) * ( hell ? flicker : breathe ) : 0.0f;
+	idVec3 ringColor;
+	ringColor.Lerp( st.owned, st.hot, locked );
+	PublishFloat( "cx", WHEEL_CENTER_X + dot.x );
+	PublishFloat( "cy", WHEEL_CENTER_Y + dot.y );
+	PublishFloat( "cur_r", ( hell ? 10.0f : 8.0f ) * ( 1.0f - 0.22f * locked ) );
+	SetColor( "cur_c", st.hot.x, st.hot.y, st.hot.z, dotAlpha );
+	SetColor( "cur_e", ringColor.x, ringColor.y, ringColor.z, dotAlpha * ( 0.4f + 0.6f * locked ) );
+	SetColor( "cur_g", st.owned.x, st.owned.y, st.owned.z, dotAlpha * ( hell ? 0.55f + 0.45f * locked : 0.25f + 0.35f * locked ) );
 }

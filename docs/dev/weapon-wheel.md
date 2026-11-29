@@ -11,9 +11,13 @@ styles, the same in everything but their look and sound:
   whose five tips and five inner corners are the points, burning in over the
   game.
 
-Both are stock GUIs (`guis/weaponwheel.gui`, `guis/weaponwheel_pentagram.gui`)
-drawn by the game over the view, so they are the same with `ui_retained 1` (the
-launch default) and `ui_retained 0`; neither has a retained document.
+Each style is a stock GUI (`guis/weaponwheel.gui`, `guis/weaponwheel_pentagram.gui`)
+that the game draws over the view, and a retained document
+(`guis/hud/weaponwheel.rui`, `guis/hud/weaponwheel_pentagram.rui`) that draws
+in its place with the retained interface on (`ui_retained 1`, the launch
+default) and a HUD layout other than Classic (`ui_hudLayout 1` or 2). The
+document is a vector version of the GUI, fed the same values; Classic, or
+`ui_retained 0`, draws the stock GUI.
 
 This note is the design record. What has been run and seen is in
 [doom3-rebase.md](doom3-rebase.md) under "Verified"; nothing here claims more.
@@ -122,15 +126,27 @@ the usercmd). Hold it to open the wheel, release it to take the lit point.
   `ClientPredictionThink`), so prediction agrees with the server. Attack stays
   held off after the wheel closes until the button is let go, so taking a
   weapon with attack never fires it.
-- **Mouse cursor.** The cursor is the change in the usercmd's view angles
-  while the view is held, at `g_weaponWheelSensitivity` canvas units per degree
-  (default 12: about eight degrees of mouse look cross the wheel), clamped to
-  100 units. Inside 30 units nothing is lit.
+- **Mouse cursor.** The cursor moves by the mouse's raw counts, the usercmd's
+  running `mx` and `my` read since the last frame, at `g_weaponWheelMouseSpeed`
+  canvas units per count (default 0.9: about 170 counts from the centre to the
+  rim, as openQ4's wheel). The view's sensitivity, inverted pitch, smoothing
+  and acceleration do not change it, and the view angles' share of the same
+  motion is ignored. A frame without mouse counts leaves the cursor alone
+  unless a controller is the input (below).
+- **Clipping.** The cursor's travel ends on the wheel's outer rim: the HUD
+  cells' outer edge (150 units) or the pentagram's circle (124). A push past
+  the rim holds it there and further motion slides it round the ring; none of
+  the overshoot is kept, so reversing the mouse starts back at once. Inside
+  27% of the rim (40 and 33 units) nothing is lit. Stepping with the mouse
+  wheel turns a cursor that is out on the ring to the new point at the same
+  reach, so the next motion does not light the old point again; one in the
+  dead zone stays there. This is openQ4's wheel's behaviour.
 - **Stick.** The engine publishes the look stick's raw deflection
   (`ui_radialStickX/Y`, `ui_radialStickActive`, before dead zone and inversion);
   the wheel uses its direction directly when the controller was the last
-  input. Otherwise it falls back to the stick-driven angle change at
-  `in_weaponWheelSensitivity`.
+  input; a full push reaches the rim. Otherwise it falls back to the
+  stick-driven angle change at `in_weaponWheelSensitivity` canvas units per
+  degree, bounded the same way.
 - The wheel will not open while dead, spectating, in a cinematic, with the PDA
   open, in a `no_Weapons` map or without a weapon entity. Number keys still
   work while it is open and close it.
@@ -245,7 +261,7 @@ Its layers, all retail Doom 3 by name except the wheel's own textures:
 | Demonic faces drifting in the veil, at 7% | `gui/faces1` and `gui/faces2`, as the Hell monitors (`guis/demonic/hellface.gui`) use them |
 | The Baphomet sigil, turning slowly behind the star, at 16% | `guis/assets/common/pentagramfx2`, the death screen's |
 | The circle (ten arcs) and the five strokes | the wheel's own arc and stroke textures |
-| Nodes, sparks, the cursor, the ember glow, the brand | the wheel's own disc, glow and ring textures |
+| Nodes, sparks, the cursor dot, the ember glow, the brand | the wheel's own disc, dot, glow and ring textures |
 | Open: Hell's horror choir and a whisper | `sound/ed/hell/choir_cluster_loop3_horror`; one of `sound/vo/hell/whisper_death`, `whisper_life`, `sound/xian/unsettling/1shot_clutter_02`, `_04` |
 | A new point lights / a weapon is taken | the death screen's `sound/ed/gui/ping` and `ping2` |
 
@@ -268,7 +284,17 @@ filled (10.5); the sigil is built and then lit (trait 8).
 - Weapons without a retail icon in the installed packs (Resurrection of Evil's
   grabber, double-barrel and artifact, whose icons are in the expansion's packs
   under names openD3 does not know yet, or a mod's) show their name instead.
-- The mouse's cursor is a small mote; with a stick there is none.
+- A cursor dot shows where the aim is, for the mouse and the stick alike. It
+  follows the mouse's cursor, or the stick itself, tilt included (a half push
+  puts it half way out); once the stick is let go it settles on the lit point
+  itself, three quarters of the way out.
+  It eases over a few frames (35 ms), sits at 45% inside the dead zone, where
+  letting go takes nothing, and gathers in while it lights a point: its ring
+  tightens by a fifth and brightens with the point's heat. The HUD wheel's is a
+  hard teal dot in a hairline ring with a faint glow; the pentagram's is a hot
+  ember in a burnt ring (the brand's) with a flickering glow. The game writes
+  its place (`cx`, `cy`), the ring's radius (`cur_r`) and the colours of core,
+  ring and glow (`cur_c`, `cur_e`, `cur_g`).
 - With `ui_retainedReducedMotion 1` cells and strokes appear whole, the sigil
   holds still and flicker holds its mean.
 
@@ -289,10 +315,11 @@ player holds it; only the button bit and the final pick cross the network.
 
 `tools/ui/build_doom3_weapon_wheel.py` writes both GUIs, their materials
 (`materials/weaponwheel_opend3.mtr`), their sound shaders
-(`sound/weaponwheel_opend3.sndshd`) and ten small textures of openD3's own
+(`sound/weaponwheel_opend3.sndshd`) and twelve small textures of openD3's own
 (`guis/assets/opend3/wheel/`): for the pentagram a soft stroke, a 36 degree arc
 of the circle and a ring; for the HUD wheel a cell and its hairline, scan lines,
-and the readout plate and its hairline; for both a soft disc and a wide glow.
+the readout plate and its hairline, and the cursor's hairline ring; for both a
+soft disc, the cursor's hard dot and a wide glow.
 `--check` reports output that differs from what it would write. Everything else
 is retail Doom 3, referenced by name from the installed packs and never copied.
 
@@ -302,13 +329,52 @@ GUIs read the same keys, each the ones it draws. GUI `rotate` turns a window
 counter-clockwise on screen (`idWindow::SetupTransforms`); the generator places
 each stroke and cell with that sign.
 
+Every write goes through `PublishFloat` or `PublishString`, which skip a value
+the GUI already holds (a float that moved less than 0.002). Most of the wheel's
+three hundred values hold still from frame to frame, and each write costs a
+dictionary update and, under the retained interface, a forward to the document
+and a fresh evaluation of what binds it. The cache is per style and is never
+cleared: both GUIs live for the player's lifetime.
+
+### The retained documents
+
+`tools/ui/doom3_weapon_wheel_rui.py`, called by the same generator, builds the
+two documents from the GUIs' geometry, in dp on the 960x720 dp canvas
+(1 unit = 1.5 dp). The route (`RemasteredRoutes` in `src/ui/RetainedHud.cpp`,
+under `OPEND3`) forwards each `gui::` key the document declares.
+
+- The HUD cells are vector paths: one chamfered sector, drawn as six layers
+  (plate, lit box, hairline, dry warning, hot hairline, white flash), each a
+  shared symbol turned into place. Instead of the GUI's mixed colours the
+  layers' opacities are composed from four values per point: `pN_a` (alpha),
+  `pN_h` (heat), `pN_w` (white flash) and `pN_k` (0 no weapon, 1 not found,
+  2 ready, 3 dry). Hairlines are three strokes, a core and two faint wider
+  passes, added for the glow.
+- The pentagram's circle (ten arcs, one shared symbol) and its five strokes are
+  vector paths; a stroke grows from its first tip by a bound scale on its
+  length, and its spark travels by a bound translation.
+- Icons, nodes, glows, brands, the sigil and the Hell faces are images tinted
+  by the colours the game publishes. Icons go by `pN_image`, because the route
+  turns a key ending in "icon" into a bare name.
+- Text is the shipped TrueType faces (`an`, `bank`).
+- There is no timeline: every animated value comes from the game.
+- The wheel is the 640x480 canvas centred on the view, moved by `wheel_x` as
+  the GUI's `Wheel` window is; the veil and the faces cover the view.
+- Both documents are on the level-load prefetch list (`WheelDocuments` in
+  `src/ui/UserInterfaceRetained.cpp`, under `OPEND3`), so they parse during
+  the load, not on the first opening.
+- A retained document cannot declare a state key called `name`, so the
+  readout's weapon name is published as `title`.
+- The documents' cells, pips and text sit where the GUIs put them; the vector
+  hairlines carry a glow the GUI's textures do not.
+
 ## Settings
 
 | CVar | Default | Effect |
 | --- | --- | --- |
 | `g_weaponWheelPentagram` | 0 | 1 draws Hell's pentagram instead of the HUD wheel |
 | `g_weaponWheelSlowMo` | 0.3 | single-player time scale while open; 1 turns the slow-down off |
-| `g_weaponWheelSensitivity` | 12 | mouse cursor speed, canvas units per degree of look |
+| `g_weaponWheelMouseSpeed` | 0.9 | mouse cursor speed, canvas units per mouse count |
 | `g_weaponWheelTap` | 9 | impulse a short tap sends; 9 is Doom 3's Q (soul cube), -1 none |
 | `g_weaponWheelDebug` | 0 | logs the points as resolved, opening and style, the focus used, lit points, picks, the weapon in hand and the world speed |
 | `in_weaponWheelSensitivity` | 4 | engine: controller cursor speed when the stick's direction is not published |
@@ -324,11 +390,14 @@ each stroke and cell with that sign.
 | Focus request, soft focus copy, drawing order | `idPlayerView::RenderPlayerView` and `SingleView` in both trees' `PlayerView.cpp` |
 | CVars | declared in `WeaponWheel.cpp` (both trees) |
 | GUIs, materials, sounds, textures | `tools/ui/build_doom3_weapon_wheel.py`, output under `content/baseod3/pak0/` |
+| Retained documents | `tools/ui/doom3_weapon_wheel_rui.py` (run by the generator above), output `guis/hud/weaponwheel*.rui` |
+| Retained route | `RemasteredRoutes` in `src/ui/RetainedHud.cpp` |
 | Default binds | `content/baseod3/pak0/opend3_defaults.cfg` |
 | Input (unchanged) | `src/framework/UsercmdGen.cpp`: `_weaponWheel`, the radial stick cvars, `ui_radialOwner` and `ui_radialCancel` |
 
-The retained interface's wheel routes (`src/ui/UserInterfaceRetained.cpp`,
-`src/ui/RetainedHud.cpp`) were written for Quake 4's game and stay inert.
+The retained interface's own radial-menu routes (`src/ui/UserInterfaceRetained.cpp`)
+were written for Quake 4's game and stay inert; the wheel's documents use the
+HUD route instead.
 
 `WeaponWheel.cpp` and `WeaponWheel.h` are byte-identical in the two trees;
 `_D3XP` marks the expansion's differences (a clip's rounds kept apart from the
@@ -353,5 +422,8 @@ Evil the soft focus copy goes over the scene after its full-screen effects
   a physical keyboard, mouse and controller have not been tried.
 - The HUD wheel, the lens focus and the soft focus have been seen in single
   player only; multiplayer was last run before them.
+- The retained documents have been seen in single player, Doom 3's tree, at
+  16:9, in the Remastered HUD layout. The sigil's turning direction in the
+  pentagram's document has not been compared with the GUI's.
 - The style is a console variable only: neither the stock options menu nor the
   retained Game Options page has a row for it.

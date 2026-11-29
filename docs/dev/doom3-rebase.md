@@ -721,6 +721,51 @@ release of Doom 3 (1.3.1 packs):
     screen, with the crosshair showing; with 0 the HUD wheel was centred.
     Both took their weapons. Not looked at: other screen shapes, where the
     clamp holds the wheel on screen.
+  - The retained documents (2026-11-29, one client, Vulkan, 1280x720,
+    `ui_retained 1`, `ui_hudLayout` 1): both wheel documents loaded inside the
+    level load ("parse prefetched", 14 ms and 9 ms) once the prefetch named
+    them; before, the first opening parsed the pentagram's on the spot in
+    839 ms and loaded its images then. With the HUD layout at 1 each wheel
+    drew from its document, to the right at the default offset: the HUD
+    style's ten vector cells, icons, ammunition, pips and readout plate with
+    the shotgun lit, and the pentagram's circle, strokes, nodes, sigil and
+    readout with the plasma gun lit; setting `ui_hudLayout 0` mid-hold
+    switched each to its stock GUI, and the captures match apart from the
+    vector strokes' glow. `ui_weaponWheelOffset 0` mid-hold re-centred the
+    pentagram's document. The first attempt was refused with "State ID is
+    reserved by the GUI source contract: name"; the readout's weapon name is
+    now `gui::title`. The pips' smaller size and the lit cell's dimmer box
+    were set after the run (and seen in the cursor dot's runs below). Not covered: the
+    sigil's turning direction, multiplayer, Resurrection of Evil's tree, the
+    Minimal layout (`ui_hudLayout 2`) and other screen shapes. The virtual
+    controller's left bumper did not reach the wheel in two of the runs; the
+    run that drew both styles bound the wheel to JOY1 to JOY6 in its script.
+  - The cursor dot (2026-11-29, two runs of one client, same settings, the
+    wheel bound to the bumpers in the script): in both styles and both
+    presentations (the retained documents and, with `ui_hudLayout 0`, the
+    stock GUIs) the dot showed dim at the centre on opening, ran to the rim
+    with the synthetic mouse (`in_presentationViewProbe`) and lit the machine
+    gun and the BFG, and sat half way out at a half push of the stick (the
+    soul cube lit). In the first run a released stick left the dot where the
+    stick last pointed, which looked like the neighbouring weapon; in the
+    second it settled on the lit point (the grenades) in both styles. The
+    smaller pips and dimmer lit cell set after the previous run were seen
+    here. Not covered: a physical mouse or stick, the mouse wheel's step
+    moving the dot, reduced motion.
+  - Mouse input and clipping as openQ4's wheel (2026-11-29, one client,
+    same settings, `sensitivity 20`): the cursor now reads the usercmd's raw
+    mouse counts. `in_presentationViewProbe` reached them only after it was
+    made to advance the running counts a real mouse advances (`MouseProbe` in
+    `UsercmdGen.cpp`, an `OPEND3` site). About 6,000 counts to the right held
+    the HUD wheel's dot on its cells' outer edge (225 px from the centre at
+    720p, 150 units) with the machine gun lit; 100 counts back brought it to
+    63 units at once (60 expected), so none of the overshoot was kept. The
+    pentagram did the same leftwards: the dot held on the circle (about 123
+    units) with the BFG lit, and came back to 43 units (34 expected; the
+    probe's timing is a frame either way). The raised view sensitivity made
+    no difference. Not covered: a physical mouse, vertical motion and
+    inverted pitch (the probe moves sideways only), the mouse wheel's step
+    keeping the cursor's reach.
 - Controller layouts (2026-11-29; the buttons are listed under "Controllers"
   in `docs/user/client-settings.md`). Classic is now `opend3_defaults.cfg`'s
   controller binds; Bumper Jumper and the one-handed left and right layouts

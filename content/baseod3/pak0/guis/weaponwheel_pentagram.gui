@@ -676,7 +676,7 @@ windowDef Desktop {
 		}
 		windowDef Name {
 			rect 210, 242, 220, 18
-			text "gui::name"
+			text "gui::title"
 			font "fonts/an"
 			textscale 0.24
 			textalign 1
@@ -701,10 +701,22 @@ windowDef Desktop {
 			forecolor "gui::name_r", "gui::name_g", "gui::name_b", "gui::name_a"
 			noevents 1
 		}
-		windowDef Cursor {
-			rect "gui::cx" - 11, "gui::cy" - 11, 22, 22
-			background "guis/opend3/wheel/disc"
-			matcolor 1, 0.75, 0.4, "gui::cur_a"
+		windowDef CursorGlow {
+			rect "gui::cx" - 15, "gui::cy" - 15, 30, 30
+			background "guis/opend3/wheel/glow"
+			matcolor "gui::cur_g_r", "gui::cur_g_g", "gui::cur_g_b", "gui::cur_g_a"
+			noevents 1
+		}
+		windowDef CursorRing {
+			rect "gui::cx" - "gui::cur_r", "gui::cy" - "gui::cur_r", "gui::cur_r" * 2, "gui::cur_r" * 2
+			background "guis/opend3/wheel/brand"
+			matcolor "gui::cur_e_r", "gui::cur_e_g", "gui::cur_e_b", "gui::cur_e_a"
+			noevents 1
+		}
+		windowDef CursorDot {
+			rect "gui::cx" - 2.75, "gui::cy" - 2.75, 5.5, 5.5
+			background "guis/opend3/wheel/dot"
+			matcolor "gui::cur_c_r", "gui::cur_c_g", "gui::cur_c_b", "gui::cur_c_a"
 			noevents 1
 		}
 	}

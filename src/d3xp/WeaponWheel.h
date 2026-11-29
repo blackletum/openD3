@@ -97,8 +97,13 @@ private:
 	int						holdStartMs;
 	int						shownMs;
 	short					lastAngles[ 2 ];
+	short					lastMouse[ 2 ];		// the usercmd's running mouse counts (mx, my) last read
 	idVec2					cursor;				// canvas units from the centre
 	bool					stickMode;			// the controller's stick points
+	idVec2					aim;				// the stick's own tilt, canvas units from the centre
+	bool					aimLive;			// the stick is past its threshold this frame
+	idVec2					dot;				// the cursor dot as drawn, eased towards the aim
+	int						dotMs;				// when the dot last moved, or 0 to place it at once
 	bool					attackWasDown;
 	int						lit;				// lit point, or -1
 	int						steppedSlot;		// slot the step put on the lit point, or -1
@@ -114,6 +119,8 @@ private:
 	int						litStartMs[ WEAPONWHEEL_POINTS ];	// when each point last lit
 	float					softFocus;
 	float					wheelOffset;		// canvas units right of the centre
+	idHashTable<float>		publishedFloats[ 2 ];	// per style: the value each key last got
+	idHashTable<idStr>		publishedStrings[ 2 ];
 	bool					loggedFocus;
 
 	void					Resolve( void );
@@ -131,10 +138,17 @@ private:
 	int						PickForPoint( int point ) const;
 	int						ShownSlotForPoint( int point ) const;
 	int						PointForDirection( float x, float y ) const;
+	float					CursorRim( void ) const;
+	float					CursorDeadZone( void ) const;
+	void					BoundCursor( void );
 
 	void					ApplyTimeScale( float scale );
 	void					UpdateGui( int nowMs );
 	void					SetColor( const char *key, float r, float g, float b, float a );
+	// state writes that skip a value the GUI already holds (each write is also
+	// forwarded to the retained document that draws the wheel, when one does)
+	void					PublishFloat( const char *key, float value );
+	void					PublishString( const char *key, const char *value );
 };
 
 #endif /* !__GAME_WEAPONWHEEL_H__ */

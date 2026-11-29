@@ -1360,6 +1360,7 @@ idPlayer::idPlayer() {
 	
 	oldMouseX				= 0;
 	oldMouseY				= 0;
+	guiStickCursor.Zero();
 
 	pdaAudio				= "";
 	pdaVideo				= "";
@@ -8093,6 +8094,52 @@ void idPlayer::RouteGuiMouse( idUserInterface *gui ) {
 		oldMouseX = usercmd.mx;
 		oldMouseY = usercmd.my;
 	}
+
+	RouteGuiStick( gui );
+}
+
+// openD3: how fast a controller's look stick moves the PDA's cursor
+static idCVar g_pdaStickSpeed( "g_pdaStickSpeed", "720", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
+	"how fast a controller's look stick moves the PDA's cursor, in screen units (640 across) per second at full deflection; 0 leaves it to the mouse", 0.0f, 4000.0f );
+
+/*
+=================
+idPlayer::RouteGuiStick
+
+openD3: Doom 3 moved a full-screen GUI's cursor (the PDA's) from the mouse
+alone, so a controller could open the PDA but not use it. The look stick moves
+it too, while a controller is the input in use. The engine publishes the
+stick's direction for the weapon wheel (ui_radialStickX/Y, before any dead
+zone). Past a fifth of its travel the cursor speeds up with the square of the
+deflection, so a small push places it finely; what a frame moves short of a
+whole unit is kept for the next. Only the local player's PDA listens, and only
+while it is open, so turning during play never moves the cursor.
+=================
+*/
+void idPlayer::RouteGuiStick( idUserInterface *gui ) {
+	static const float STICK_DEAD_ZONE = 0.2f;
+	const float speed = g_pdaStickSpeed.GetFloat();
+	const float x = cvarSystem->GetCVarFloat( "ui_radialStickX" );
+	const float y = cvarSystem->GetCVarFloat( "ui_radialStickY" );
+	const float length = idMath::Sqrt( x * x + y * y );
+	if ( entityNumber != gameLocal.localClientNum || speed <= 0.0f || length <= STICK_DEAD_ZONE ||
+			!cvarSystem->GetCVarBool( "ui_radialStickActive" ) ) {
+		guiStickCursor.Zero();
+		return;
+	}
+	const float push = idMath::ClampFloat( 0.0f, 1.0f, ( length - STICK_DEAD_ZONE ) / ( 1.0f - STICK_DEAD_ZONE ) );
+	const float step = speed * push * push * USERCMD_ONE_OVER_HZ / length;
+	guiStickCursor.x += x * step;
+	guiStickCursor.y += y * step;
+	const int dx = static_cast<int>( guiStickCursor.x );
+	const int dy = static_cast<int>( guiStickCursor.y );
+	if ( dx == 0 && dy == 0 ) {
+		return;
+	}
+	guiStickCursor.x -= dx;
+	guiStickCursor.y -= dy;
+	sysEvent_t ev = sys->GenerateMouseMoveEvent( dx, dy );
+	gui->HandleEvent( &ev, gameLocal.time );
 }
 
 /*

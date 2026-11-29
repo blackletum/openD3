@@ -3,8 +3,9 @@
 The weapon wheel is a sigil drawn over the game while its button is held: an
 inverted pentagram whose ten points hold the arsenal. It works in Doom 3 and
 Resurrection of Evil, with a mouse or a controller, in single player and in
-multiplayer, and it needs no retained interface: it is a stock GUI
-(`guis/weaponwheel.gui`) drawn by the game after the HUD.
+multiplayer, and it needs no retained document: it is a stock GUI
+(`guis/weaponwheel.gui`) drawn by the game over the view, so it is the same
+with `ui_retained 1` (the launch default) and `ui_retained 0`.
 
 This note is the design record. What has been run and seen is in
 [doom3-rebase.md](doom3-rebase.md) under "Verified"; nothing here claims more.

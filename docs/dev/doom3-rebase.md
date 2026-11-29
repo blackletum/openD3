@@ -652,7 +652,7 @@ release of Doom 3 (1.3.1 packs):
     a file starts with Doom 3's magic, `DOOM 3 RDEMO`, which `DemoFile.cpp`
     now accepts with Doom 3's compression schemes 0 to 3.
 - The weapon wheel ([weapon-wheel.md](weapon-wheel.md)), 2026-11-29, on the
-  staged build of its branch, Vulkan, a 1280x720 window, `ui_retained 0`,
+  staged build of its branch, Vulkan, a 1280x720 window, `ui_retained 0`
   `s_noSound 1`, `g_weaponWheelDebug 1`; input from a virtual controller
   (`virtualController`, LB held for the wheel) and the engine's synthetic
   mouse (`in_presentationViewProbe`):
@@ -665,7 +665,9 @@ release of Doom 3 (1.3.1 packs):
     counts of mouse motion through the ordinary mouse path lit the machine gun
     and took it, and `getviewpos` read yaw 90.0 before, during and after: the
     view held still. A 60 ms tap took the soul cube (impulse 9). The world ran
-    at 0.30 while the wheel was open and at 1.00 after each close.
+    at 0.30 while the wheel was open and at 1.00 after each close. The same
+    run on the build merged with `448562047`, with `ui_retained 1` (now the
+    launch default), gave the same log and the same picture.
   - Multiplayer, a listen server on `game/mp/d3dm1` (deathmatch, loopback) and
     one client: the server's own player took the rocket launcher; the client
     took its fists, which went to the server as `EVENT_WEAPONWHEEL` and came

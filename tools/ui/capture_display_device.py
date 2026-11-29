@@ -158,10 +158,10 @@ def capture(args):
     if output.exists():
         raise ValueError('Use a new output directory to preserve evidence')
     executable = runtime / ('openD3-client_x64.exe' if os.name == 'nt' else 'openD3-client_x64')
-    if not executable.is_file() or not (args.assets / 'q4base').is_dir():
-        raise ValueError('Staged client and installed q4base assets are required')
+    if not executable.is_file() or not (args.assets / 'base').is_dir():
+        raise ValueError('Staged client and installed Doom 3 base assets are required')
     configurations = json.loads((ROOT / '.vscode/launch.json').read_text(encoding='utf-8-sig'))['configurations']
-    prefix = '(SP) airdefense1 ' if args.mode == 'sp' else '(MP) q4dm1 '
+    prefix = '(SP) mars_city1 ' if args.mode == 'sp' else '(MP) d3dm1 '
     profile = next(row for row in configurations if row['name'].startswith(prefix) and row['name'].endswith('GL'))
     game = output / 'save/baseod3'
     game.mkdir(parents=True)

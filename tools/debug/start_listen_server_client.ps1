@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Map = "game/dmroadhouse",
+    [string]$Map = "game/mp/d3dm1",
 
     [int]$Port = 28110,
 
@@ -102,7 +102,7 @@ if (-not (Test-Path -LiteralPath $installDir)) {
 }
 
 if (-not [string]::IsNullOrWhiteSpace($BasePath) -and -not (Test-Path -LiteralPath (Join-Path $BasePath "base"))) {
-    throw "Prey base path must contain base/: $BasePath"
+    throw "Doom 3 base path must contain base/: $BasePath"
 }
 
 if (-not (Test-Path -LiteralPath $SaveRoot)) {

@@ -36,7 +36,7 @@ if (-not (Test-Path -LiteralPath $exePath)) {
 }
 
 if (-not [string]::IsNullOrWhiteSpace($BasePath) -and -not (Test-Path -LiteralPath (Join-Path $BasePath "base"))) {
-    throw "Prey base path must contain base/: $BasePath"
+    throw "Doom 3 base path must contain base/: $BasePath"
 }
 
 $renderDocCandidates = @(
@@ -61,9 +61,9 @@ if (-not $renderDocCmd) {
 
 if ([string]::IsNullOrWhiteSpace($Map)) {
     if ($Mode -eq "SP") {
-        $Map = "game/roadhouse"
+        $Map = "game/mars_city1"
     } else {
-        $Map = "game/dmroadhouse"
+        $Map = "game/mp/d3dm1"
     }
 }
 

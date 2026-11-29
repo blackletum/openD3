@@ -1493,7 +1493,7 @@ def generate_release_docs_site(
     # available offline. These are authored records/fixtures, not extracted art.
     for relative in (
         "LICENSES/RmlUi.txt", "LICENSES/JsonCpp.txt", "LICENSES/libtess2.txt", "LICENSES/zlib-ng.txt",
-        "LICENSES/openxr-sdk.txt", "subprojects/openxr.wrap",
+        "LICENSES/openxr-sdk.txt", "LICENSES/MD4.txt", "LICENSES/glslang.txt", "subprojects/openxr.wrap",
         "docs/dev/ui/migration-manifest.json",
         "docs/dev/ui/product-requirements.json",
         "docs/dev/ui/inventory-sources.json",

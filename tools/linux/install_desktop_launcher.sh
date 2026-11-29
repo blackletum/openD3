@@ -21,7 +21,7 @@ Options:
   --desktop-dir PATH    Desktop directory. Defaults to xdg-user-dir DESKTOP.
   --name FILENAME       Launcher filename. Defaults to openD3.desktop.
   --client PATH         Client binary. Defaults to openD3-client_<host arch>.
-  --basepath PATH       Prey (2006) install root containing base/.
+  --basepath PATH       Doom 3 install root containing base/.
   --no-basepath         Do not write fs_basepath into the launcher.
   -h, --help            Show this help.
 EOF
@@ -214,7 +214,7 @@ fi
 if [[ -n "${basepath}" ]]; then
     basepath="$(canonicalize_existing_dir "${basepath}")"
     if [[ ! -d "${basepath}/base" ]]; then
-        echo "Prey basepath does not contain base/: ${basepath}" >&2
+        echo "Doom 3 basepath does not contain base/: ${basepath}" >&2
         exit 1
     fi
 fi
@@ -231,13 +231,13 @@ fi
     printf '%s\n' 'Type=Application'
     printf '%s\n' 'Name=openD3'
     printf '%s\n' 'GenericName=First-person shooter'
-    printf '%s\n' 'Comment=Modern open-source engine and game-code replacement for Prey (2006)'
+    printf '%s\n' 'Comment=Doom 3 and Resurrection of Evil on the openQ4 engine, open source end to end'
     printf 'Exec=%s\n' "${exec_line}"
     printf 'Path=%s\n' "${install_root}"
     printf 'Icon=%s\n' "${icon_path}"
     printf '%s\n' 'Terminal=false'
     printf '%s\n' 'Categories=Game;ActionGame;Shooter;'
-    printf '%s\n' 'Keywords=prey;idtech;fps;multiplayer;'
+    printf '%s\n' 'Keywords=doom;doom3;idtech;fps;multiplayer;'
     printf '%s\n' 'StartupNotify=true'
 } > "${launcher_path}"
 

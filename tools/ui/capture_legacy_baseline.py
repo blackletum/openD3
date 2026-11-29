@@ -499,11 +499,11 @@ def capture(args: argparse.Namespace) -> int:
     if not executable.is_file():
         raise ValueError(f'missing staged client: {executable}')
     configs = json.loads((ROOT / '.vscode/launch.json').read_text(encoding='utf-8-sig'))['configurations']
-    prefix = '(SP) airdefense1 ' if args.mode == 'sp' else '(MP) q4dm1 '
+    prefix = '(SP) mars_city1 ' if args.mode == 'sp' else '(MP) d3dm1 '
     profile = next(c for c in configs if c['name'].startswith(prefix) and c['name'].endswith('GL'))
     savepath = output / 'save'
     stock_only = getattr(args, 'stock_assets_only', False)
-    game_dir = 'q4base' if stock_only else 'baseod3'
+    game_dir = 'base' if stock_only else 'baseod3'
     if stock_only and args.retained_document:
         raise ValueError('original-asset-only capture cannot load a retained document fixture')
     game = savepath / game_dir
@@ -751,10 +751,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('sp', 'mp'), required=True)
     parser.add_argument('--renderer', choices=('gl', 'vulkan'), required=True)
-    parser.add_argument('--assets', type=Path, required=True, help='Installation root containing q4base.')
+    parser.add_argument('--assets', type=Path, required=True, help='Doom 3 installation root containing base.')
     parser.add_argument('--runtime', type=Path, default=ROOT / '.install')
     parser.add_argument('--stock-interface', action='store_true', help='Pin the legacy interface for an original-asset-only runtime comparison.')
-    parser.add_argument('--stock-assets-only', action='store_true', help='Use the supported q4base search path and stock interface, with the supplied openD3 binaries; excludes baseod3 content packs.')
+    parser.add_argument('--stock-assets-only', action='store_true', help='Use the stock base search path and stock interface, with the supplied openD3 binaries; excludes baseod3 content packs.')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--width', type=int, default=1280)
     parser.add_argument('--height', type=int, default=720)

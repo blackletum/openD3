@@ -161,7 +161,7 @@ def common_errors(log: str, mode: str, renderer: str, marker: str,
     errors = []
     if sum(line.strip() == marker for line in log.splitlines()) != 1:
         errors.append("missing or repeated capture marker")
-    map_name = "game/airdefense1" if mode == "sp" else "mp/q4dm1"
+    map_name = "game/mars_city1" if mode == "sp" else "mp/d3dm1"
     if map_name not in log:
         errors.append("gameplay map identity missing")
     active = re.findall(r"Renderer API: requested=\S+ active=(\S+)", log)
@@ -375,7 +375,7 @@ def capture(args: argparse.Namespace) -> int:
     if output.exists():
         raise ValueError("use a new output directory; previous evidence is immutable")
     profiles = json.loads((ROOT / ".vscode/launch.json").read_text(encoding="utf-8-sig"))["configurations"]
-    prefix = "(SP) airdefense1 " if args.mode == "sp" else "(MP) q4dm1 "
+    prefix = "(SP) mars_city1 " if args.mode == "sp" else "(MP) d3dm1 "
     profile = next(item for item in profiles if item["name"].startswith(prefix) and item["name"].endswith("GL"))
     save = output / "save"
     game = save / "baseod3"

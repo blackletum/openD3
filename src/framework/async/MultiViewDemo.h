@@ -159,7 +159,7 @@ private:
 		unsigned short		protocolMinor;
 							// Format 1.0/1.1 stored GAME_API_VERSION here. Format 1.2 and newer
 							// stores the independently versioned MVD game schema as major:minor.
-							// TODO(OPEND3-GATED-D9): use Prey's GAME_API_VERSION=7 schema
+							// TODO(OPEND3-GATED-D9): use Doom 3's GAME_API_VERSION=8 schema
 							// when MVD support is deliberately reintroduced.
 		unsigned int		gameSchemaVersion;
 		unsigned int		usercmdHz;

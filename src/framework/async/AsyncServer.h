@@ -31,7 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "VoiceTransport.h"
 
 // OPEND3-GATED(D9): upstream bot slots depend on game API callbacks that are
-// not part of Prey's v7 contract. Keep the implementation available for a
+// not part of Doom 3's v8 contract. Keep the implementation available for a
 // future, explicitly versioned reintroduction, but compile it out by default.
 #ifndef OPEND3_ENABLE_BOTS
 #define OPEND3_ENABLE_BOTS 0
@@ -266,7 +266,7 @@ public:
 	void				PrintLocalServerInfo( void );
 
 #if OPEND3_ENABLE_BOTS
-// OPEND3-GATED(D9): engine-only bot entry points; not exported to game API v7.
+// OPEND3-GATED(D9): engine-only bot entry points; not exported to game API v8.
 	int					AllocOpenClientSlotForAI(const char* botName, int maxPlayersOnServer);
 	int 				ServerSetBotUserCommand(int clientNum, int frameNum, const usercmd_t& cmd);
 #endif

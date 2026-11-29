@@ -720,7 +720,7 @@ void rvParticle::EvaluatePosition(const rvBSE* effect, rvParticleTemplate* pt, i
 
 bool rvParticle::RunPhysics(rvBSE* effect, rvSegmentTemplate* st, float time) {
 #if defined(OPEND3)
-	// OPEND3-GATED(D3): collision/effect callbacks are absent from Prey's v7 ABI.
+	// OPEND3-GATED(D3): collision/effect callbacks are absent from Doom 3's v8 ABI.
 	return false;
 #else
 	if (!effect || !st || !bse_physics.GetBool() || session->readDemo) {

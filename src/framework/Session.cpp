@@ -9864,7 +9864,7 @@ bool idSessionLocal::SaveGame( const char *saveName, saveType_t saveType ) {
 			soundSystem->SetMute( insideExecuteMapChange );
 			if ( com_saveGameProfile.GetInteger() >= 3 ) profile.Mark( "commit-sound" );
 
-			// Prey's v7 idGame has no save-completion notification.
+			// Doom 3's v8 idGame has no save-completion notification.
 			if ( com_saveGameProfile.GetInteger() >= 3 ) profile.Mark( "commit-ui" );
 			common->Printf( "Saved '%s'\n", saveSlotName.c_str() );
 			if ( saveType != ST_AUTO && saveType != ST_CHECKPOINT ) {
@@ -11547,7 +11547,7 @@ void idSessionLocal::RunGameTic() {
 	}
 
 	syncNextGameFrame = ret.syncNextGameFrame;
-	// The retail Prey v7 interface reports cinematic-skip synchronization via
+	// Doom 3's v8 interface reports cinematic-skip synchronization via
 	// gameReturn_t but has no v40 InCinematic query. Keep the pacing path driven
 	// by syncNextGameFrame and avoid manufacturing state across the DLL boundary.
 	cinematicStateValid = false;

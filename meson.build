@@ -4160,6 +4160,15 @@ install_data(
   rename: 'openD3.icns',
 )
 
+# The start-up splash the SDL system console shows (posix_syscon.cpp); Windows
+# carries the same bitmap as a resource (opend3_version.rc).
+if host_system != 'windows'
+  install_data(
+    'assets/splash/doom3_splash.bmp',
+    install_dir: install_root_dir / 'assets' / 'splash',
+  )
+endif
+
 if host_system == 'darwin'
   install_data(
     'tools/macos/collect_macos_support_info.sh',

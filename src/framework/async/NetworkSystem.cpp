@@ -83,7 +83,7 @@ void idNetworkSystem::ServerSendReliableMessageExcluding( int clientNum, const i
 
 #if OPEND3_ENABLE_MVD
 // OPEND3-GATED(D9): MVD-only reliable-message routing is not part of the
-// Prey v7 idNetworkSystem interface.
+// Doom 3 v8 idNetworkSystem interface.
 /*
 ==================
 idNetworkSystem::ServerSendReliableMessageNoDemo
@@ -381,7 +381,7 @@ float idNetworkSystem::ClientGetIncomingPacketLoss( void ) {
 }
 
 #if OPEND3_ENABLE_BOTS
-// OPEND3-GATED(D9): bot allocation is outside the Prey v7 game contract.
+// OPEND3-GATED(D9): bot allocation is outside Doom 3's v8 game contract.
 /*
 ==================
 idNetworkSystem::AllocateClientSlotForBot

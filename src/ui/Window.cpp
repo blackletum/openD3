@@ -1447,10 +1447,10 @@ void idWindow::Draw( int time, float x, float y ) {
 	if ( text.Length() == 0 ) {
 		return;
 	}
+	// Text is drawn in foreColor, as Doom 3 and upstream draw it. Doom 3's GUIs
+	// brighten hovered text themselves (onMouseEnter fades forecolor); taking
+	// hoverColor here, an openPREY rule, jumped them to white at once.
 	idVec4 drawTextColor = foreColor;
-	if ( parent != NULL && parent->overChild == this && !noEvents ) {
-		drawTextColor = hoverColor;
-	}
 	if ( DrawRetailTextEffect( drawTextColor ) ) {
 		return;
 	}

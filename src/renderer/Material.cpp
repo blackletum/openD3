@@ -4197,9 +4197,22 @@ void idMaterial::ParseMaterial( idLexer &src ) {
 			newSrc.FreeSource();
 			continue;
 		}
-		// Retail Prey's built-in material macros, matched case-insensitively and
-		// with the exact state PREY.exe applies for each one.
-		else if ( !token.Icmp( "DECAL_MACRO" ) || !token.Icmp( "DECAL_ALPHATEST_MACRO" ) ||
+		// Doom 3's DECAL_MACRO, as Doom 3 defines it: polygonOffset, discrete,
+		// sort decal, noShadows. 113 of retail Doom 3's 242 macro decals are lit;
+		// Prey's version below forced them translucent, which takes them out of
+		// the depth fill and draws their light without stencil shadows.
+		else if ( !token.Icmp( "DECAL_MACRO" ) ) {
+			SetMaterialFlag( MF_POLYGONOFFSET );
+			polygonOffset = 1;
+			surfaceFlags |= SURF_DISCRETE;
+			contentFlags &= ~CONTENTS_SOLID;
+			sort = SS_DECAL;
+			SetMaterialFlag( MF_NOSHADOWS | MF_NOSHADOWS_EXPLICIT );
+			continue;
+		}
+		// Prey's other built-in material macros, kept for content that uses
+		// them, matched case-insensitively with the state PREY.exe applies.
+		else if ( !token.Icmp( "DECAL_ALPHATEST_MACRO" ) ||
 				!token.Icmp( "SCORCH_MACRO" ) || !token.Icmp( "OVERLAY_MACRO" ) ) {
 			// the alpha-tested decal is the only one without a polygon offset
 			if ( token.Icmp( "DECAL_ALPHATEST_MACRO" ) ) {

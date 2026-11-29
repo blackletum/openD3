@@ -164,7 +164,7 @@ class idNetworkSystem {
 public:
 	virtual					~idNetworkSystem( void ) {}
 
-	// Keep this virtual prefix byte-for-byte compatible with Prey's v7 game API.
+	// Keep this virtual prefix byte-for-byte compatible with Doom 3's v8 game API.
 	virtual void			ServerSendReliableMessage( int clientNum, const idBitMsg &msg );
 	virtual void			ServerSendReliableMessageExcluding( int clientNum, const idBitMsg &msg );
 	virtual int				ServerGetClientPing( int clientNum );
@@ -193,14 +193,14 @@ public:
 	void					AddLoadingIcon( const char *icon );
 
 #if OPEND3_ENABLE_MVD
-	// OPEND3-GATED(D9): upstream MVD routing is outside game API v7.
+	// OPEND3-GATED(D9): upstream MVD routing is outside game API v8.
 	void					ServerSendReliableMessageNoDemo( int clientNum, const idBitMsg &msg );
 	void					ServerSendReliableMessageExcludingNoDemo( int clientNum, const idBitMsg &msg );
 	void					ServerRecordInstanceReliableMessage( int instance, int excludeClient, const idBitMsg &msg );
 #endif
 
 #if OPEND3_ENABLE_BOTS
-	// OPEND3-GATED(D9): upstream bot entry points are outside game API v7.
+	// OPEND3-GATED(D9): upstream bot entry points are outside game API v8.
 	int					AllocateClientSlotForBot( const char *botName, int maxPlayersOnServer );
 	int					ServerSetBotUserCommand( int clientNum, int frameNum, const usercmd_t &cmd );
 	int					ServerSetBotUserName( int clientNum, const char *playerName );
@@ -237,7 +237,7 @@ public:
 	void			ClientSetServerInfo(const idDict& serverSI) { }
 
 #if OPEND3_ENABLE_REPEATER
-	// OPEND3-GATED(D9): repeater support is not exposed through game API v7.
+	// OPEND3-GATED(D9): repeater support is not exposed through game API v8.
 	void			RepeaterSetInfo(const idDict& info) { }
 	const char* GetViewerGUID(int clientNum) { return 0; }
 	int				RepeaterGetClientNum(int clientId) { return -1; }
@@ -246,7 +246,7 @@ public:
 	int				ServerGetClientNum(int clientId) { return 0; }
 	int				ServerGetServerTime(void) { return 0; }
 
-	// Upstream appends these to its game-module ABI. Prey's v7 game never calls
+	// Upstream appends these to its game-module ABI. Doom 3's v8 game never calls
 	// them, so they stay non-virtual engine helpers like the block above.
 	// Server-owned multi-view demo lifecycle.
 	bool			ServerStartMVDRecording( const char *name );

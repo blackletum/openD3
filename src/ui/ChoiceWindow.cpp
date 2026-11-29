@@ -451,6 +451,12 @@ void idChoiceWindow::Draw(int time, float x, float y) {
 	UpdateChoicesAndVals();
 	UpdateChoice();
 
+	// Doom 3 (and upstream) draw every choice value left-aligned: retail GUIs
+	// set textalign on 50 of their 67 choiceDefs from when it had no effect.
+	// The FIXME is id's: "It'd be really cool if textAlign worked, but a lot of
+	// the guis have it set wrong because it used to not work".
+	textAlign = 0;
+
 	if ( hover && !noEvents && Contains(gui->CursorX(), gui->CursorY()) ) {
 		color = hoverColor;
 	} else {

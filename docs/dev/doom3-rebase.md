@@ -696,6 +696,17 @@ release of Doom 3 (1.3.1 packs):
     cancel; the mouse wheel's step; reduced motion; OpenGL; screen shapes
     other than 16:9; the sounds (not heard; their samples are in the retail
     packs); Resurrection of Evil with its own content.
+  - The second round (2026-11-29, same settings, `ui_retained 1`, one client):
+    the HUD-style wheel, now the default, built its ten cells from white
+    flashes clockwise and lit the plasma gun's; with `g_weaponWheelPentagram
+    1` the next opening drew the smaller, lighter pentagram; both took their
+    weapon. Each opening logged "depth of field", and the captures show the
+    corridor well out of focus behind the wheel with the view weapon sharp
+    (the lens request; the engine's wheel mode had barely blurred it). With
+    `r_depthOfField 0` both logged "soft focus" and the captures show the
+    view softened by the nine-tap copy, the weapon included; the first try,
+    one tap of a 128x64 copy, looked blocky. The crosshair was hidden while a
+    wheel showed. Not run again: multiplayer, Resurrection of Evil's tree.
 
 That is all that has been run. In particular, nothing here is evidence for:
 playing past the first cinematic, combat, AI, the PDA beyond its first page,

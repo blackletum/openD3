@@ -1,48 +1,46 @@
 # The Weapon Wheel
 
-The weapon wheel is a sigil drawn over the game while its button is held: an
-inverted pentagram whose ten points hold the arsenal. It works in Doom 3 and
-Resurrection of Evil, with a mouse or a controller, in single player and in
-multiplayer, and it needs no retained document: it is a stock GUI
-(`guis/weaponwheel.gui`) drawn by the game over the view, so it is the same
-with `ui_retained 1` (the launch default) and `ui_retained 0`.
+The weapon wheel holds the arsenal on ten points round the screen's centre
+while its button is held. It works in Doom 3 and Resurrection of Evil, with a
+mouse or a controller, in single player and in multiplayer. It comes in two
+styles, the same in everything but their look and sound:
+
+- **The HUD wheel** (the default): a ring of ten chamfered teal cells traced by
+  glowing hairlines, in the palette, type and motion of Doom 3's HUD.
+- **Hell's pentagram** (`g_weaponWheelPentagram 1`): an inverted pentagram
+  whose five tips and five inner corners are the points, burning in over the
+  game.
+
+Both are stock GUIs (`guis/weaponwheel.gui`, `guis/weaponwheel_pentagram.gui`)
+drawn by the game over the view, so they are the same with `ui_retained 1` (the
+launch default) and `ui_retained 0`; neither has a retained document.
 
 This note is the design record. What has been run and seen is in
 [doom3-rebase.md](doom3-rebase.md) under "Verified"; nothing here claims more.
 
-## Why a pentagram
+## Ten points
 
-A pentagram has five outer points and five inner ones, where its lines cross.
-Seen from the centre the ten points fall at even steps of 36 degrees,
-alternating between the inner pentagon and the tips, so a pick by direction
-alone is a clean ten-way wheel: the radius never matters, and every point
-has the same 36 degree target. Ten is also how many weapon keys Doom 3 has
-(1 to 9, 0 and Q) once fists and chainsaw share a point, as they share key 1
-in classic Doom.
+Seen from the centre the points fall at even steps of 36 degrees, so a pick by
+direction alone is a clean ten-way wheel: the radius never matters and every
+point has the same target. Ten is also how many weapon keys Doom 3 has (1 to 9,
+0 and Q) once fists and chainsaw share a point, as they share key 1 in classic
+Doom.
 
-Alternatives weighed:
+The pentagram came first: its five tips and the five corners of its inner
+pentagon fall exactly at those steps, alternating, and Doom 3 already draws
+that star for Hell (the inverted star of `guis/assets/common/pentagramfx2`
+turns behind the death screen and the `hellface` monitors). A plain ring of
+twelve would have fitted Doom 3's twelve weapon slots but with smaller targets;
+a five-point star with a second ring would have made the stick, which springs
+back to the centre, pick by radius. The HUD wheel keeps the ten directions and
+puts them on a ring, every cell the same.
 
-- *A plain ring of twelve.* Fits Doom 3's twelve weapon slots exactly but has
-  no shape of its own; 30 degree targets are smaller; it is the generic
-  overlay the brief warns against.
-- *A star of five with a second ring.* Five big targets and five small ones at
-  a second radius: picking by radius is slow on a mouse and impossible on a
-  stick, which springs back to the centre.
-- *Ten points of a pentagram (chosen).* Equal targets, Doom 3's own number of
-  keys, and an image that Doom 3 already uses for Hell: the inverted star of
-  `guis/assets/common/pentagramfx2` turns behind the death screen and the
-  `hellface` monitors.
+Points are numbered clockwise from the top. In the pentagram even points are
+corners of the inner pentagon and odd points the tips; the star is inverted,
+two horns up and one point down, as Doom 3's Hell art draws it. The order is
+the number row, so point *n* is key *n + 1* and the last is Q:
 
-The star is inverted, two horns up and one point down, as Doom 3's own Hell
-art draws it.
-
-## The ten points
-
-Points are numbered clockwise from the top, 36 degrees apart. Even points are
-corners of the inner pentagon, odd points are the star's tips. The order is the
-number row, so point *n* is key *n + 1* and the last is Q:
-
-| Point | Where | Doom 3 | Resurrection of Evil | Retail key |
+| Point | Pentagram | Doom 3 | Resurrection of Evil | Retail key |
 | --- | --- | --- | --- | --- |
 | 0 | top, inner | chainsaw / fists | grabber / fists (and the chainsaw, if a map gives it) | 1 and 0 |
 | 1 | right horn | pistol | pistol | 2 |
@@ -106,8 +104,8 @@ the usercmd). Hold it to open the wheel, release it to take the lit point.
 
 | | Keyboard and mouse | Controller |
 | --- | --- | --- |
-| Open | hold Q (openD3's default since the openQ4 import, `opend3_defaults.cfg`) | hold LB (`JOY1`, same file; openD3 ships no other controller bindings yet) |
-| Choose | move the mouse: a cursor moves inside the sigil; the point in its direction lights once it leaves the centre | point the look stick: the point in its direction lights at 35% deflection; letting go keeps it lit |
+| Open | hold Q (openD3's default since the openQ4 import, `opend3_defaults.cfg`) | hold LB (`JOY1`, same file) |
+| Choose | move the mouse: a cursor moves inside the ring; the point in its direction lights once it leaves the centre | point the look stick: the point in its direction lights at 35% deflection; letting go keeps it lit |
 | Take | release the button, or press attack | release the button, or press attack |
 | Cancel | bring the cursor back to the centre and release, or Escape | B (the engine's radial Back, `ui_radialCancel`) |
 | Step | mouse wheel (next/previous weapon) walks the lit point round the owned weapons, pairs one at a time | the next/previous weapon buttons do the same |
@@ -115,7 +113,7 @@ the usercmd). Hold it to open the wheel, release it to take the lit point.
 - **Tap.** A press shorter than 200 ms that lights nothing does what the key
   did in retail Doom 3: Q was the soul cube (`_impulse9`). The impulse is
   `g_weaponWheelTap` (default 9; -1 for none), so Q keeps its old meaning and
-  gains the wheel. The sigil draws only after 120 ms of holding, or at once if
+  gains the wheel. The wheel draws only after 120 ms of holding, or at once if
   the cursor moves, so a tap shows nothing.
 - **The view and the gun are frozen** while the wheel is held: look input moves
   the cursor, not the view, and attack does not fire. Movement goes on. Both
@@ -126,8 +124,8 @@ the usercmd). Hold it to open the wheel, release it to take the lit point.
   weapon with attack never fires it.
 - **Mouse cursor.** The cursor is the change in the usercmd's view angles
   while the view is held, at `g_weaponWheelSensitivity` canvas units per degree
-  (default 12: about eight degrees of mouse look cross the sigil), clamped to
-  the sigil. Inside 30% of the radius nothing is lit.
+  (default 12: about eight degrees of mouse look cross the wheel), clamped to
+  100 units. Inside 30 units nothing is lit.
 - **Stick.** The engine publishes the look stick's raw deflection
   (`ui_radialStickX/Y`, `ui_radialStickActive`, before dead zone and inversion);
   the wheel uses its direction directly when the controller was the last
@@ -142,134 +140,192 @@ the usercmd). Hold it to open the wheel, release it to take the lit point.
   (`g_xp_bind_run_once`, for the expansion's own bindings), and its `unbindall`
   took openD3's defaults with it; `src/d3xp/Game_local.cpp` now runs
   `opend3_defaults.cfg` after it, as the engine does at start-up.
+- `g_weaponWheelPentagram` is read each time the wheel opens from closed.
 
-## What it shows
+## The scene behind the wheel
 
-- **Owned weapons** burn: their retail line-art icon (`guis/assets/hud/icons/*w`)
-  tinted fire orange, with their ammunition (clip and reserve together, as
-  one number) beneath.
-- **Unowned weapons** are chalk: the same icon as a faint bone-white outline,
-  no number. A point this game has no weapon for shows only its node.
-- **Dry weapons** (owned, no ammunition, not allowed empty) smoulder dull red
-  and cannot be taken.
-- **The weapon in hand** wears a brand: a ring burns round its node.
-- **The lit point** flares: its node and icon go to hot gold, an ember glow
-  burns behind the icon and flickers, the death screen's hover ping sounds, and
-  the centre names it with its ammunition and, when it cannot be taken, why
-  ("In hand", "No ammunition", "Not yet found": `#str_233520` to `#str_233522`,
-  in all twelve languages).
-- **A pair** shows the partner small beside the main icon.
-- The soul cube, when charged, shows its spiked halo turning
-  (`guis/assets/hud/icons/scube2w`), as the HUD does.
-- The mouse's cursor is a small ember; with a stick there is none, as the
-  stick's direction is the pointer.
+The wheel is meant to cost the player as little of the view as it can:
 
-Weapons without a retail icon in the installed packs (Resurrection of Evil's
-grabber, double-barrel and artifact, whose icons are in the expansion's packs
-under names openD3 does not know yet, or a mod's weapons) show their name in
-the point instead.
-
-## How it is drawn
-
-`tools/ui/build_doom3_weapon_wheel.py` writes the GUI (`guis/weaponwheel.gui`),
-its materials (`materials/weaponwheel_opend3.mtr`), its sound shaders
-(`sound/weaponwheel_opend3.sndshd`) and five small textures of its own
-(`guis/assets/opend3/wheel/`: a soft stroke, a soft disc, a wide ember glow, a
-ring and a 36 degree arc of the circle). `--check` reports output that differs
-from what it would write. Everything else is retail Doom 3, referenced by name
-from the installed packs and never copied:
-
-| Layer | Source |
-| --- | --- |
-| Veil: a black dim with demonic faces drifting in it | `gui/faces1` and `gui/faces2` over black, as the Hell monitors (`guis/demonic/hellface.gui`) use them |
-| The Baphomet sigil, turning slowly behind the star | `guis/assets/common/pentagramfx2`, the death screen's |
-| The circle (ten arcs) and the five strokes of the star | the wheel's own arc and stroke textures, tinted fire |
-| Nodes, sparks, the cursor, the ember glow, the brand | the wheel's own disc, glow and ring textures |
-| Icons, ammunition, the centre's name | `guis/assets/hud/icons/*w`; Doom 3's `an` and `bank` fonts |
-| Open: Hell's horror choir and a whisper | `sound/ed/hell/choir_cluster_loop3_horror`; one of `sound/vo/hell/whisper_death`, `whisper_life`, `sound/xian/unsettling/1shot_clutter_02`, `_04` |
-| A new point lights / a weapon is taken | the death screen's `sound/ed/gui/ping` and `ping2` |
-
-Opening: the veil, faces and sigil fade in over 180 ms; the circle burns round
-in ten pieces 14 ms apart; then the star is traced as one stroke from the
-bottom point, its five lines 55 ms apart, each burning from tip to tip with a
-spark at its burning end; the points light from 60 ms. Closing fades everything
-in 120 ms. With `ui_retainedReducedMotion 1` the lines appear whole, the sigil
-holds still and the flicker holds its mean.
+- **Focus.** Both styles put the scene out of focus and keep the view weapon
+  sharp: a thin lens focused 12 units out, f/1.4, with up to 18 pixels of blur
+  at 1080 lines (`renderSystem->SetViewDepthOfField` with
+  `VIEW_DOF_SHARP_VIEW_WEAPON`). It fades with the wheel and is lighter in
+  multiplayer (0.6), where the world goes on. The engine's own wheel mode
+  (`VIEW_DOF_FOCUS_VIEW_WEAPON`) was tried first, but it keeps 128 units sharp
+  and blurs at most 14 pixels, which in Doom 3's corridors barely shows.
+- **Without depth of field.** The lens needs the player's Depth of Field
+  setting (`r_depthOfField`, which the presets below Enhanced turn off) and a
+  back end that has it; `SetViewDepthOfField` says when it is not drawn. The
+  wheel then softens the view itself, the way Doom 3's double vision draws:
+  `idPlayerView::RenderPlayerView` renders the scene at 256x128 into
+  `_scratch`, and `idWeaponWheel::DrawSoftFocus` stretches it over the scene,
+  before the HUD, as nine taps a texel apart in equal shares, so it reads as a
+  blur and not as blocks. The view weapon is softened with the rest.
+- **No crosshair** while the wheel shows: the centre holds the wheel's readout.
+- **A light veil**: 10% black (6% in multiplayer) for the HUD wheel, 12% (6%)
+  for the pentagram, which also lays a soft dark disc behind its star instead
+  of dimming the whole view.
+- **Single player slows the world** to `g_weaponWheelSlowMo` (default 0.3)
+  over 120 ms and back over 120 ms (`common->SetGameTimeScale`, which slows the
+  world's sounds with it and is reset by the engine on every map change).
+  Multiplayer never slows.
 
 The game drives every animated value from the real clock (`sys->Milliseconds`),
 not game time, so the wheel's own motion keeps its speed while the world slows.
-GUI `rotate` turns a window counter-clockwise on screen
-(`idWindow::SetupTransforms`); the generator places each stroke with that sign.
+
+## The HUD wheel
+
+It is drawn as the HUD would draw it ([ui-visual-design.md](ui-visual-design.md),
+section 10):
+
+- **Cells.** Ten annular cells between 92 and 150 units from the centre, 32.4
+  degrees each with 3.6 degree gaps, their outer corners cut at 45 degrees
+  (trait 3). A cell is a faint plate (`hud.plate`, 14% unowned, 34% owned) and
+  a glowing hairline: a 1 unit line with its 4 unit falloff (6.2 and trait 4)
+  in `hud.frame`. Scan lines run across the ring at 8% (trait 10), and the
+  furniture breathes a few per cent (10.4).
+- **Built, then lit.** Opening, each cell is born a white flash that settles to
+  its tint over 260 ms, 22 ms after the one before, clockwise from the top
+  (trait 8). A newly lit cell flashes white and settles in 250 ms, and cools
+  over 250 ms when the cursor leaves (trait 9); nothing grows or moves.
+- **The lit cell** goes to `hud.box` with a pale cyan hairline; its icon to
+  near-white.
+- **Icons** are the retail line art (`guis/assets/hud/icons/*w`) in `hud.icon`,
+  half the brightness at rest; unowned at 12%; out of ammunition amber, the
+  HUD's warning hue, as is the cell's hairline. Ammunition is in `hud.digit`
+  under each icon.
+- **Pips.** Each cell carries the HUD's own weapon pip
+  (`guis/assets/hud/weapons`) at its rim: owned at 40%, the weapon in hand at
+  90%, none for a weapon not found, as 10.5 has them.
+- **The readout plate** at the centre, chamfered, holds the lit weapon's name
+  in Bank Gothic small capitals (`hud.caption` brightening to `hud.gain.name`),
+  its ammunition in the HUD's numerals and, when it cannot be taken, why.
+- The soul cube's turning halo is in `hud.cube` orange, as on the HUD.
+- **Sound** as a device answers (8.7): Doom 3's `sound/guis/1shot_open` on
+  opening, the list row's `sound/ed/gui/click3` when a cell lights, the forward
+  click `sound/ed/gui/menuclickup` on taking.
+
+Departures from the specification: the cells are curved (HUD furniture has no
+curves; a radial selector needs them), and 10.5 records that the stock HUD has
+twelve pips and "no weapon bar, list or wheel": the pips are untouched, and the
+wheel is an addition shown only while held.
+
+## Hell's pentagram
+
+- **Owned weapons** burn: their icon tinted fire orange, with their ammunition
+  beneath. **Unowned weapons** are chalk, a faint bone-white outline. **Dry
+  weapons** smoulder dull red. **The weapon in hand** wears a brand: a ring
+  burns round its node.
+- **The lit point** flares: its node and icon go to hot gold, an ember glow
+  burns behind the icon and flickers, the death screen's hover ping sounds, and
+  the centre names it.
+- **Geometry.** The circle is 124 units in radius, the star's tips on it and
+  its inner corners at 47 units; inner points' icons sit in the star's valleys
+  at 86 units, the tips' just beyond the circle at 158.
+- **Opening**: the circle burns round in ten pieces 10 ms apart, then the star
+  is traced as one stroke from the bottom point, its five lines 40 ms apart,
+  each burning from tip to tip with a spark at its burning end; the points
+  light from 40 ms.
+
+Its layers, all retail Doom 3 by name except the wheel's own textures:
+
+| Layer | Source |
+| --- | --- |
+| A soft dark disc behind the star | the wheel's glow texture, black |
+| Demonic faces drifting in the veil, at 7% | `gui/faces1` and `gui/faces2`, as the Hell monitors (`guis/demonic/hellface.gui`) use them |
+| The Baphomet sigil, turning slowly behind the star, at 16% | `guis/assets/common/pentagramfx2`, the death screen's |
+| The circle (ten arcs) and the five strokes | the wheel's own arc and stroke textures |
+| Nodes, sparks, the cursor, the ember glow, the brand | the wheel's own disc, glow and ring textures |
+| Open: Hell's horror choir and a whisper | `sound/ed/hell/choir_cluster_loop3_horror`; one of `sound/vo/hell/whisper_death`, `whisper_life`, `sound/xian/unsettling/1shot_clutter_02`, `_04` |
+| A new point lights / a weapon is taken | the death screen's `sound/ed/gui/ping` and `ping2` |
+
+The pentagram departs from the specification on purpose. Doom 3's interface is
+cold UAC hardware; the pentagram is Hell's answer when the marine calls for a
+weapon, and borrows from the one family the specification gives to Hell, the
+death screen ("the menu pieces retinted warm over fire, blood and turning
+pentagrams"): warm light on a HUD overlay (the specification keeps warm colour
+for "hell and blood", section 2), a drawn circle, and a sound when a new point
+lights, as the death screen pings on hover. Kept: the lit point gets brighter,
+never bigger (trait 9); the icons are the retail line art, tinted and never
+filled (10.5); the sigil is built and then lit (trait 8).
+
+## Both styles
+
+- The centre names the lit point with its ammunition and, when it cannot be
+  taken, why ("In hand", "No ammunition", "Not yet found": `#str_233520` to
+  `#str_233522`, in all twelve languages).
+- A pair shows the partner small beside the main icon.
+- Weapons without a retail icon in the installed packs (Resurrection of Evil's
+  grabber, double-barrel and artifact, whose icons are in the expansion's packs
+  under names openD3 does not know yet, or a mod's) show their name instead.
+- The mouse's cursor is a small mote; with a stick there is none.
+- With `ui_retainedReducedMotion 1` cells and strokes appear whole, the sigil
+  holds still and flicker holds its mean.
 
 ## Single player and multiplayer
 
 | | Single player | Multiplayer |
 | --- | --- | --- |
-| World | slows to `g_weaponWheelSlowMo` (default 0.3) over 120 ms, back over 120 ms (`common->SetGameTimeScale`, which slows the world's sounds with it and is reset by the engine on every map change) | never slows |
-| View | soft focus on the view weapon (`renderSystem->SetViewDepthOfField`, the engine's wheel mode), with the open amount | sharp |
-| Veil | 45% dim | 25% dim |
+| World | slows to `g_weaponWheelSlowMo` | never slows |
+| Focus | the lens at full strength | the lens at 0.6 |
+| Veil | 10% (HUD), 12% (pentagram) | 6% |
 | The pick | `SelectWheelWeapon` directly | the listen server's own player: directly; a client sends `EVENT_WEAPONWHEEL` with the slot to the server, which runs `SelectWheelWeapon` for it; the snapshot brings the change back |
 | Sound | local (`gameSoundWorld->PlayShaderDirectly`) | local only; no other player hears it |
 
 The wheel's state (open, cursor, lit point) lives only on the machine whose
 player holds it; only the button bit and the final pick cross the network.
 
-## Departures from the visual specification
+## How it is drawn
 
-[ui-visual-design.md](ui-visual-design.md) describes Doom 3's interface as cold
-UAC hardware. The wheel is not hardware: it is Hell's answer when the marine
-calls for a weapon, and it borrows from the one family the specification gives
-to Hell, the death screen ("the menu pieces retinted warm over fire, blood and
-turning pentagrams"). Deliberate departures:
+`tools/ui/build_doom3_weapon_wheel.py` writes both GUIs, their materials
+(`materials/weaponwheel_opend3.mtr`), their sound shaders
+(`sound/weaponwheel_opend3.sndshd`) and ten small textures of openD3's own
+(`guis/assets/opend3/wheel/`): for the pentagram a soft stroke, a 36 degree arc
+of the circle and a ring; for the HUD wheel a cell and its hairline, scan lines,
+and the readout plate and its hairline; for both a soft disc and a wide glow.
+`--check` reports output that differs from what it would write. Everything else
+is retail Doom 3, referenced by name from the installed packs and never copied.
 
-- **Warm light on a HUD overlay.** The HUD palette is blue-green (10.2); the
-  wheel is fire orange, ember red and hot gold. The specification keeps warm
-  colour for "hell and blood" and danger (2), which is what this is.
-- **A circle.** HUD furniture has no circles (2, "Divergences to avoid"). The
-  sigil is a drawn circle round a star, as in every retail pentagram texture.
-- **A wheel at all.** 10.5 records that the stock HUD has twelve pips and "no
-  weapon bar, list or wheel". The pips are untouched; the wheel is an addition
-  shown only while held.
-- **Sound on a new point.** The front end is silent on hover (8.7). The wheel
-  whispers when a new point lights, as the death screen pings on hover, the
-  specification's own exception for a different device.
-
-Kept from the specification: the lit point gets brighter, never bigger, and
-nothing moves under the cursor (trait 9); the icons are the retail line art,
-tinted by element and never filled (10.5); the sigil is built and then lit, its
-pieces firing in sequence (trait 8).
+`idWeaponWheel::UpdateGui` feeds every animated value as `gui::` state, colours
+included, from the style's palette (`wheelStyles` in `WeaponWheel.cpp`); both
+GUIs read the same keys, each the ones it draws. GUI `rotate` turns a window
+counter-clockwise on screen (`idWindow::SetupTransforms`); the generator places
+each stroke and cell with that sign.
 
 ## Settings
 
 | CVar | Default | Effect |
 | --- | --- | --- |
+| `g_weaponWheelPentagram` | 0 | 1 draws Hell's pentagram instead of the HUD wheel |
 | `g_weaponWheelSlowMo` | 0.3 | single-player time scale while open; 1 turns the slow-down off |
 | `g_weaponWheelSensitivity` | 12 | mouse cursor speed, canvas units per degree of look |
 | `g_weaponWheelTap` | 9 | impulse a short tap sends; 9 is Doom 3's Q (soul cube), -1 none |
-| `g_weaponWheelDebug` | 0 | logs the points as resolved, opening, lit points, picks, the weapon in hand and the world speed |
+| `g_weaponWheelDebug` | 0 | logs the points as resolved, opening and style, the focus used, lit points, picks, the weapon in hand and the world speed |
 | `in_weaponWheelSensitivity` | 4 | engine: controller cursor speed when the stick's direction is not published |
+| `r_depthOfField` | per preset | engine: the player's Depth of Field setting; off, the wheel softens the view itself |
 
 ## Code
 
 | Piece | Where |
 | --- | --- |
-| Wheel state, points, cursor, GUI feed | `src/game/WeaponWheel.cpp`, `.h`; the same in `src/d3xp/` |
-| Freeze, attack filter, pick, network event | `idPlayer` in `src/game/Player.cpp` and `src/d3xp/Player.cpp` |
+| Wheel state, points, cursor, styles, GUI feed, focus | `src/game/WeaponWheel.cpp`, `.h`; the same in `src/d3xp/` |
+| Freeze, attack filter, pick, network event, hidden crosshair | `idPlayer` in `src/game/Player.cpp` and `src/d3xp/Player.cpp` |
+| Focus request, soft focus copy, drawing order | `idPlayerView::RenderPlayerView` and `SingleView` in both trees' `PlayerView.cpp` |
 | CVars | declared in `WeaponWheel.cpp` (both trees) |
-| GUI, materials, sounds, textures | `tools/ui/build_doom3_weapon_wheel.py`, output under `content/baseod3/pak0/` |
+| GUIs, materials, sounds, textures | `tools/ui/build_doom3_weapon_wheel.py`, output under `content/baseod3/pak0/` |
 | Default binds | `content/baseod3/pak0/opend3_defaults.cfg` |
 | Input (unchanged) | `src/framework/UsercmdGen.cpp`: `_weaponWheel`, the radial stick cvars, `ui_radialOwner` and `ui_radialCancel` |
 
 The retained interface's wheel routes (`src/ui/UserInterfaceRetained.cpp`,
-`src/ui/RetainedHud.cpp`) were written for Quake 4's game and stay inert; the
-wheel has no retained document.
+`src/ui/RetainedHud.cpp`) were written for Quake 4's game and stay inert.
 
 `WeaponWheel.cpp` and `WeaponWheel.h` are byte-identical in the two trees;
 `_D3XP` marks the expansion's differences (a clip's rounds kept apart from the
 inventory, the artifact always selectable). Copy one over the other after a
-change. The view and attack hooks in `idPlayer` are the same in both trees, and
-`idPlayerView::RenderPlayerView` asks for the soft focus before the world
-renders and draws the wheel last, over every view effect.
+change. `idPlayerView::RenderPlayerView` asks for the focus before the world
+renders and draws the wheel last, over every view effect; in Resurrection of
+Evil the soft focus copy goes over the scene after its full-screen effects
+(`fxManager->Process`).
 
 ## What has been seen, and what is open
 
@@ -284,4 +340,7 @@ renders and draws the wheel last, over every view effect.
 - Keyboard and mouse were driven through the engine's synthetic mouse path
   (`in_presentationViewProbe`) with the button held from a virtual controller;
   a physical keyboard, mouse and controller have not been tried.
-- openD3 ships no controller layout for Doom 3 beyond the wheel's LB.
+- The HUD wheel, the lens focus and the soft focus have been seen in single
+  player only; multiplayer was last run before them.
+- The style is a console variable only: neither the stock options menu nor the
+  retained Game Options page has a row for it.

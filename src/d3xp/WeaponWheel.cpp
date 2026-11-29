@@ -39,6 +39,8 @@ static idCVar g_weaponWheelTap( "g_weaponWheelTap", "9", CVAR_GAME | CVAR_ARCHIV
 	"impulse a short tap of the weapon wheel button sends: 9 is retail Doom 3's Q (the soul cube), -1 none", -1, 63 );
 static idCVar g_weaponWheelDebug( "g_weaponWheelDebug", "0", CVAR_GAME | CVAR_BOOL,
 	"log the weapon wheel's opening, lit points and picks" );
+static idCVar g_weaponWheelPentagram( "g_weaponWheelPentagram", "0", CVAR_GAME | CVAR_ARCHIVE | CVAR_BOOL,
+	"1 draws the weapon wheel as Hell's pentagram; 0 in the style of Doom 3's HUD" );
 
 static_assert( MAX_WEAPONS <= WEAPONWHEEL_SLOTS, "the weapon wheel holds MAX_WEAPONS slots" );
 
@@ -49,15 +51,75 @@ static const float	WHEEL_DEAD_ZONE			= 30.0f;	// canvas units of cursor that lig
 static const float	WHEEL_STICK_THRESHOLD	= 0.35f;	// the engine's radial threshold (sdl3_backend.cpp)
 static const float	WHEEL_CENTER_X			= 320.0f;
 static const float	WHEEL_CENTER_Y			= 240.0f;
-static const int	WHEEL_OPEN_MS			= 180;
-static const int	WHEEL_CLOSE_MS			= 120;
+static const int	WHEEL_OPEN_MS			= 150;
+static const int	WHEEL_CLOSE_MS			= 110;
 static const int	WHEEL_SLOWMO_MS			= 120;
 
 // local sound channels for PlayShaderDirectly
-static const int	WHEEL_CHANNEL_CHOIR		= 50;
+static const int	WHEEL_CHANNEL_OPEN		= 50;
 static const int	WHEEL_CHANNEL_WHISPER	= 51;
 static const int	WHEEL_CHANNEL_TICK		= 52;
 static const int	WHEEL_CHANNEL_TAKE		= 53;
+
+// The two styles (g_weaponWheelPentagram): the same points, picks, focus and
+// slow-down, drawn by their own GUI in their own colours, with their own sounds.
+enum {
+	WHEEL_STYLE_HUD = 0,
+	WHEEL_STYLE_PENTAGRAM,
+	WHEEL_STYLE_COUNT
+};
+enum {
+	WHEEL_SOUND_OPEN = 0,
+	WHEEL_SOUND_WHISPER,
+	WHEEL_SOUND_TICK,
+	WHEEL_SOUND_TAKE,
+	WHEEL_SOUND_COUNT
+};
+
+typedef struct {
+	const char *	gui;
+	const char *	sounds[ WHEEL_SOUND_COUNT ];
+	idVec3			owned;			// an owned weapon's icon
+	idVec3			hot;			// the lit point
+	idVec3			chalk;			// a weapon not yet found
+	idVec3			dry;			// out of ammunition
+	idVec3			digit;			// ammunition
+	idVec3			name;			// the centre's name, at rest
+	idVec3			nameHot;
+	float			veil[ 2 ];		// single player, multiplayer
+} wheelStyle_t;
+
+// colours: the HUD's from ui-visual-design.md 10.2; the pentagram's are fire
+static const wheelStyle_t wheelStyles[ WHEEL_STYLE_COUNT ] = {
+	{	"guis/weaponwheel.gui",
+		{ "opend3_wheel_open", NULL, "opend3_wheel_tick", "opend3_wheel_take" },
+		idVec3( 0.70f, 1.00f, 1.00f ),		// hud.icon
+		idVec3( 0.92f, 1.00f, 1.00f ),
+		idVec3( 0.30f, 0.60f, 0.60f ),		// hud.icon at its faint end
+		idVec3( 1.00f, 0.60f, 0.20f ),		// amber: the HUD's warning hue
+		idVec3( 0.67f, 0.70f, 0.70f ),		// hud.digit
+		idVec3( 0.25f, 0.40f, 0.40f ),		// hud.caption
+		idVec3( 0.60f, 1.00f, 0.90f ),		// hud.gain.name
+		{ 0.10f, 0.06f } },
+	{	"guis/weaponwheel_pentagram.gui",
+		{ "opend3_pentagram_open", "opend3_pentagram_whisper", "opend3_pentagram_tick", "opend3_pentagram_take" },
+		idVec3( 1.00f, 0.48f, 0.12f ),		// fire
+		idVec3( 1.00f, 0.86f, 0.55f ),		// hot gold
+		idVec3( 0.80f, 0.74f, 0.66f ),		// bone chalk
+		idVec3( 0.55f, 0.12f, 0.08f ),		// smouldering
+		idVec3( 1.00f, 0.90f, 0.78f ),
+		idVec3( 1.00f, 0.90f, 0.78f ),
+		idVec3( 1.00f, 0.86f, 0.55f ),
+		{ 0.12f, 0.06f } },
+};
+
+// the HUD style's cells (ui-visual-design.md 10.2)
+static const idVec3 hudPlate( 0.09f, 0.26f, 0.26f );		// hud.plate
+static const idVec3 hudBox( 0.30f, 0.80f, 0.70f );		// hud.box
+static const idVec3 hudFrame( 0.25f, 0.45f, 0.40f );		// hud.frame
+static const idVec3 hudFrameHot( 0.70f, 1.00f, 1.00f );
+static const idVec3 hudWarn( 0.80f, 0.50f, 0.15f );
+static const idVec3 hudFlash( 1.00f, 1.00f, 1.00f );		// hud.flash
 
 // The points, clockwise from the top. Each lists weapon definitions by name,
 // preferred first: the two games number their def_weapon slots differently,
@@ -105,14 +167,6 @@ static const wheelIcon_t wheelIcons[] = {
 	{ "weapon_bfg",				"guis/assets/hud/icons/bfgw",				true },
 	{ "weapon_soulcube",		"guis/assets/hud/icons/scubew",				false },
 };
-
-// colours of the sigil (docs/dev/weapon-wheel.md, "What it shows")
-static const idVec3 wheelEmber( 0.85f, 0.20f, 0.05f );
-static const idVec3 wheelFire( 1.00f, 0.48f, 0.12f );
-static const idVec3 wheelHot( 1.00f, 0.86f, 0.55f );
-static const idVec3 wheelBone( 0.80f, 0.74f, 0.66f );
-static const idVec3 wheelDry( 0.55f, 0.12f, 0.08f );
-static const idVec3 wheelText( 1.00f, 0.90f, 0.78f );
 
 static bool WheelExcluded( const char *weapon ) {
 	for ( int i = 0; i < (int)( sizeof( wheelExcluded ) / sizeof( wheelExcluded[0] ) ); i++ ) {
@@ -176,6 +230,14 @@ idWeaponWheel::idWeaponWheel() {
 	timeScale = 1.0f;
 	takeFlash = 0.0f;
 	takePoint = -1;
+	guis[0] = guis[1] = NULL;
+	style = WHEEL_STYLE_HUD;
+	scratchMaterial = NULL;
+	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+		litStartMs[p] = 0;
+	}
+	softFocus = 0.0f;
+	loggedFocus = false;
 }
 
 /*
@@ -192,10 +254,16 @@ void idWeaponWheel::Init( idPlayer *player ) {
 	if ( owner == NULL || owner->entityNumber != gameLocal.localClientNum ) {
 		return;
 	}
-	gui = uiManager->FindGui( "guis/weaponwheel.gui", true, false, true );
-	if ( gui != NULL ) {
-		gui->Activate( true, WheelRealMs() );
+	for ( int i = 0; i < WHEEL_STYLE_COUNT; i++ ) {
+		guis[i] = uiManager->FindGui( wheelStyles[i].gui, true, false, true );
+		for ( int k = 0; k < WHEEL_SOUND_COUNT; k++ ) {
+			if ( wheelStyles[i].sounds[k] != NULL ) {
+				declManager->FindSound( wheelStyles[i].sounds[k] );
+			}
+		}
 	}
+	SelectStyle();
+	scratchMaterial = declManager->FindMaterial( "_scratch" );
 	// precache what the first opening would otherwise load
 	for ( int i = 0; i < MAX_WEAPONS; i++ ) {
 		if ( slotIcons[i].Length() ) {
@@ -203,10 +271,49 @@ void idWeaponWheel::Init( idPlayer *player ) {
 		}
 	}
 	declManager->FindMaterial( "guis/assets/hud/icons/scube2w" );
-	declManager->FindSound( "opend3_wheel_open" );
-	declManager->FindSound( "opend3_wheel_whisper" );
-	declManager->FindSound( "opend3_wheel_tick" );
-	declManager->FindSound( "opend3_wheel_take" );
+}
+
+/*
+================
+idWeaponWheel::SelectStyle
+
+The style g_weaponWheelPentagram asks for; it changes only while the wheel is closed.
+================
+*/
+void idWeaponWheel::SelectStyle( void ) {
+	const int wanted = g_weaponWheelPentagram.GetBool() ? WHEEL_STYLE_PENTAGRAM : WHEEL_STYLE_HUD;
+	if ( guis[ wanted ] == NULL ) {
+		return;
+	}
+	if ( gui != guis[ wanted ] ) {
+		style = wanted;
+		gui = guis[ wanted ];
+		gui->Activate( true, WheelRealMs() );
+	}
+}
+
+/*
+================
+idWeaponWheel::PlaySound
+================
+*/
+void idWeaponWheel::PlaySound( int which, int channel ) {
+	const char *shader = wheelStyles[ style ].sounds[ which ];
+	if ( shader != NULL ) {
+		gameSoundWorld->PlayShaderDirectly( shader, channel );
+	}
+}
+
+/*
+================
+idWeaponWheel::Light
+
+A point lights: the tick, and the moment its flash starts.
+================
+*/
+void idWeaponWheel::Light( int point, int nowMs ) {
+	litStartMs[ point ] = nowMs;
+	PlaySound( WHEEL_SOUND_TICK, WHEEL_CHANNEL_TICK );
 }
 
 /*
@@ -501,16 +608,20 @@ void idWeaponWheel::Open( int nowMs ) {
 	if ( shown ) {
 		return;
 	}
+	if ( openFrac <= 0.0f ) {
+		SelectStyle();
+	}
 	shown = true;
 	shownMs = nowMs;
+	loggedFocus = false;
 	if ( gui != NULL ) {
 		gui->Activate( true, nowMs );
 		gui->HandleNamedEvent( "wheelOpen" );
 	}
-	gameSoundWorld->PlayShaderDirectly( "opend3_wheel_open", WHEEL_CHANNEL_CHOIR );
-	gameSoundWorld->PlayShaderDirectly( "opend3_wheel_whisper", WHEEL_CHANNEL_WHISPER );
+	PlaySound( WHEEL_SOUND_OPEN, WHEEL_CHANNEL_OPEN );
+	PlaySound( WHEEL_SOUND_WHISPER, WHEEL_CHANNEL_WHISPER );
 	if ( g_weaponWheelDebug.GetBool() ) {
-		gameLocal.Printf( "weapon wheel: open\n" );
+		gameLocal.Printf( "weapon wheel: open (%s)\n", style == WHEEL_STYLE_PENTAGRAM ? "pentagram" : "HUD" );
 	}
 }
 
@@ -530,7 +641,7 @@ void idWeaponWheel::Take( int point ) {
 	if ( g_weaponWheelDebug.GetBool() ) {
 		gameLocal.Printf( "weapon wheel: take point %d slot %d (%s)\n", point, slot, slotDefs[slot]->GetName() );
 	}
-	gameSoundWorld->PlayShaderDirectly( "opend3_wheel_take", WHEEL_CHANNEL_TAKE );
+	PlaySound( WHEEL_SOUND_TAKE, WHEEL_CHANNEL_TAKE );
 	if ( slot != owner->idealWeapon ) {
 		owner->WeaponWheelPick( slot );
 	}
@@ -602,7 +713,7 @@ void idWeaponWheel::Step( int direction ) {
 	}
 	at = ( at < 0 ) ? ( direction > 0 ? 0 : count - 1 ) : ( ( at + direction ) % count + count ) % count;
 	if ( order[at][0] != lit ) {
-		gameSoundWorld->PlayShaderDirectly( "opend3_wheel_tick", WHEEL_CHANNEL_TICK );
+		Light( order[at][0], WheelRealMs() );
 	}
 	lit = order[at][0];
 	steppedSlot = order[at][1];
@@ -731,7 +842,7 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 		Open( nowMs );
 	}
 	if ( lit != oldLit && lit >= 0 ) {
-		gameSoundWorld->PlayShaderDirectly( "opend3_wheel_tick", WHEEL_CHANNEL_TICK );
+		Light( lit, nowMs );
 		if ( g_weaponWheelDebug.GetBool() ) {
 			const int slot = ShownSlotForPoint( lit );
 			gameLocal.Printf( "weapon wheel: lit point %d (%s)\n", lit, slot >= 0 ? slotDefs[slot]->GetName() : "empty" );
@@ -753,8 +864,11 @@ void idWeaponWheel::ApplyTimeScale( float scale ) {
 ================
 idWeaponWheel::RequestViewEffects
 
-Single player only: the world softens round the view weapon while the wheel
-is open (the engine's own wheel focus), and slows.
+Before the world renders. The scene behind the wheel goes out of focus: a thin
+lens focused just past the muzzle, with the view weapon kept sharp, lighter in
+multiplayer, where the world goes on. Without the renderer's depth of field
+(r_depthOfField 0, or a back end without it) the wheel softens the view itself
+(SoftFocusAmount, DrawSoftFocus). Single player also slows the world.
 ================
 */
 void idWeaponWheel::RequestViewEffects( void ) {
@@ -762,6 +876,26 @@ void idWeaponWheel::RequestViewEffects( void ) {
 		return;
 	}
 	const int nowMs = WheelRealMs();
+
+	softFocus = 0.0f;
+	if ( openFrac > 0.0f ) {
+		renderViewDepthOfField_t dof;
+		dof.amount = openFrac * ( gameLocal.isMultiplayer ? 0.6f : 1.0f );
+		dof.flags = VIEW_DOF_SHARP_VIEW_WEAPON;
+		dof.focusDistance = 12.0f;
+		dof.fStop = 1.4f;
+		dof.focusRange = 0.0f;
+		dof.maxBlur = 18.0f;
+		const bool lens = renderSystem->SetViewDepthOfField( dof );
+		if ( !lens ) {
+			softFocus = dof.amount;
+		}
+		if ( !loggedFocus && g_weaponWheelDebug.GetBool() ) {
+			loggedFocus = true;
+			gameLocal.Printf( "weapon wheel: %s\n", lens ? "depth of field" : "soft focus (no depth of field)" );
+		}
+	}
+
 	if ( gameLocal.isMultiplayer ) {
 		if ( timeScale != 1.0f ) {
 			ApplyTimeScale( 1.0f );
@@ -784,13 +918,37 @@ void idWeaponWheel::RequestViewEffects( void ) {
 			gameLocal.Printf( "weapon wheel: world speed %.2f\n", next );
 		}
 	}
+}
 
-	if ( openFrac > 0.0f ) {
-		renderViewDepthOfField_t dof;
-		dof.amount = openFrac * 0.85f;
-		dof.flags = VIEW_DOF_FOCUS_VIEW_WEAPON;
-		renderSystem->SetViewDepthOfField( dof );
+/*
+================
+idWeaponWheel::DrawSoftFocus
+
+The view softened without the renderer's depth of field: idPlayerView renders
+the scene small (WEAPONWHEEL_SOFT_WIDTH x HEIGHT) into _scratch, as Doom 3's
+double vision does, and this stretches it over the scene before the HUD
+draws, as nine taps a texel apart in equal shares, so the magnified copy
+reads as a blur rather than as blocks. Tap k's alpha e / (1 - (8 - k) e),
+with e a ninth of the amount, leaves the scene exactly 1 - amount of itself.
+================
+*/
+void idWeaponWheel::DrawSoftFocus( void ) {
+	if ( softFocus <= 0.0f || scratchMaterial == NULL ) {
+		return;
 	}
+	const float amount = Min( 0.95f, softFocus * 0.95f );
+	const int taps = 9;
+	const float share = amount / taps;
+	const float du = 1.0f / WEAPONWHEEL_SOFT_WIDTH;
+	const float dv = 1.0f / WEAPONWHEEL_SOFT_HEIGHT;
+	for ( int k = 0; k < taps; k++ ) {
+		const float u = ( k % 3 - 1 ) * du;
+		const float v = ( k / 3 - 1 ) * dv;
+		const float alpha = share / ( 1.0f - ( taps - 1 - k ) * share );
+		renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, alpha );
+		renderSystem->DrawStretchPic( 0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT, u, 1.0f + v, 1.0f + u, v, scratchMaterial );
+	}
+	renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );
 }
 
 /*
@@ -846,35 +1004,49 @@ void idWeaponWheel::Draw( void ) {
 /*
 ================
 idWeaponWheel::UpdateGui
+
+Every animated value of the style's GUI, from the real clock. Both GUIs read
+the same keys; each uses the ones it draws.
 ================
 */
 void idWeaponWheel::UpdateGui( int nowMs ) {
+	const wheelStyle_t &st = wheelStyles[ style ];
+	const bool hell = style == WHEEL_STYLE_PENTAGRAM;
 	const bool reduced = WheelReducedMotion();
 	const float open = openFrac * openFrac * ( 3.0f - 2.0f * openFrac );
 	const float since = (float)( nowMs - shownMs );
 	const bool sp = !gameLocal.isMultiplayer;
 	const float flicker = reduced ? 0.9f : WheelFlicker( nowMs, 0.0f );
+	// the HUD's furniture breathes on a slow flicker, within a few per cent
+	const float breathe = reduced ? 0.97f : 0.94f + 0.06f * ( WheelFlicker( nowMs, 7.0f ) - 0.64f ) / 0.36f;
 
 	gui->SetStateFloat( "open", open );
-	gui->SetStateFloat( "veil", open * ( sp ? 0.45f : 0.25f ) );
-	gui->SetStateFloat( "faces", open * ( sp ? 0.16f : 0.08f ) );
-	gui->SetStateFloat( "sigil", open * 0.30f * flicker );
-	gui->SetStateFloat( "sigil_rot", reduced ? 0.0f : idMath::AngleNormalize360( nowMs * 0.006f ) );
-
-	// the circle burns round in ten pieces, then the star is traced point to
-	// point from the bottom, each stroke with a spark at its burning end
-	for ( int k = 0; k < WEAPONWHEEL_ARCS; k++ ) {
-		const float burn = reduced ? 1.0f : WheelClamp01( ( since - k * 14.0f ) / 90.0f );
-		gui->SetStateFloat( va( "arc%d", k ), open * burn * 0.85f * flicker );
+	gui->SetStateFloat( "veil", open * st.veil[ sp ? 0 : 1 ] );
+	if ( hell ) {
+		gui->SetStateFloat( "backing", open * 0.42f );
+		gui->SetStateFloat( "faces", open * ( sp ? 0.07f : 0.04f ) );
+		gui->SetStateFloat( "sigil", open * 0.16f * flicker );
+		gui->SetStateFloat( "sigil_rot", reduced ? 0.0f : idMath::AngleNormalize360( nowMs * 0.006f ) );
+		gui->SetStateFloat( "shade", open * 0.35f );
+		// the circle burns round in ten pieces, then the star is traced point to
+		// point from the bottom, each stroke with a spark at its burning end
+		for ( int k = 0; k < WEAPONWHEEL_ARCS; k++ ) {
+			const float burn = reduced ? 1.0f : WheelClamp01( ( since - k * 10.0f ) / 70.0f );
+			gui->SetStateFloat( va( "arc%d", k ), open * burn * 0.7f * flicker );
+		}
+		SetColor( "line", st.owned.x, st.owned.y, st.owned.z, 1.0f );
+		for ( int k = 0; k < WEAPONWHEEL_LINES; k++ ) {
+			const float burn = reduced ? 1.0f : WheelClamp01( ( since - 70.0f - k * 40.0f ) / 90.0f );
+			gui->SetStateFloat( va( "l%d", k ), burn );
+			gui->SetStateFloat( va( "l%d_a", k ), open * ( burn > 0.0f ? 0.75f : 0.0f ) * ( reduced ? 1.0f : WheelFlicker( nowMs, 1.0f + k ) ) );
+			gui->SetStateFloat( va( "l%d_spark", k ), ( burn > 0.0f && burn < 1.0f ) ? open : 0.0f );
+		}
+	} else {
+		gui->SetStateFloat( "scan", open * 0.08f * breathe );
+		gui->SetStateFloat( "plate_a", open * 0.42f );
+		gui->SetStateFloat( "plate_e", open * 0.5f * breathe );
 	}
-	SetColor( "line", wheelFire.x, wheelFire.y, wheelFire.z, 1.0f );
-	for ( int k = 0; k < WEAPONWHEEL_LINES; k++ ) {
-		const float burn = reduced ? 1.0f : WheelClamp01( ( since - 110.0f - k * 55.0f ) / 120.0f );
-		gui->SetStateFloat( va( "l%d", k ), burn );
-		gui->SetStateFloat( va( "l%d_a", k ), open * ( burn > 0.0f ? 0.9f : 0.0f ) * ( reduced ? 1.0f : WheelFlicker( nowMs, 1.0f + k ) ) );
-		gui->SetStateFloat( va( "l%d_spark", k ), ( burn > 0.0f && burn < 1.0f ) ? open : 0.0f );
-	}
-	const float lightUp = reduced ? 1.0f : WheelClamp01( ( since - 60.0f ) / 200.0f );
+	const float lightUp = reduced ? 1.0f : WheelClamp01( ( since - 40.0f ) / 160.0f );
 
 	// the points
 	const int inHand = owner->idealWeapon;
@@ -892,17 +1064,45 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 		}
 		const float h = heat[p];
 		const float ember = reduced ? 0.9f : WheelFlicker( nowMs, 3.7f * p );
-		const float a = open * lightUp;
 		const float flash = ( p == takePoint ) ? takeFlash : 0.0f;
+		// HUD: each cell is born a white flash that settles to its tint, 22 ms
+		// after the one before; a newly lit cell flashes and settles in 250 ms
+		const float born = ( hell || reduced ) ? 1.0f : WheelClamp01( ( since - 20.0f - p * 22.0f ) / 40.0f );
+		const float settle = ( hell || reduced || born <= 0.0f ) ? 0.0f : WheelClamp01( 1.0f - ( since - 60.0f - p * 22.0f ) / 260.0f );
+		const float litFlash = ( p == lit && shown && !reduced ) ? WheelClamp01( 1.0f - (float)( nowMs - litStartMs[p] ) / 250.0f ) : 0.0f;
+		const float white = Max( Max( settle, litFlash ), flash );
+		const float a = hell ? open * lightUp : open * born;
 
-		// node: chalk, embers, or the hot flare of the lit point
-		idVec3 nodeColor = owned ? ( usable ? wheelFire : wheelDry ) : wheelBone;
-		nodeColor.Lerp( nodeColor, wheelHot, Max( h, flash ) );
-		const float nodeAlpha = points[p].numSlots == 0 ? 0.25f : ( owned ? 0.55f + 0.45f * h : 0.18f + 0.3f * h );
-		SetColor( ( key + "_n" ).c_str(), nodeColor.x, nodeColor.y, nodeColor.z, a * Min( 1.0f, nodeAlpha * ( owned ? ember : 1.0f ) + flash ) );
-		gui->SetStateFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.6f + 0.3f * ember ) : 0.0f );
-		// the lit point burns: an ember glow behind its icon, dull red where it cannot be taken
-		gui->SetStateFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.9f : 0.4f ) * h * ember + 0.8f * flash ) );
+		if ( hell ) {
+			// node: chalk, embers, or the hot flare of the lit point
+			idVec3 nodeColor = owned ? ( usable ? st.owned : st.dry ) : st.chalk;
+			nodeColor.Lerp( nodeColor, st.hot, Max( h, flash ) );
+			const float nodeAlpha = points[p].numSlots == 0 ? 0.2f : ( owned ? 0.5f + 0.5f * h : 0.15f + 0.3f * h );
+			SetColor( ( key + "_n" ).c_str(), nodeColor.x, nodeColor.y, nodeColor.z, a * Min( 1.0f, nodeAlpha * ( owned ? ember : 1.0f ) + flash ) );
+			gui->SetStateFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.55f + 0.3f * ember ) : 0.0f );
+			// the lit point burns: an ember glow behind its icon, dull red where it cannot be taken
+			gui->SetStateFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.8f : 0.35f ) * h * ember + 0.7f * flash ) );
+		} else {
+			// cell: a faint plate and hairline; owned cells firmer, the lit one bright
+			idVec3 fill = hudPlate;
+			float fillAlpha = owned ? 0.34f : 0.14f;
+			idVec3 edge = owned ? ( usable ? hudFrame : hudWarn ) : hudFrame;
+			float edgeAlpha = owned ? 0.45f * breathe : 0.16f;
+			if ( owned ) {
+				fill.Lerp( fill, hudBox, h * ( usable ? 1.0f : 0.4f ) );
+				fillAlpha += 0.1f * h;
+				edge.Lerp( edge, usable ? hudFrameHot : hudWarn, h );
+				edgeAlpha += 0.5f * h;
+			} else {
+				edgeAlpha += 0.2f * h;
+			}
+			fill.Lerp( fill, hudFlash, white * 0.6f );
+			edge.Lerp( edge, hudFlash, white );
+			SetColor( ( key + "_f" ).c_str(), fill.x, fill.y, fill.z, a * Min( 1.0f, Max( fillAlpha, white * 0.4f ) ) );
+			SetColor( ( key + "_e" ).c_str(), edge.x, edge.y, edge.z, a * Min( 1.0f, Max( edgeAlpha, white * 0.85f ) ) );
+			// the HUD's pip: owned at 40%, in hand at 90%
+			gui->SetStateFloat( ( key + "_pip" ).c_str(), owned ? a * ( holdsInHand ? 0.9f : 0.4f ) : 0.0f );
+		}
 
 		// icon (or the weapon's name where no retail icon is installed)
 		idStr icon = slot >= 0 ? slotIcons[slot] : idStr();
@@ -917,21 +1117,23 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 		idVec3 iconColor;
 		float iconAlpha;
 		if ( slot < 0 ) {
-			iconColor = wheelBone;
+			iconColor = st.chalk;
 			iconAlpha = 0.0f;
 		} else if ( !owned ) {
-			iconColor = wheelBone;
-			iconAlpha = 0.10f + 0.12f * h;
+			iconColor = st.chalk;
+			iconAlpha = ( hell ? 0.08f : 0.12f ) + 0.12f * h;
 		} else if ( !usable ) {
-			iconColor = wheelDry;
+			iconColor = st.dry;
 			iconAlpha = 0.45f + 0.2f * h;
 		} else {
-			iconColor = wheelFire;
-			iconColor.Lerp( iconColor, current ? wheelHot : wheelFire, 0.5f );
-			iconColor.Lerp( iconColor, wheelHot, h );
-			iconAlpha = ( 0.62f + 0.38f * h ) * ( h > 0.0f ? ember : 1.0f );
+			iconColor = st.owned;
+			if ( current ) {
+				iconColor.Lerp( iconColor, st.hot, 0.4f );
+			}
+			iconColor.Lerp( iconColor, st.hot, h );
+			iconAlpha = ( 0.5f + 0.5f * h ) * ( hell ? ( h > 0.0f ? ember : 1.0f ) : breathe );
 		}
-		SetColor( ( key + "_i" ).c_str(), iconColor.x, iconColor.y, iconColor.z, a * Min( 1.0f, iconAlpha + flash * 0.5f ) );
+		SetColor( ( key + "_i" ).c_str(), iconColor.x, iconColor.y, iconColor.z, a * Min( 1.0f, iconAlpha + white * 0.3f ) );
 
 		// the partner of a pair, small
 		int partner = -1;
@@ -943,18 +1145,18 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 		}
 		gui->SetStateString( ( key + "_alt" ).c_str(), partner >= 0 ? slotIcons[partner].c_str() : "" );
 		gui->SetStateFloat( ( key + "_altwide" ).c_str(), ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
-		gui->SetStateFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.35f + 0.25f * h ) : 0.0f );
+		gui->SetStateFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.3f + 0.25f * h ) : 0.0f );
 
 		// ammunition
 		const int rounds = SlotRounds( slot );
 		gui->SetStateString( ( key + "_ammo" ).c_str(), ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
-		idVec3 textColor = usable ? wheelText : wheelDry;
-		textColor.Lerp( textColor, wheelHot, h );
-		SetColor( ( key + "_t" ).c_str(), textColor.x, textColor.y, textColor.z, a * ( 0.55f + 0.45f * h ) );
+		idVec3 textColor = usable ? st.digit : st.dry;
+		textColor.Lerp( textColor, st.hot, h );
+		SetColor( ( key + "_t" ).c_str(), textColor.x, textColor.y, textColor.z, a * ( 0.4f + 0.6f * h ) );
 
 		// the soul cube's spiked halo turns when it is charged, as on the HUD
 		const bool charged = owned && SlotHasAmmo( slot ) && !idStr::Icmp( slotDefs[slot]->GetName(), "weapon_soulcube" );
-		gui->SetStateFloat( ( key + "_halo" ).c_str(), charged ? a * 0.7f : 0.0f );
+		gui->SetStateFloat( ( key + "_halo" ).c_str(), charged ? a * 0.6f : 0.0f );
 	}
 
 	// the centre names the lit point
@@ -979,14 +1181,16 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	gui->SetStateString( "ammo", ammoLine.c_str() );
 	gui->SetStateString( "note", note.c_str() );
 	const float centerHeat = lit >= 0 ? heat[lit] : 0.0f;
-	idVec3 nameColor = wheelText;
-	nameColor.Lerp( wheelText, wheelHot, centerHeat );
-	SetColor( "name", nameColor.x, nameColor.y, nameColor.z, open * lightUp * ( 0.35f + 0.65f * centerHeat ) );
-	gui->SetStateFloat( "shade", open * 0.6f );
+	idVec3 nameColor;
+	nameColor.Lerp( st.name, st.nameHot, centerHeat );
+	SetColor( "name", nameColor.x, nameColor.y, nameColor.z, open * lightUp * ( 0.4f + 0.6f * centerHeat ) );
+	idVec3 digitColor;
+	digitColor.Lerp( st.digit, st.hot, centerHeat * 0.5f );
+	SetColor( "digit", digitColor.x, digitColor.y, digitColor.z, open * lightUp * ( 0.4f + 0.6f * centerHeat ) );
 
-	// the cursor: an ember where the mouse points
+	// the cursor: a mote where the mouse points
 	const bool showCursor = holding && !consumed && !stickMode;
 	gui->SetStateFloat( "cx", WHEEL_CENTER_X + cursor.x );
 	gui->SetStateFloat( "cy", WHEEL_CENTER_Y + cursor.y );
-	gui->SetStateFloat( "cur_a", showCursor ? open * flicker : 0.0f );
+	gui->SetStateFloat( "cur_a", showCursor ? open * ( hell ? flicker : breathe ) : 0.0f );
 }

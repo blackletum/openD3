@@ -40,6 +40,8 @@ const int WEAPONWHEEL_VARIANTS	= 4;		// weapons one point can hold
 const int WEAPONWHEEL_LINES		= 5;		// strokes of the star
 const int WEAPONWHEEL_ARCS		= 10;		// pieces of the circle
 const int WEAPONWHEEL_SLOTS		= 32;		// at least MAX_WEAPONS of either game (Player.h)
+const int WEAPONWHEEL_SOFT_WIDTH	= 256;		// the soft focus copy of the scene, without depth of field
+const int WEAPONWHEEL_SOFT_HEIGHT	= 128;
 
 class idWeaponWheel {
 public:
@@ -59,6 +61,11 @@ public:
 
 	bool					IsHolding( void ) const { return holding; }
 	bool					IsShown( void ) const { return shown; }
+	bool					IsDrawn( void ) const { return openFrac > 0.0f; }
+	// without the renderer's depth of field: how much the view is softened, and
+	// the softened copy, drawn over the scene before the HUD (idPlayerView)
+	float					SoftFocusAmount( void ) const { return softFocus; }
+	void					DrawSoftFocus( void );
 	// next/previous weapon while open: walks the lit point round the owned weapons
 	void					Step( int direction );
 	// closes without a pick (Escape, a number key, death, a cinematic)
@@ -72,7 +79,10 @@ private:
 	};
 
 	idPlayer *				owner;
-	idUserInterface *		gui;
+	idUserInterface *		gui;				// the style in use
+	idUserInterface *		guis[ 2 ];			// the HUD style, the pentagram
+	int						style;
+	const idMaterial *		scratchMaterial;
 	point_t					points[ WEAPONWHEEL_POINTS ];
 	const idDeclEntityDef *	slotDefs[ WEAPONWHEEL_SLOTS ];
 	idStr					slotIcons[ WEAPONWHEEL_SLOTS ];
@@ -99,8 +109,14 @@ private:
 	float					timeScale;			// single player world speed applied
 	float					takeFlash;
 	int						takePoint;
+	int						litStartMs[ WEAPONWHEEL_POINTS ];	// when each point last lit
+	float					softFocus;
+	bool					loggedFocus;
 
 	void					Resolve( void );
+	void					SelectStyle( void );
+	void					PlaySound( int which, int channel );
+	void					Light( int point, int nowMs );
 	void					Open( int nowMs );
 	void					Finish( bool take );
 	void					Take( int point );

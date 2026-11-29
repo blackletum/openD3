@@ -518,6 +518,9 @@ void idPlayerView::SingleView( idUserInterface *hud, const renderView_t *view ) 
 	fxManager->Process( &hackedView );
 #endif
 
+	// openD3: the weapon wheel's soft focus, where there is no depth of field
+	player->weaponWheel.DrawSoftFocus();
+
 	if ( player->spectating ) {
 		return;
 	}
@@ -709,8 +712,17 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 
 	const renderView_t *view = mutableView;
 
-	// openD3: the weapon wheel's soft focus is asked for before the world renders
+	// openD3: the weapon wheel's focus is asked for before the world renders.
+	// Without the renderer's depth of field it softens the view instead, the
+	// way Doom 3's double vision draws it: the scene rendered small into
+	// _scratch, stretched over the full-size scene in SingleView.
 	player->weaponWheel.RequestViewEffects();
+	if ( player->weaponWheel.SoftFocusAmount() > 0.0f ) {
+		renderSystem->CropRenderSize( WEAPONWHEEL_SOFT_WIDTH, WEAPONWHEEL_SOFT_HEIGHT, true );
+		gameRenderWorld->RenderScene( view );
+		renderSystem->CaptureRenderToImage( "_scratch" );
+		renderSystem->UnCrop();
+	}
 
 	SingleView( hud, view );
 	ScreenFade();

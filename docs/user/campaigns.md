@@ -32,7 +32,7 @@ The campaign's levels in order, with the name to give `map`. Only the first has 
 | Alpha Labs Sector 4 | `game/alphalabs4` |
 | EnPro Plant | `game/enpro` |
 | Communications Transfer | `game/commoutside` |
-| Communications | `game/communications` |
+| Communications | `game/comm1` |
 | Monorail Skybridge | `game/recycling1` |
 | Recycling Sector 2 | `game/recycling2` |
 | Monorail | `game/monorail` |

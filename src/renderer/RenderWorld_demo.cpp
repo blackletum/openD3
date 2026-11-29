@@ -44,6 +44,11 @@ typedef struct {
 // numJoints * sizeof( idJointMat ) within the int parameter of Mem_Alloc16
 const int DEMO_MAX_ENTITY_JOINTS = 65536;
 
+// Doom 3's own demos (OPEND3_RENDERDEMO_DOOM3_LAST_VERSION) carry Doom 3's
+// twelve shader parms per entity and light, where this engine keeps 13.
+const int DEMO_DOOM3_SHADER_PARMS = 12;
+static_assert( DEMO_DOOM3_SHADER_PARMS <= MAX_ENTITY_SHADER_PARMS, "Doom 3's shader parms fit" );
+
 namespace {
 
 idSoundEmitter *R_DemoSoundEmitterForIndex( int index ) {
@@ -1299,6 +1304,7 @@ bool	idRenderWorldLocal::ReadRenderLight( ) {
 	bool			hasShader = false;
 
 	light.detailLevel = DEFAULT_LIGHT_DETAIL_LEVEL;
+	const bool doom3Record = session->renderdemoVersion <= OPEND3_RENDERDEMO_DOOM3_LAST_VERSION;
 
 	if ( !R_DemoReadInt( session->readDemo, index ) ) {
 		return false;
@@ -1349,7 +1355,7 @@ bool	idRenderWorldLocal::ReadRenderLight( ) {
 		}
 		hasShader = ( legacyShader != 0 );
 	}
-	for ( int i = 0; i < MAX_ENTITY_SHADER_PARMS; i++ ) {
+	for ( int i = 0; i < ( doom3Record ? DEMO_DOOM3_SHADER_PARMS : MAX_ENTITY_SHADER_PARMS ); i++ ) {
 		if ( !R_DemoReadFloat( session->readDemo, light.shaderParms[i] ) ) {
 			return false;
 		}
@@ -1362,7 +1368,9 @@ bool	idRenderWorldLocal::ReadRenderLight( ) {
 	if ( !R_DemoReadInt( session->readDemo, referenceSoundIndex ) ) {
 		return false;
 	}
-	light.referenceSound = R_DemoSoundEmitterForIndex( referenceSoundIndex );
+	// Doom 3 wrote the emitter's pointer here and its index after the names.
+	const bool hasDoom3ReferenceSound = doom3Record && referenceSoundIndex != 0;
+	light.referenceSound = doom3Record ? NULL : R_DemoSoundEmitterForIndex( referenceSoundIndex );
 	if ( hasPrelightModel ) {
 		light.prelightModel = renderModelManager->FindModel( session->readDemo->ReadHashString() );
 		if ( !session->readDemo->IsOpen() ) {
@@ -1374,6 +1382,12 @@ bool	idRenderWorldLocal::ReadRenderLight( ) {
 		if ( !session->readDemo->IsOpen() ) {
 			return false;
 		}
+	}
+	if ( hasDoom3ReferenceSound ) {
+		if ( !R_DemoReadInt( session->readDemo, referenceSoundIndex ) ) {
+			return false;
+		}
+		light.referenceSound = R_DemoSoundEmitterForIndex( referenceSoundIndex );
 	}
 	if ( session->renderdemoVersion >= OPEND3_RENDERDEMO_LIGHT_EXTRAS_VERSION ) {
 		if ( !R_DemoReadBool( session->readDemo, light.noDynamicShadows ) ||
@@ -1615,6 +1629,7 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 	bool				hasGui[ MAX_RENDERENTITY_GUI ] = { false };
 	int					index, i;
 	int					referenceSoundIndex = 0;
+	const bool			doom3Record = session->renderdemoVersion <= OPEND3_RENDERDEMO_DOOM3_LAST_VERSION;
 
 	if ( !R_DemoReadInt( session->readDemo, index ) ) {
 		return false;
@@ -1686,8 +1701,10 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 	if ( !R_DemoReadInt( session->readDemo, referenceSoundIndex ) ) {
 		return false;
 	}
-	ent.referenceSound = R_DemoSoundEmitterForIndex( referenceSoundIndex );
-	for ( i = 0; i < MAX_ENTITY_SHADER_PARMS; i++ ) {
+	// Doom 3 wrote the emitter's pointer here and its index after the names.
+	const bool hasDoom3ReferenceSound = doom3Record && referenceSoundIndex != 0;
+	ent.referenceSound = doom3Record ? NULL : R_DemoSoundEmitterForIndex( referenceSoundIndex );
+	for ( i = 0; i < ( doom3Record ? DEMO_DOOM3_SHADER_PARMS : MAX_ENTITY_SHADER_PARMS ); i++ ) {
 		if ( !R_DemoReadFloat( session->readDemo, ent.shaderParms[i] ) ) {
 			return false;
 		}
@@ -1752,9 +1769,10 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 		 !R_DemoReadBool( session->readDemo, ent.noDynamicInteractions ) ) {
 		return false;
 	}
-	// Doom 3's view weapon sets weaponDepthHack rather than a view ID; demos
-	// before this version did not keep it, and play with the weapon unsquashed.
-	if ( session->renderdemoVersion >= OPEND3_RENDERDEMO_WEAPON_DEPTH_HACK_VERSION &&
+	// Doom 3's view weapon sets weaponDepthHack rather than a view ID; Doom 3's
+	// own demos keep it, upstream's before v15 did not and play with the weapon
+	// unsquashed.
+	if ( ( doom3Record || session->renderdemoVersion >= OPEND3_RENDERDEMO_WEAPON_DEPTH_HACK_VERSION ) &&
 		 !R_DemoReadBool( session->readDemo, ent.weaponDepthHack ) ) {
 		return false;
 	}
@@ -1790,9 +1808,23 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 			return false;
 		}
 	}
+	if ( hasDoom3ReferenceSound ) {
+		if ( !R_DemoReadInt( session->readDemo, referenceSoundIndex ) ) {
+			return false;
+		}
+		ent.referenceSound = R_DemoSoundEmitterForIndex( referenceSoundIndex );
+	}
 	if ( ent.numJoints ) {
 		ent.joints = (idJointMat *)Mem_Alloc16( ent.numJoints * sizeof( ent.joints[0] ) );
 		if ( !ReadDemoJoints( index, ent.joints, ent.numJoints ) ) {
+			R_FreeRenderDemoEntityPayload( ent, demoDecals, demoOverlay );
+			return false;
+		}
+	}
+	if ( doom3Record && session->renderdemoVersion >= 2 ) {
+		// Doom 3 1.2 and later
+		if ( !R_DemoReadInt( session->readDemo, ent.timeGroup ) ||
+			 !R_DemoReadInt( session->readDemo, ent.xrayIndex ) ) {
 			R_FreeRenderDemoEntityPayload( ent, demoDecals, demoOverlay );
 			return false;
 		}
@@ -1875,15 +1907,6 @@ bool	idRenderWorldLocal::ReadRenderEntity() {
 #endif
 		}
 	}
-
-	// >= legacy engine v1.2 only
-	//if ( session->renderdemoVersion >= 2 ) {
-	//	session->readDemo->ReadInt( ent.timeGroup );
-	//	session->readDemo->ReadInt( ent.xrayIndex );
-	//} else {
-	//	ent.timeGroup = 0;
-	//	ent.xrayIndex = 0;
-	//}
 
 	UpdateEntityDef( index, &ent );
 

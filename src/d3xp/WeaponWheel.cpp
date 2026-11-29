@@ -1,0 +1,992 @@
+/*
+===========================================================================
+
+openD3 weapon wheel
+Copyright (C) 2026 DarkMatter Productions
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+===========================================================================
+*/
+
+#include "../idlib/precompiled.h"
+#pragma hdrstop
+
+#include "Game_local.h"
+
+/*
+===============================================================================
+
+	The weapon wheel (docs/dev/weapon-wheel.md).
+
+	The GUI, guis/weaponwheel.gui, is written by tools/ui/build_doom3_weapon_wheel.py
+	with every window placed; the game feeds it state (colours, strings, the
+	burn-in progress of each stroke) and draws it with the real clock. The
+	point geometry here and in the generator must agree: points 36 degrees
+	apart clockwise from the top, even points on the inner pentagon.
+
+===============================================================================
+*/
+
+static idCVar g_weaponWheelSlowMo( "g_weaponWheelSlowMo", "0.3", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
+	"single-player world speed while the weapon wheel is open; 1 keeps full speed (never applied in multiplayer)", 0.1f, 1.0f );
+static idCVar g_weaponWheelSensitivity( "g_weaponWheelSensitivity", "12", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
+	"weapon wheel mouse cursor speed, in canvas units per degree of look", 1.0f, 64.0f );
+static idCVar g_weaponWheelTap( "g_weaponWheelTap", "9", CVAR_GAME | CVAR_ARCHIVE | CVAR_INTEGER,
+	"impulse a short tap of the weapon wheel button sends: 9 is retail Doom 3's Q (the soul cube), -1 none", -1, 63 );
+static idCVar g_weaponWheelDebug( "g_weaponWheelDebug", "0", CVAR_GAME | CVAR_BOOL,
+	"log the weapon wheel's opening, lit points and picks" );
+
+static_assert( MAX_WEAPONS <= WEAPONWHEEL_SLOTS, "the weapon wheel holds MAX_WEAPONS slots" );
+
+static const int	WHEEL_SHOW_DELAY_MS		= 120;		// a hold this long draws the sigil
+static const int	WHEEL_TAP_MS			= 200;		// a release sooner than this is a tap
+static const float	WHEEL_CURSOR_RADIUS		= 100.0f;	// canvas units
+static const float	WHEEL_DEAD_ZONE			= 30.0f;	// canvas units of cursor that light nothing
+static const float	WHEEL_STICK_THRESHOLD	= 0.35f;	// the engine's radial threshold (sdl3_backend.cpp)
+static const float	WHEEL_CENTER_X			= 320.0f;
+static const float	WHEEL_CENTER_Y			= 240.0f;
+static const int	WHEEL_OPEN_MS			= 180;
+static const int	WHEEL_CLOSE_MS			= 120;
+static const int	WHEEL_SLOWMO_MS			= 120;
+
+// local sound channels for PlayShaderDirectly
+static const int	WHEEL_CHANNEL_CHOIR		= 50;
+static const int	WHEEL_CHANNEL_WHISPER	= 51;
+static const int	WHEEL_CHANNEL_TICK		= 52;
+static const int	WHEEL_CHANNEL_TAKE		= 53;
+
+// The points, clockwise from the top. Each lists weapon definitions by name,
+// preferred first: the two games number their def_weapon slots differently,
+// and Resurrection of Evil pairs fists with the grabber and the two shotguns
+// (its own weapontoggle lists). The order is the number row: point n is key
+// n + 1, and the last point is retail's Q.
+static const char *const wheelPointWeapons[ WEAPONWHEEL_POINTS ][ WEAPONWHEEL_VARIANTS ] = {
+	{ "weapon_chainsaw", "weapon_grabber", "weapon_fists", NULL },
+	{ "weapon_pistol", NULL, NULL, NULL },
+	{ "weapon_shotgun_double", "weapon_shotgun", NULL, NULL },
+	{ "weapon_machinegun", NULL, NULL, NULL },
+	{ "weapon_chaingun", NULL, NULL, NULL },
+	{ "weapon_handgrenade", NULL, NULL, NULL },
+	{ "weapon_plasmagun", NULL, NULL, NULL },
+	{ "weapon_rocketlauncher", NULL, NULL, NULL },
+	{ "weapon_bfg", NULL, NULL, NULL },
+	{ "weapon_soulcube", "weapon_bloodstone_passive", NULL, NULL },
+};
+
+// Weapons never on the wheel: the flashlight keeps its toggle key, the PDA is
+// not a weapon, and the artifact moves between its powered states itself.
+static const char *const wheelExcluded[] = {
+	"weapon_flashlight", "weapon_flashlight_new", "weapon_pda",
+	"weapon_bloodstone_active1", "weapon_bloodstone_active2", "weapon_bloodstone_active3",
+};
+
+// Retail Doom 3's line-art weapon icons (guis/hud.gui uses the same), drawn
+// at half their tile size as the HUD does; wide icons are 128x64 tiles.
+typedef struct {
+	const char *	weapon;
+	const char *	icon;
+	bool			wide;
+} wheelIcon_t;
+
+static const wheelIcon_t wheelIcons[] = {
+	{ "weapon_fists",			"guis/assets/hud/icons/fistw",				false },
+	{ "weapon_chainsaw",		"guis/assets/hud/icons/chainsaww",			true },
+	{ "weapon_pistol",			"guis/assets/hud/icons/pistolw",			false },
+	{ "weapon_shotgun",			"guis/assets/hud/icons/shotgunw",			true },
+	{ "weapon_machinegun",		"guis/assets/hud/icons/machinegunw",		true },
+	{ "weapon_chaingun",		"guis/assets/hud/icons/chaingunw",			true },
+	{ "weapon_handgrenade",		"guis/assets/hud/icons/grenadew",			false },
+	{ "weapon_plasmagun",		"guis/assets/hud/icons/plasmagunw",			true },
+	{ "weapon_rocketlauncher",	"guis/assets/hud/icons/rocketlauncherw",	true },
+	{ "weapon_bfg",				"guis/assets/hud/icons/bfgw",				true },
+	{ "weapon_soulcube",		"guis/assets/hud/icons/scubew",				false },
+};
+
+// colours of the sigil (docs/dev/weapon-wheel.md, "What it shows")
+static const idVec3 wheelEmber( 0.85f, 0.20f, 0.05f );
+static const idVec3 wheelFire( 1.00f, 0.48f, 0.12f );
+static const idVec3 wheelHot( 1.00f, 0.86f, 0.55f );
+static const idVec3 wheelBone( 0.80f, 0.74f, 0.66f );
+static const idVec3 wheelDry( 0.55f, 0.12f, 0.08f );
+static const idVec3 wheelText( 1.00f, 0.90f, 0.78f );
+
+static bool WheelExcluded( const char *weapon ) {
+	for ( int i = 0; i < (int)( sizeof( wheelExcluded ) / sizeof( wheelExcluded[0] ) ); i++ ) {
+		if ( !idStr::Icmp( weapon, wheelExcluded[i] ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static int WheelRealMs( void ) {
+	return sys->Milliseconds();
+}
+
+static float WheelClamp01( float value ) {
+	return idMath::ClampFloat( 0.0f, 1.0f, value );
+}
+
+// an ember's flicker: a few unrelated sines, 0.64 to 1
+static float WheelFlicker( int nowMs, float seed ) {
+	const float t = (float)nowMs;
+	const float wave = 0.5f * idMath::Sin( t * 0.013f + seed * 1.7f ) + 0.3f * idMath::Sin( t * 0.031f + seed * 4.1f ) + 0.2f * idMath::Sin( t * 0.071f + seed * 2.3f );
+	return 0.82f + 0.18f * wave;
+}
+
+static bool WheelReducedMotion( void ) {
+	return cvarSystem->GetCVarBool( "ui_retainedReducedMotion" );
+}
+
+/*
+================
+idWeaponWheel::idWeaponWheel
+================
+*/
+idWeaponWheel::idWeaponWheel() {
+	owner = NULL;
+	gui = NULL;
+	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+		points[p].numSlots = 0;
+		points[p].remembered = -1;
+		heat[p] = 0.0f;
+	}
+	for ( int i = 0; i < MAX_WEAPONS; i++ ) {
+		slotDefs[i] = NULL;
+		slotIconWide[i] = false;
+	}
+	holding = false;
+	consumed = false;
+	shown = false;
+	holdStartMs = 0;
+	shownMs = 0;
+	lastAngles[0] = lastAngles[1] = 0;
+	cursor.Zero();
+	stickMode = false;
+	attackWasDown = false;
+	lit = -1;
+	steppedSlot = -1;
+	loggedWeapon = -1;
+	lastDrawMs = 0;
+	openFrac = 0.0f;
+	timeScale = 1.0f;
+	takeFlash = 0.0f;
+	takePoint = -1;
+}
+
+/*
+================
+idWeaponWheel::Init
+================
+*/
+void idWeaponWheel::Init( idPlayer *player ) {
+	Shutdown();
+	owner = player;
+	gui = NULL;
+	Resolve();
+
+	if ( owner == NULL || owner->entityNumber != gameLocal.localClientNum ) {
+		return;
+	}
+	gui = uiManager->FindGui( "guis/weaponwheel.gui", true, false, true );
+	if ( gui != NULL ) {
+		gui->Activate( true, WheelRealMs() );
+	}
+	// precache what the first opening would otherwise load
+	for ( int i = 0; i < MAX_WEAPONS; i++ ) {
+		if ( slotIcons[i].Length() ) {
+			declManager->FindMaterial( slotIcons[i] );
+		}
+	}
+	declManager->FindMaterial( "guis/assets/hud/icons/scube2w" );
+	declManager->FindSound( "opend3_wheel_open" );
+	declManager->FindSound( "opend3_wheel_whisper" );
+	declManager->FindSound( "opend3_wheel_tick" );
+	declManager->FindSound( "opend3_wheel_take" );
+}
+
+/*
+================
+idWeaponWheel::Shutdown
+================
+*/
+void idWeaponWheel::Shutdown( void ) {
+	if ( holding || shown ) {
+		cvarSystem->SetCVarInteger( "ui_radialOwner", 0 );
+	}
+	holding = false;
+	consumed = false;
+	shown = false;
+	lit = -1;
+	steppedSlot = -1;
+	openFrac = 0.0f;
+	takeFlash = 0.0f;
+	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+		heat[p] = 0.0f;
+	}
+	if ( timeScale != 1.0f ) {
+		ApplyTimeScale( 1.0f );
+	}
+}
+
+/*
+================
+idWeaponWheel::Resolve
+
+Puts each of the owner's def_weapon<n> on the point that names it. A cycling
+weapon no point names (a mod's) goes to a point this game leaves empty, or
+else joins point (slot mod 10).
+================
+*/
+void idWeaponWheel::Resolve( void ) {
+	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+		points[p].numSlots = 0;
+		points[p].remembered = -1;
+	}
+	for ( int i = 0; i < MAX_WEAPONS; i++ ) {
+		slotDefs[i] = NULL;
+		slotIcons[i].Clear();
+		slotIconWide[i] = false;
+	}
+	if ( owner == NULL ) {
+		return;
+	}
+
+	int pointOfSlot[ MAX_WEAPONS ];
+	int rankOfSlot[ MAX_WEAPONS ];
+	for ( int i = 0; i < MAX_WEAPONS; i++ ) {
+		pointOfSlot[i] = -1;
+		rankOfSlot[i] = WEAPONWHEEL_VARIANTS;
+		const char *weap = owner->spawnArgs.GetString( va( "def_weapon%d", i ) );
+		if ( !weap[0] || WheelExcluded( weap ) ) {
+			continue;
+		}
+		slotDefs[i] = gameLocal.FindEntityDef( weap, false );
+		if ( slotDefs[i] == NULL ) {
+			continue;
+		}
+		for ( int p = 0; p < WEAPONWHEEL_POINTS && pointOfSlot[i] < 0; p++ ) {
+			for ( int v = 0; v < WEAPONWHEEL_VARIANTS && wheelPointWeapons[p][v] != NULL; v++ ) {
+				if ( !idStr::Icmp( weap, wheelPointWeapons[p][v] ) ) {
+					pointOfSlot[i] = p;
+					rankOfSlot[i] = v;
+					break;
+				}
+			}
+		}
+		for ( int k = 0; k < (int)( sizeof( wheelIcons ) / sizeof( wheelIcons[0] ) ); k++ ) {
+			if ( !idStr::Icmp( weap, wheelIcons[k].weapon ) ) {
+				slotIcons[i] = wheelIcons[k].icon;
+				slotIconWide[i] = wheelIcons[k].wide;
+				break;
+			}
+		}
+	}
+
+	// named weapons first, in their point's order of preference
+	for ( int rank = 0; rank < WEAPONWHEEL_VARIANTS; rank++ ) {
+		for ( int i = 0; i < MAX_WEAPONS; i++ ) {
+			if ( pointOfSlot[i] < 0 || rankOfSlot[i] != rank ) {
+				continue;
+			}
+			point_t &point = points[ pointOfSlot[i] ];
+			if ( point.numSlots < WEAPONWHEEL_VARIANTS ) {
+				point.slots[ point.numSlots++ ] = i;
+			}
+		}
+	}
+
+	// then the cycling weapons no point names
+	for ( int i = 0; i < MAX_WEAPONS; i++ ) {
+		if ( slotDefs[i] == NULL || pointOfSlot[i] >= 0 || !owner->spawnArgs.GetBool( va( "weapon%d_cycle", i ) ) ) {
+			continue;
+		}
+		int target = -1;
+		for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+			if ( points[p].numSlots == 0 ) {
+				target = p;
+				break;
+			}
+		}
+		if ( target < 0 ) {
+			target = i % WEAPONWHEEL_POINTS;
+		}
+		if ( points[target].numSlots < WEAPONWHEEL_VARIANTS ) {
+			points[target].slots[ points[target].numSlots++ ] = i;
+		}
+	}
+
+	if ( g_weaponWheelDebug.GetBool() ) {
+		for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+			idStr line;
+			for ( int v = 0; v < points[p].numSlots; v++ ) {
+				line += va( " %d:%s", points[p].slots[v], slotDefs[ points[p].slots[v] ]->GetName() );
+			}
+			gameLocal.Printf( "weapon wheel: point %d:%s\n", p, line.c_str() );
+		}
+	}
+}
+
+/*
+================
+idWeaponWheel::SlotOwned
+================
+*/
+bool idWeaponWheel::SlotOwned( int slot ) const {
+	return owner != NULL && slot >= 0 && slot < MAX_WEAPONS && slotDefs[slot] != NULL && ( owner->inventory.weapons & ( 1 << slot ) ) != 0;
+}
+
+/*
+================
+idWeaponWheel::SlotUsable
+
+Owned, and with ammunition or allowed empty: what SelectWeapon asks.
+================
+*/
+bool idWeaponWheel::SlotUsable( int slot ) const {
+	if ( !SlotOwned( slot ) ) {
+		return false;
+	}
+	if ( owner->spawnArgs.GetBool( va( "weapon%d_allowempty", slot ) ) ) {
+		return true;
+	}
+#ifdef _D3XP
+	if ( slot == owner->weapon_bloodstone ) {
+		return true;
+	}
+#endif
+	return SlotHasAmmo( slot );
+}
+
+/*
+================
+idWeaponWheel::SlotHasAmmo
+================
+*/
+bool idWeaponWheel::SlotHasAmmo( int slot ) const {
+	if ( !SlotOwned( slot ) ) {
+		return false;
+	}
+	const char *weap = slotDefs[slot]->GetName();
+#ifdef _D3XP
+	return owner->inventory.HasAmmo( weap, true, owner ) != 0;
+#else
+	return owner->inventory.HasAmmo( weap ) != 0;
+#endif
+}
+
+/*
+================
+idWeaponWheel::SlotRounds
+
+Rounds of the slot's ammunition, the clip included, or -1 for a weapon that
+counts none.
+================
+*/
+int idWeaponWheel::SlotRounds( int slot ) const {
+	if ( !SlotOwned( slot ) ) {
+		return -1;
+	}
+	const char *ammoName = slotDefs[slot]->dict.GetString( "ammoType" );
+	if ( !ammoName[0] ) {
+		return -1;
+	}
+	const ammo_t type = idWeapon::GetAmmoNumForName( ammoName );
+	if ( type <= 0 || type >= AMMO_NUMTYPES ) {
+		return -1;
+	}
+	int rounds = owner->inventory.ammo[ type ];
+	if ( rounds < 0 ) {
+		return -1;
+	}
+#ifdef _D3XP
+	// the expansion keeps a clip's rounds apart from the inventory
+	if ( owner->inventory.clip[ slot ] > 0 ) {
+		rounds += owner->inventory.clip[ slot ];
+	}
+#endif
+	return rounds;
+}
+
+/*
+================
+idWeaponWheel::PickForPoint
+
+The slot a pick of the point would select, or -1: the partner of the weapon in
+hand when it is on this point, else the partner last taken from it, else the
+first usable in the point's order.
+================
+*/
+int idWeaponWheel::PickForPoint( int point ) const {
+	if ( point < 0 || point >= WEAPONWHEEL_POINTS || owner == NULL ) {
+		return -1;
+	}
+	const point_t &pt = points[point];
+	if ( point == lit && steppedSlot >= 0 && SlotUsable( steppedSlot ) ) {
+		return steppedSlot;
+	}
+	const int inHand = owner->idealWeapon;
+	for ( int v = 0; v < pt.numSlots; v++ ) {
+		if ( pt.slots[v] != inHand ) {
+			continue;
+		}
+		for ( int k = 1; k <= pt.numSlots; k++ ) {
+			const int candidate = pt.slots[ ( v + k ) % pt.numSlots ];
+			if ( SlotUsable( candidate ) ) {
+				return candidate;
+			}
+		}
+		return -1;
+	}
+	if ( pt.remembered >= 0 && SlotUsable( pt.remembered ) ) {
+		return pt.remembered;
+	}
+	for ( int v = 0; v < pt.numSlots; v++ ) {
+		if ( SlotUsable( pt.slots[v] ) ) {
+			return pt.slots[v];
+		}
+	}
+	return -1;
+}
+
+/*
+================
+idWeaponWheel::ShownSlotForPoint
+
+What the point shows: its pick, or an owned weapon that cannot be taken (dry),
+or the first weapon this game has for it (chalk).
+================
+*/
+int idWeaponWheel::ShownSlotForPoint( int point ) const {
+	const int pick = PickForPoint( point );
+	if ( pick >= 0 ) {
+		return pick;
+	}
+	const point_t &pt = points[point];
+	for ( int v = 0; v < pt.numSlots; v++ ) {
+		if ( SlotOwned( pt.slots[v] ) ) {
+			return pt.slots[v];
+		}
+	}
+	return pt.numSlots > 0 ? pt.slots[0] : -1;
+}
+
+/*
+================
+idWeaponWheel::PointForDirection
+
+Screen direction (y down) to point: 36 degree sectors centred on each point,
+clockwise from the top.
+================
+*/
+int idWeaponWheel::PointForDirection( float x, float y ) const {
+	float degrees = RAD2DEG( idMath::ATan16( x, -y ) );
+	if ( degrees < 0.0f ) {
+		degrees += 360.0f;
+	}
+	int point = (int)idMath::Floor( ( degrees + 18.0f ) / 36.0f );
+	return ( ( point % WEAPONWHEEL_POINTS ) + WEAPONWHEEL_POINTS ) % WEAPONWHEEL_POINTS;
+}
+
+/*
+================
+idWeaponWheel::Open
+================
+*/
+void idWeaponWheel::Open( int nowMs ) {
+	if ( shown ) {
+		return;
+	}
+	shown = true;
+	shownMs = nowMs;
+	if ( gui != NULL ) {
+		gui->Activate( true, nowMs );
+		gui->HandleNamedEvent( "wheelOpen" );
+	}
+	gameSoundWorld->PlayShaderDirectly( "opend3_wheel_open", WHEEL_CHANNEL_CHOIR );
+	gameSoundWorld->PlayShaderDirectly( "opend3_wheel_whisper", WHEEL_CHANNEL_WHISPER );
+	if ( g_weaponWheelDebug.GetBool() ) {
+		gameLocal.Printf( "weapon wheel: open\n" );
+	}
+}
+
+/*
+================
+idWeaponWheel::Take
+================
+*/
+void idWeaponWheel::Take( int point ) {
+	const int slot = PickForPoint( point );
+	if ( slot < 0 ) {
+		return;
+	}
+	points[point].remembered = slot;
+	takePoint = point;
+	takeFlash = 1.0f;
+	if ( g_weaponWheelDebug.GetBool() ) {
+		gameLocal.Printf( "weapon wheel: take point %d slot %d (%s)\n", point, slot, slotDefs[slot]->GetName() );
+	}
+	gameSoundWorld->PlayShaderDirectly( "opend3_wheel_take", WHEEL_CHANNEL_TAKE );
+	if ( slot != owner->idealWeapon ) {
+		owner->WeaponWheelPick( slot );
+	}
+}
+
+/*
+================
+idWeaponWheel::Finish
+
+The button came up, attack was pressed, or something closed the wheel.
+================
+*/
+void idWeaponWheel::Finish( bool take ) {
+	if ( take && lit >= 0 ) {
+		Take( lit );
+	}
+	if ( shown && g_weaponWheelDebug.GetBool() ) {
+		gameLocal.Printf( "weapon wheel: close\n" );
+	}
+	shown = false;
+	consumed = true;
+	lit = -1;
+	steppedSlot = -1;
+	cvarSystem->SetCVarInteger( "ui_radialOwner", 0 );
+	cvarSystem->SetCVarBool( "ui_radialCancel", false );
+}
+
+/*
+================
+idWeaponWheel::Cancel
+================
+*/
+void idWeaponWheel::Cancel( void ) {
+	if ( holding && !consumed ) {
+		Finish( false );
+	}
+}
+
+/*
+================
+idWeaponWheel::Step
+================
+*/
+void idWeaponWheel::Step( int direction ) {
+	if ( !holding || consumed || owner == NULL ) {
+		return;
+	}
+	// every usable weapon in point order, pairs one at a time
+	int order[ WEAPONWHEEL_POINTS * WEAPONWHEEL_VARIANTS ][ 2 ];
+	int count = 0;
+	int at = -1;
+	const int current = lit >= 0 ? PickForPoint( lit ) : owner->idealWeapon;
+	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+		for ( int v = 0; v < points[p].numSlots; v++ ) {
+			const int slot = points[p].slots[v];
+			if ( !SlotUsable( slot ) ) {
+				continue;
+			}
+			if ( slot == current ) {
+				at = count;
+			}
+			order[count][0] = p;
+			order[count][1] = slot;
+			count++;
+		}
+	}
+	if ( count == 0 ) {
+		return;
+	}
+	at = ( at < 0 ) ? ( direction > 0 ? 0 : count - 1 ) : ( ( at + direction ) % count + count ) % count;
+	if ( order[at][0] != lit ) {
+		gameSoundWorld->PlayShaderDirectly( "opend3_wheel_tick", WHEEL_CHANNEL_TICK );
+	}
+	lit = order[at][0];
+	steppedSlot = order[at][1];
+	// park the cursor on the point, so the mouse goes on from there
+	const float radians = DEG2RAD( lit * 36.0f );
+	cursor.Set( idMath::Sin( radians ) * WHEEL_CURSOR_RADIUS * 0.75f, -idMath::Cos( radians ) * WHEEL_CURSOR_RADIUS * 0.75f );
+	Open( WheelRealMs() );
+}
+
+/*
+================
+idWeaponWheel::Update
+================
+*/
+void idWeaponWheel::Update( const usercmd_t &cmd ) {
+	if ( owner == NULL || gui == NULL ) {
+		return;
+	}
+	const int nowMs = WheelRealMs();
+	const bool buttonDown = ( cmd.buttons & BUTTON_WEAPONWHEEL ) != 0;
+
+	if ( g_weaponWheelDebug.GetBool() && owner->currentWeapon != loggedWeapon ) {
+		loggedWeapon = owner->currentWeapon;
+		const char *weap = loggedWeapon >= 0 ? owner->spawnArgs.GetString( va( "def_weapon%d", loggedWeapon ) ) : "";
+		gameLocal.Printf( "weapon wheel: in hand slot %d (%s)\n", loggedWeapon, weap );
+	}
+	const bool attackDown = ( cmd.buttons & BUTTON_ATTACK ) != 0;
+
+	if ( buttonDown && !holding ) {
+		// the press
+		holding = true;
+		consumed = !owner->CanUseWeaponWheel();
+		shown = false;
+		holdStartMs = nowMs;
+		lastAngles[0] = cmd.angles[PITCH];
+		lastAngles[1] = cmd.angles[YAW];
+		cursor.Zero();
+		stickMode = false;
+		lit = -1;
+		steppedSlot = -1;
+		attackWasDown = attackDown;
+		if ( !consumed ) {
+			cvarSystem->SetCVarInteger( "ui_radialOwner", 1 );
+			cvarSystem->SetCVarBool( "ui_radialCancel", false );
+		}
+	} else if ( !buttonDown && holding ) {
+		// the release
+		if ( !consumed ) {
+			const bool tap = !shown && lit < 0 && nowMs - holdStartMs < WHEEL_TAP_MS;
+			Finish( true );
+			const int tapImpulse = g_weaponWheelTap.GetInteger();
+			if ( tap && tapImpulse >= 0 ) {
+				if ( g_weaponWheelDebug.GetBool() ) {
+					gameLocal.Printf( "weapon wheel: tap, impulse %d\n", tapImpulse );
+				}
+				owner->PerformImpulse( tapImpulse );
+			}
+		}
+		holding = false;
+		consumed = false;
+		return;
+	}
+
+	if ( !holding || consumed ) {
+		return;
+	}
+
+	if ( !owner->CanUseWeaponWheel() || cvarSystem->GetCVarBool( "ui_radialCancel" ) ) {
+		Finish( false );
+		return;
+	}
+
+	// attack takes the lit point at once
+	if ( attackDown && !attackWasDown ) {
+		Finish( true );
+		return;
+	}
+	attackWasDown = attackDown;
+
+	// the look input since the last frame: the view itself is held still
+	const short pitchDelta = (short)( cmd.angles[PITCH] - lastAngles[0] );
+	const short yawDelta = (short)( cmd.angles[YAW] - lastAngles[1] );
+	lastAngles[0] = cmd.angles[PITCH];
+	lastAngles[1] = cmd.angles[YAW];
+
+	const int oldLit = lit;
+	const float stickX = cvarSystem->GetCVarFloat( "ui_radialStickX" );
+	const float stickY = cvarSystem->GetCVarFloat( "ui_radialStickY" );
+	const bool controller = cvarSystem->GetCVarBool( "ui_radialStickActive" );
+	if ( controller && idMath::Sqrt( stickX * stickX + stickY * stickY ) >= WHEEL_STICK_THRESHOLD ) {
+		// the stick points; letting go keeps the point lit
+		stickMode = true;
+		const int point = PointForDirection( stickX, stickY );
+		if ( point != lit ) {
+			lit = point;
+			steppedSlot = -1;
+		}
+		cursor.Set( stickX, stickY );
+		cursor.Normalize();
+		cursor *= WHEEL_CURSOR_RADIUS * 0.75f;
+	} else if ( !controller || !stickMode ) {
+		// the mouse (or a stick whose direction is not published) moves a cursor
+		const float scale = controller ? cvarSystem->GetCVarFloat( "in_weaponWheelSensitivity" ) : g_weaponWheelSensitivity.GetFloat();
+		if ( pitchDelta != 0 || yawDelta != 0 ) {
+			stickMode = false;
+			cursor.x -= SHORT2ANGLE( yawDelta ) * scale;
+			cursor.y += SHORT2ANGLE( pitchDelta ) * scale;
+			const float length = cursor.Length();
+			if ( length > WHEEL_CURSOR_RADIUS ) {
+				cursor *= WHEEL_CURSOR_RADIUS / length;
+			}
+			if ( cursor.Length() >= WHEEL_DEAD_ZONE ) {
+				const int point = PointForDirection( cursor.x, cursor.y );
+				if ( point != lit ) {
+					lit = point;
+					steppedSlot = -1;
+				}
+			} else {
+				lit = -1;
+				steppedSlot = -1;
+			}
+		}
+	}
+
+	if ( !shown && ( nowMs - holdStartMs >= WHEEL_SHOW_DELAY_MS || lit >= 0 ) ) {
+		Open( nowMs );
+	}
+	if ( lit != oldLit && lit >= 0 ) {
+		gameSoundWorld->PlayShaderDirectly( "opend3_wheel_tick", WHEEL_CHANNEL_TICK );
+		if ( g_weaponWheelDebug.GetBool() ) {
+			const int slot = ShownSlotForPoint( lit );
+			gameLocal.Printf( "weapon wheel: lit point %d (%s)\n", lit, slot >= 0 ? slotDefs[slot]->GetName() : "empty" );
+		}
+	}
+}
+
+/*
+================
+idWeaponWheel::ApplyTimeScale
+================
+*/
+void idWeaponWheel::ApplyTimeScale( float scale ) {
+	timeScale = scale;
+	common->SetGameTimeScale( scale );
+}
+
+/*
+================
+idWeaponWheel::RequestViewEffects
+
+Single player only: the world softens round the view weapon while the wheel
+is open (the engine's own wheel focus), and slows.
+================
+*/
+void idWeaponWheel::RequestViewEffects( void ) {
+	if ( owner == NULL || gui == NULL ) {
+		return;
+	}
+	const int nowMs = WheelRealMs();
+	if ( gameLocal.isMultiplayer ) {
+		if ( timeScale != 1.0f ) {
+			ApplyTimeScale( 1.0f );
+		}
+		return;
+	}
+
+	// the world slows to g_weaponWheelSlowMo over 120 ms and comes back as fast
+	const float slow = g_weaponWheelSlowMo.GetFloat();
+	const float target = shown ? slow : 1.0f;
+	if ( timeScale != target ) {
+		const int elapsed = idMath::ClampInt( 0, 100, nowMs - lastDrawMs );
+		const float step = ( 1.0f - slow ) * (float)elapsed / (float)WHEEL_SLOWMO_MS;
+		float next = timeScale < target ? Min( target, timeScale + Max( step, 0.001f ) ) : Max( target, timeScale - Max( step, 0.001f ) );
+		if ( slow >= 1.0f ) {
+			next = 1.0f;
+		}
+		ApplyTimeScale( next );
+		if ( next == target && g_weaponWheelDebug.GetBool() ) {
+			gameLocal.Printf( "weapon wheel: world speed %.2f\n", next );
+		}
+	}
+
+	if ( openFrac > 0.0f ) {
+		renderViewDepthOfField_t dof;
+		dof.amount = openFrac * 0.85f;
+		dof.flags = VIEW_DOF_FOCUS_VIEW_WEAPON;
+		renderSystem->SetViewDepthOfField( dof );
+	}
+}
+
+/*
+================
+idWeaponWheel::SetColor
+================
+*/
+void idWeaponWheel::SetColor( const char *key, float r, float g, float b, float a ) {
+	const idStr base = key;
+	gui->SetStateFloat( ( base + "_r" ).c_str(), r );
+	gui->SetStateFloat( ( base + "_g" ).c_str(), g );
+	gui->SetStateFloat( ( base + "_b" ).c_str(), b );
+	gui->SetStateFloat( ( base + "_a" ).c_str(), a );
+}
+
+/*
+================
+idWeaponWheel::Draw
+================
+*/
+void idWeaponWheel::Draw( void ) {
+	if ( owner == NULL || gui == NULL ) {
+		return;
+	}
+	const int nowMs = WheelRealMs();
+	const int elapsed = lastDrawMs ? idMath::ClampInt( 0, 100, nowMs - lastDrawMs ) : 0;
+	lastDrawMs = nowMs;
+
+	// open and close
+	if ( shown ) {
+		openFrac = Min( 1.0f, openFrac + (float)elapsed / (float)WHEEL_OPEN_MS );
+	} else {
+		openFrac = Max( 0.0f, openFrac - (float)elapsed / (float)WHEEL_CLOSE_MS );
+	}
+	takeFlash = Max( 0.0f, takeFlash - (float)elapsed / 300.0f );
+
+	// flash in, slow out: a lit point flares in 60 ms and cools over 250 ms
+	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+		if ( p == lit && shown ) {
+			heat[p] = Min( 1.0f, heat[p] + (float)elapsed / 60.0f );
+		} else {
+			heat[p] = Max( 0.0f, heat[p] - (float)elapsed / 250.0f );
+		}
+	}
+
+	if ( openFrac <= 0.0f ) {
+		return;
+	}
+	UpdateGui( nowMs );
+	gui->Redraw( nowMs );
+}
+
+/*
+================
+idWeaponWheel::UpdateGui
+================
+*/
+void idWeaponWheel::UpdateGui( int nowMs ) {
+	const bool reduced = WheelReducedMotion();
+	const float open = openFrac * openFrac * ( 3.0f - 2.0f * openFrac );
+	const float since = (float)( nowMs - shownMs );
+	const bool sp = !gameLocal.isMultiplayer;
+	const float flicker = reduced ? 0.9f : WheelFlicker( nowMs, 0.0f );
+
+	gui->SetStateFloat( "open", open );
+	gui->SetStateFloat( "veil", open * ( sp ? 0.45f : 0.25f ) );
+	gui->SetStateFloat( "faces", open * ( sp ? 0.16f : 0.08f ) );
+	gui->SetStateFloat( "sigil", open * 0.30f * flicker );
+	gui->SetStateFloat( "sigil_rot", reduced ? 0.0f : idMath::AngleNormalize360( nowMs * 0.006f ) );
+
+	// the circle burns round in ten pieces, then the star is traced point to
+	// point from the bottom, each stroke with a spark at its burning end
+	for ( int k = 0; k < WEAPONWHEEL_ARCS; k++ ) {
+		const float burn = reduced ? 1.0f : WheelClamp01( ( since - k * 14.0f ) / 90.0f );
+		gui->SetStateFloat( va( "arc%d", k ), open * burn * 0.85f * flicker );
+	}
+	SetColor( "line", wheelFire.x, wheelFire.y, wheelFire.z, 1.0f );
+	for ( int k = 0; k < WEAPONWHEEL_LINES; k++ ) {
+		const float burn = reduced ? 1.0f : WheelClamp01( ( since - 110.0f - k * 55.0f ) / 120.0f );
+		gui->SetStateFloat( va( "l%d", k ), burn );
+		gui->SetStateFloat( va( "l%d_a", k ), open * ( burn > 0.0f ? 0.9f : 0.0f ) * ( reduced ? 1.0f : WheelFlicker( nowMs, 1.0f + k ) ) );
+		gui->SetStateFloat( va( "l%d_spark", k ), ( burn > 0.0f && burn < 1.0f ) ? open : 0.0f );
+	}
+	const float lightUp = reduced ? 1.0f : WheelClamp01( ( since - 60.0f ) / 200.0f );
+
+	// the points
+	const int inHand = owner->idealWeapon;
+	const idLangDict *language = common->GetLanguageDict();
+	for ( int p = 0; p < WEAPONWHEEL_POINTS; p++ ) {
+		// va() keeps a small ring of buffers, so the keys are built as idStr
+		const idStr key = va( "p%d", p );
+		const int slot = ShownSlotForPoint( p );
+		const bool owned = SlotOwned( slot );
+		const bool usable = PickForPoint( p ) >= 0;
+		const bool current = owned && slot == inHand;
+		bool holdsInHand = false;
+		for ( int v = 0; v < points[p].numSlots; v++ ) {
+			holdsInHand |= points[p].slots[v] == inHand;
+		}
+		const float h = heat[p];
+		const float ember = reduced ? 0.9f : WheelFlicker( nowMs, 3.7f * p );
+		const float a = open * lightUp;
+		const float flash = ( p == takePoint ) ? takeFlash : 0.0f;
+
+		// node: chalk, embers, or the hot flare of the lit point
+		idVec3 nodeColor = owned ? ( usable ? wheelFire : wheelDry ) : wheelBone;
+		nodeColor.Lerp( nodeColor, wheelHot, Max( h, flash ) );
+		const float nodeAlpha = points[p].numSlots == 0 ? 0.25f : ( owned ? 0.55f + 0.45f * h : 0.18f + 0.3f * h );
+		SetColor( ( key + "_n" ).c_str(), nodeColor.x, nodeColor.y, nodeColor.z, a * Min( 1.0f, nodeAlpha * ( owned ? ember : 1.0f ) + flash ) );
+		gui->SetStateFloat( ( key + "_brand" ).c_str(), holdsInHand ? a * ( 0.6f + 0.3f * ember ) : 0.0f );
+		// the lit point burns: an ember glow behind its icon, dull red where it cannot be taken
+		gui->SetStateFloat( ( key + "_glow" ).c_str(), a * Min( 1.0f, ( usable ? 0.9f : 0.4f ) * h * ember + 0.8f * flash ) );
+
+		// icon (or the weapon's name where no retail icon is installed)
+		idStr icon = slot >= 0 ? slotIcons[slot] : idStr();
+		idStr label;
+		if ( slot >= 0 && !icon.Length() ) {
+			label = slotDefs[slot]->dict.GetString( "inv_name", slotDefs[slot]->GetName() );
+			label = language->GetString( label );
+		}
+		gui->SetStateString( ( key + "_icon" ).c_str(), icon.c_str() );
+		gui->SetStateFloat( ( key + "_wide" ).c_str(), ( slot >= 0 && slotIconWide[slot] ) ? 1.0f : 0.0f );
+		gui->SetStateString( ( key + "_label" ).c_str(), label.c_str() );
+		idVec3 iconColor;
+		float iconAlpha;
+		if ( slot < 0 ) {
+			iconColor = wheelBone;
+			iconAlpha = 0.0f;
+		} else if ( !owned ) {
+			iconColor = wheelBone;
+			iconAlpha = 0.10f + 0.12f * h;
+		} else if ( !usable ) {
+			iconColor = wheelDry;
+			iconAlpha = 0.45f + 0.2f * h;
+		} else {
+			iconColor = wheelFire;
+			iconColor.Lerp( iconColor, current ? wheelHot : wheelFire, 0.5f );
+			iconColor.Lerp( iconColor, wheelHot, h );
+			iconAlpha = ( 0.62f + 0.38f * h ) * ( h > 0.0f ? ember : 1.0f );
+		}
+		SetColor( ( key + "_i" ).c_str(), iconColor.x, iconColor.y, iconColor.z, a * Min( 1.0f, iconAlpha + flash * 0.5f ) );
+
+		// the partner of a pair, small
+		int partner = -1;
+		for ( int v = 0; v < points[p].numSlots && partner < 0; v++ ) {
+			const int other = points[p].slots[v];
+			if ( other != slot && SlotOwned( other ) ) {
+				partner = other;
+			}
+		}
+		gui->SetStateString( ( key + "_alt" ).c_str(), partner >= 0 ? slotIcons[partner].c_str() : "" );
+		gui->SetStateFloat( ( key + "_altwide" ).c_str(), ( partner >= 0 && slotIconWide[partner] ) ? 1.0f : 0.0f );
+		gui->SetStateFloat( ( key + "_alt_a" ).c_str(), ( partner >= 0 && slotIcons[partner].Length() ) ? a * ( 0.35f + 0.25f * h ) : 0.0f );
+
+		// ammunition
+		const int rounds = SlotRounds( slot );
+		gui->SetStateString( ( key + "_ammo" ).c_str(), ( owned && rounds >= 0 ) ? va( "%d", rounds ) : "" );
+		idVec3 textColor = usable ? wheelText : wheelDry;
+		textColor.Lerp( textColor, wheelHot, h );
+		SetColor( ( key + "_t" ).c_str(), textColor.x, textColor.y, textColor.z, a * ( 0.55f + 0.45f * h ) );
+
+		// the soul cube's spiked halo turns when it is charged, as on the HUD
+		const bool charged = owned && SlotHasAmmo( slot ) && !idStr::Icmp( slotDefs[slot]->GetName(), "weapon_soulcube" );
+		gui->SetStateFloat( ( key + "_halo" ).c_str(), charged ? a * 0.7f : 0.0f );
+	}
+
+	// the centre names the lit point
+	const int litSlot = lit >= 0 ? ShownSlotForPoint( lit ) : -1;
+	idStr name, ammoLine, note;
+	if ( litSlot >= 0 ) {
+		name = language->GetString( slotDefs[litSlot]->dict.GetString( "inv_name", slotDefs[litSlot]->GetName() ) );
+		name.ToUpper();
+		const int rounds = SlotRounds( litSlot );
+		if ( !SlotOwned( litSlot ) ) {
+			note = language->GetString( "#str_233522" );
+		} else if ( PickForPoint( lit ) < 0 ) {
+			note = language->GetString( "#str_233521" );
+		} else if ( litSlot == inHand ) {
+			note = language->GetString( "#str_233520" );
+		}
+		if ( SlotOwned( litSlot ) && rounds >= 0 ) {
+			ammoLine = va( "%d", rounds );
+		}
+	}
+	gui->SetStateString( "name", name.c_str() );
+	gui->SetStateString( "ammo", ammoLine.c_str() );
+	gui->SetStateString( "note", note.c_str() );
+	const float centerHeat = lit >= 0 ? heat[lit] : 0.0f;
+	idVec3 nameColor = wheelText;
+	nameColor.Lerp( wheelText, wheelHot, centerHeat );
+	SetColor( "name", nameColor.x, nameColor.y, nameColor.z, open * lightUp * ( 0.35f + 0.65f * centerHeat ) );
+	gui->SetStateFloat( "shade", open * 0.6f );
+
+	// the cursor: an ember where the mouse points
+	const bool showCursor = holding && !consumed && !stickMode;
+	gui->SetStateFloat( "cx", WHEEL_CENTER_X + cursor.x );
+	gui->SetStateFloat( "cy", WHEEL_CENTER_Y + cursor.y );
+	gui->SetStateFloat( "cur_a", showCursor ? open * flicker : 0.0f );
+}

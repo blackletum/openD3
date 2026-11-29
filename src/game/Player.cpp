@@ -1462,6 +1462,9 @@ void idPlayer::Spawn( void ) {
 		objectiveSystemOpen = false;
 	}
 
+	// openD3: the weapon wheel resolves its points; only the local player loads its GUI
+	weaponWheel.Init( this );
+
 	SetLastHitTime( 0 );
 
 	// load the armor sound feedback
@@ -1594,6 +1597,7 @@ Release any resources used by the player.
 ==============
 */
 idPlayer::~idPlayer() {
+	weaponWheel.Shutdown();
 	delete weapon.GetEntity();
 	weapon = NULL;
 }
@@ -2055,6 +2059,9 @@ void idPlayer::Restore( idRestoreGame *savefile ) {
 
 	// create combat collision hull for exact collision detection
 	SetCombatModel();
+
+	// openD3: the weapon wheel is never saved; it comes back closed
+	weaponWheel.Init( this );
 }
 
 /*
@@ -3668,6 +3675,92 @@ void idPlayer::SelectWeapon( int num, bool force ) {
 }
 
 /*
+===============
+idPlayer::CanUseWeaponWheel
+
+openD3: whether the weapon wheel may open now (docs/dev/weapon-wheel.md).
+Both ends of a network game answer it from the same state, so the frozen view
+and the held-off attack agree with prediction.
+===============
+*/
+bool idPlayer::CanUseWeaponWheel( void ) const {
+	if ( health <= 0 || spectating || !weaponEnabled || hiddenWeapon || objectiveSystemOpen ) {
+		return false;
+	}
+	if ( gameLocal.inCinematic || privateCameraView || gameLocal.GetCamera() || influenceActive != INFLUENCE_NONE ) {
+		return false;
+	}
+	if ( weapon.GetEntity() == NULL || ( gameLocal.world != NULL && gameLocal.world->spawnArgs.GetBool( "no_Weapons" ) ) ) {
+		return false;
+	}
+	return true;
+}
+
+/*
+===============
+idPlayer::WeaponWheelHeld
+
+openD3: the weapon wheel's button is down in this usercmd and the wheel may open.
+===============
+*/
+bool idPlayer::WeaponWheelHeld( void ) const {
+	return ( usercmd.buttons & BUTTON_WEAPONWHEEL ) != 0 && CanUseWeaponWheel();
+}
+
+/*
+===============
+idPlayer::SelectWheelWeapon
+
+openD3: the weapon wheel's pick, on the server. SelectWeapon's checks without
+its toggles, so the weapon the wheel showed is the weapon selected.
+===============
+*/
+void idPlayer::SelectWheelWeapon( int num ) {
+	if ( gameLocal.isClient || num < 0 || num >= MAX_WEAPONS || num == weapon_pda ) {
+		return;
+	}
+	if ( health <= 0 || spectating || !weaponEnabled || hiddenWeapon || gameLocal.inCinematic || gameLocal.world->spawnArgs.GetBool( "no_Weapons" ) ) {
+		return;
+	}
+	if ( ( inventory.weapons & ( 1 << num ) ) == 0 ) {
+		return;
+	}
+	const char *weap = spawnArgs.GetString( va( "def_weapon%d", num ) );
+	if ( !weap[ 0 ] ) {
+		return;
+	}
+	if ( !( inventory.HasAmmo( weap ) ) && !spawnArgs.GetBool( va( "weapon%d_allowempty", num ) ) ) {
+		return;
+	}
+	if ( idealWeapon == num ) {
+		return;
+	}
+	idealWeapon = num;
+	UpdateHudWeapon();
+}
+
+/*
+===============
+idPlayer::WeaponWheelPick
+
+openD3: the local player's wheel took a weapon. A client asks the server.
+===============
+*/
+void idPlayer::WeaponWheelPick( int num ) {
+	if ( gameLocal.isClient ) {
+		idBitMsg	msg;
+		byte		msgBuf[MAX_EVENT_PARAM_SIZE];
+
+		msg.Init( msgBuf, sizeof( msgBuf ) );
+		msg.BeginWriting();
+		msg.WriteBits( num, 6 );
+		ClientSendEvent( EVENT_WEAPONWHEEL, &msg );
+		return;
+	}
+	SelectWheelWeapon( num );
+}
+
+/*
 =================
 idPlayer::DropWeapon
 =================
@@ -4858,7 +4951,8 @@ void idPlayer::UpdateViewAngles( void ) {
 	int i;
 	idAngles delta;
 
-	if ( !noclip && ( gameLocal.inCinematic || privateCameraView || gameLocal.GetCamera() || influenceActive == INFLUENCE_LEVEL2 || objectiveSystemOpen ) ) {
+	// openD3: the weapon wheel turns look input into its cursor, so the view holds
+	if ( ( !noclip && ( gameLocal.inCinematic || privateCameraView || gameLocal.GetCamera() || influenceActive == INFLUENCE_LEVEL2 || objectiveSystemOpen ) ) || WeaponWheelHeld() ) {
 		// no view changes at all, but we still want to update the deltas or else when
 		// we get out of this mode, our view will snap to a kind of random angle
 		UpdateDeltaViewAngles( viewAngles );
@@ -5535,6 +5629,20 @@ idPlayer::PerformImpulse
 */
 void idPlayer::PerformImpulse( int impulse ) {
 
+	// openD3: while the weapon wheel is held, next and previous weapon walk its
+	// lit point; the other weapon keys and the PDA close it and work as ever
+	if ( WeaponWheelHeld() ) {
+		if ( impulse == IMPULSE_14 || impulse == IMPULSE_15 ) {
+			if ( entityNumber == gameLocal.localClientNum ) {
+				weaponWheel.Step( impulse == IMPULSE_14 ? 1 : -1 );
+			}
+			return;
+		}
+		if ( entityNumber == gameLocal.localClientNum && ( ( impulse >= IMPULSE_0 && impulse <= IMPULSE_12 ) || impulse == IMPULSE_19 ) ) {
+			weaponWheel.Cancel();
+		}
+	}
+
 	if ( gameLocal.isClient ) {
 		idBitMsg	msg;
 		byte		msgBuf[MAX_EVENT_PARAM_SIZE];
@@ -5618,6 +5726,12 @@ void idPlayer::PerformImpulse( int impulse ) {
 }
 
 bool idPlayer::HandleESC( void ) {
+	// openD3: Escape closes the weapon wheel without a pick
+	if ( weaponWheel.IsHolding() && weaponWheel.IsShown() ) {
+		weaponWheel.Cancel();
+		return true;
+	}
+
 	if ( gameLocal.inCinematic ) {
 		return SkipCinematic();
 	}
@@ -6190,6 +6304,16 @@ void idPlayer::Think( void ) {
 	usercmd = gameLocal.usercmds[ entityNumber ];
 	buttonMask &= usercmd.buttons;
 	usercmd.buttons &= ~buttonMask;
+
+	// openD3: the weapon wheel holds the gun while it is held, and an attack
+	// pressed meanwhile stays off until it is let go (docs/dev/weapon-wheel.md)
+	if ( WeaponWheelHeld() ) {
+		buttonMask |= usercmd.buttons & BUTTON_ATTACK;
+		usercmd.buttons &= ~BUTTON_ATTACK;
+	}
+	if ( entityNumber == gameLocal.localClientNum ) {
+		weaponWheel.Update( gameLocal.usercmds[ entityNumber ] );
+	}
 
 	if ( gameLocal.inCinematic && gameLocal.skipCinematic ) {
 		return;
@@ -7799,6 +7923,15 @@ void idPlayer::ClientPredictionThink( void ) {
 	buttonMask &= usercmd.buttons;
 	usercmd.buttons &= ~buttonMask;
 
+	// openD3: as in Think, so prediction agrees with the server
+	if ( WeaponWheelHeld() ) {
+		buttonMask |= usercmd.buttons & BUTTON_ATTACK;
+		usercmd.buttons &= ~BUTTON_ATTACK;
+	}
+	if ( gameLocal.isNewFrame && entityNumber == gameLocal.localClientNum ) {
+		weaponWheel.Update( gameLocal.usercmds[ entityNumber ] );
+	}
+
 	if ( objectiveSystemOpen ) {
 		usercmd.forwardmove = 0;
 		usercmd.rightmove = 0;
@@ -8211,6 +8344,10 @@ bool idPlayer::ServerReceiveEvent( int event, int time, const idBitMsg &msg ) {
 	switch( event ) {
 		case EVENT_IMPULSE: {
 			PerformImpulse( msg.ReadBits( 6 ) );
+			return true;
+		}
+		case EVENT_WEAPONWHEEL: {
+			SelectWheelWeapon( msg.ReadBits( 6 ) );
 			return true;
 		}
 		default: {

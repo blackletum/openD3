@@ -1770,4 +1770,7 @@
 	"#str_233510"	"No VR runtime is installed"
 	"#str_233511"	"No VR headset answered"
 	"#str_233512"	"VR headset found: choose a VR Mode to use it"
+	"#str_233520"	"In hand"
+	"#str_233521"	"No ammunition"
+	"#str_233522"	"Not yet found"
 }

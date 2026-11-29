@@ -1779,4 +1779,7 @@
 	"#str_233510"	"Aucun runtime RV n'est installé"
 	"#str_233511"	"Aucun casque RV n'a répondu"
 	"#str_233512"	"Casque RV détecté : choisissez un Mode RV pour l'utiliser"
+	"#str_233520"	"En main"
+	"#str_233521"	"Plus de munitions"
+	"#str_233522"	"Pas encore trouvée"
 }

@@ -1817,4 +1817,7 @@
 	"#str_233510"	"Nie zainstalowano środowiska VR"
 	"#str_233511"	"Żadne gogle VR nie odpowiedziały"
 	"#str_233512"	"Znaleziono gogle VR: wybierz tryb VR, aby ich użyć"
+	"#str_233520"	"W dłoni"
+	"#str_233521"	"Brak amunicji"
+	"#str_233522"	"Jeszcze nie znaleziona"
 }

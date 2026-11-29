@@ -1770,4 +1770,7 @@
 	"#str_233510"	"Není nainstalováno prostředí VR"
 	"#str_233511"	"Žádný headset VR neodpověděl"
 	"#str_233512"	"Nalezen headset VR: zvolte režim VR, chcete-li ho použít"
+	"#str_233520"	"V ruce"
+	"#str_233521"	"Bez munice"
+	"#str_233522"	"Zatím nenalezeno"
 }

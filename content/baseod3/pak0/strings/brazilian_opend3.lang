@@ -1770,4 +1770,7 @@
 	"#str_233510"	"Nenhum runtime de RV instalado"
 	"#str_233511"	"Nenhum headset de RV respondeu"
 	"#str_233512"	"Headset de RV encontrado: escolha um Modo RV para usá-lo"
+	"#str_233520"	"Na mão"
+	"#str_233521"	"Sem munição"
+	"#str_233522"	"Ainda não encontrada"
 }

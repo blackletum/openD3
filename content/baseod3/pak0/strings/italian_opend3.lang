@@ -1779,4 +1779,7 @@
 	"#str_233510"	"Nessun runtime VR installato"
 	"#str_233511"	"Nessun visore VR ha risposto"
 	"#str_233512"	"Visore VR trovato: scegli una Modalità VR per usarlo"
+	"#str_233520"	"In mano"
+	"#str_233521"	"Nessuna munizione"
+	"#str_233522"	"Non ancora trovata"
 }

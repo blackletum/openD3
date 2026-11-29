@@ -586,6 +586,49 @@ release of Doom 3 (1.3.1 packs):
   - `timeDemoQuit` of an `.mvd` warns "Can't time 'nothing.mvd':
     multi-view demos are disabled for Doom 3's game API" and quits, where it
     failed silently and left the run waiting.
+- The weapon wheel ([weapon-wheel.md](weapon-wheel.md)), 2026-11-29, on the
+  staged build of its branch, Vulkan, a 1280x720 window, `ui_retained 0`,
+  `s_noSound 1`, `g_weaponWheelDebug 1`; input from a virtual controller
+  (`virtualController`, LB held for the wheel) and the engine's synthetic
+  mouse (`in_presentationViewProbe`):
+  - Doom 3, `game/alphalabs1` after `give all`: the wheel put each of the
+    player definition's weapons on its point by name. Holding LB opened it;
+    captures mid-opening, unlit and lit show the inverted pentagram burning in
+    over the level, the retail icons, ammunition, chalk for none and the ring
+    on the weapon in hand. Pointing the stick at point 6 lit the plasma gun and
+    releasing took it (the plasma gun was then in hand). With LB held, 1,600
+    counts of mouse motion through the ordinary mouse path lit the machine gun
+    and took it, and `getviewpos` read yaw 90.0 before, during and after: the
+    view held still. A 60 ms tap took the soul cube (impulse 9). The world ran
+    at 0.30 while the wheel was open and at 1.00 after each close.
+  - Multiplayer, a listen server on `game/mp/d3dm1` (deathmatch, loopback) and
+    one client: the server's own player took the rocket launcher; the client
+    took its fists, which went to the server as `EVENT_WEAPONWHEEL` and came
+    back in the snapshot (the client then had the fists in hand). Neither
+    slowed its world. Captures from both were looked at. The client's wheel
+    loads its icons at the client's spawn, after its level load, so they join
+    the "non pre-cached" warnings its HUD and view effects already give there.
+  - Resurrection of Evil: after the 85c34e0c5 sync `game-d3xp_x64` did not
+    load at all (`idSysLocal::DLL_GetFileName` had lost openD3's `game-`
+    prefix and looked for `game-d3xp_x64x64.dll`); restored. With only the
+    expansion's patch pack on this machine, its module was run on
+    `game/alphalabs1` from a base folder holding Doom 3's `base` and an empty
+    `d3xp`, with a temporary stand-in for RoE's player layout (grabber,
+    double-barrel and artifact inheriting Doom 3's fists, shotgun and soul
+    cube, at RoE's slot numbers, with its `weapontoggle0` and `weapontoggle3`).
+    The wheel put them on their points by name; it took the double-barrel and
+    then its partner the shotgun, the grabber and then the fists, and the
+    artifact; the world slowed and recovered each time; the expansion's
+    weapons without a known icon showed their names. Without the stand-in
+    the module drops the map at once in its own HUD code (`Unknown weapon in
+    decl 'weapon_bloodstone_passive'`). The expansion's first run re-executes
+    `default.cfg` (`g_xp_bind_run_once`), whose `unbindall` had removed
+    openD3's defaults (the wheel's Q and LB); it now runs
+    `opend3_defaults.cfg` after it.
+  - Not covered: a physical keyboard, mouse or controller; B and Escape to
+    cancel; the mouse wheel's step; reduced motion; OpenGL; screen shapes
+    other than 16:9; the sounds (not heard; their samples are in the retail
+    packs); Resurrection of Evil with its own content.
 
 That is all that has been run. In particular, nothing here is evidence for:
 playing past the first cinematic, combat, AI, the PDA beyond its first page,
@@ -606,9 +649,11 @@ run a map.
 Listed roughly by how much they block a player.
 
 1. **Resurrection of Evil is unverified.** The expansion mounts and its
-   module initialises, but no map has been loaded: the machine this was done
-   on has no complete RoE data, and with the patch pack alone the expansion's
-   main menu fails to parse. That needs repeating with a full install before
+   module initialises, but no map of its own has been loaded: the machine this
+   was done on has no complete RoE data, and with the patch pack alone the
+   expansion's main menu fails to parse. (Its module has run a Doom 3 map
+   only with a stand-in player definition; see the weapon wheel under
+   "Verified".) That needs repeating with a full install before
    deciding whether it is a GUI parser gap. The renderer carries
    `renderEntity_t::xrayIndex` and the sound world `SetSlowmo` only so the
    game compiles; neither has an effect. The expansion seats 16 players like
@@ -965,7 +1010,10 @@ Upstream folded its two game libraries into one module (CORE-07, game API
 64 with `gameImport_t::mode`). openD3 keeps its own module loader in
 `Common.cpp` (`game` and `game-d3xp`), its Doom 3 `gameImport_t` and its
 `meson.build` game targets; upstream's other `meson.build` changes, zlib-ng
-among them, are taken. The session and retained adapter keep openD3's side
+among them, are taken. `idSysLocal::DLL_GetFileName` (`sys_local.cpp`) must
+keep openD3's `game-` prefix beside upstream's `game_`: this sync dropped it,
+and `game-d3xp_x64` then went unfound until the weapon wheel's work restored
+it. The session and retained adapter keep openD3's side
 for upstream's Quake 4 multiplayer additions (the MP-12, MP-14, MP-16 and
 MP-18 votes, the server presets and weapon arenas, the weapon order dialog,
 Player Identity and the multiplayer HUD's settings) and for the server

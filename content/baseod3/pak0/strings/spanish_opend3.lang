@@ -1770,4 +1770,7 @@
 	"#str_233510"	"No hay ningún entorno de RV instalado"
 	"#str_233511"	"Ningún casco de RV ha respondido"
 	"#str_233512"	"Casco de RV detectado: elige un Modo RV para usarlo"
+	"#str_233520"	"En la mano"
+	"#str_233521"	"Sin munición"
+	"#str_233522"	"Aún no encontrada"
 }

@@ -724,6 +724,9 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 
 	const renderView_t *view = mutableView;
 
+	// openD3: the weapon wheel's soft focus is asked for before the world renders
+	player->weaponWheel.RequestViewEffects();
+
 	if ( g_skipViewEffects.GetBool() ) {
 		SingleView( hud, view );
 	} else {
@@ -743,4 +746,7 @@ void idPlayerView::RenderPlayerView( idUserInterface *hud ) {
 		renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );
 		renderSystem->DrawStretchPic( 10.0f, 380.0f, 64.0f, 64.0f, 0.0f, 0.0f, 1.0f, 1.0f, lagoMaterial );
 	}	
+
+	// openD3: the weapon wheel draws over the view and all its effects
+	player->weaponWheel.Draw();
 }

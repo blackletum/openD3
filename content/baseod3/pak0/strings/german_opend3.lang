@@ -1770,4 +1770,7 @@
 	"#str_233510"	"Keine VR-Laufzeit installiert"
 	"#str_233511"	"Kein VR-Headset hat geantwortet"
 	"#str_233512"	"VR-Headset gefunden: wähle einen VR-Modus, um es zu nutzen"
+	"#str_233520"	"In der Hand"
+	"#str_233521"	"Keine Munition"
+	"#str_233522"	"Noch nicht gefunden"
 }

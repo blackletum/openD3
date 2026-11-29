@@ -1770,4 +1770,7 @@
 	"#str_233510"	"Nincs telepített VR-futtatókörnyezet"
 	"#str_233511"	"Egy VR-headset sem válaszolt"
 	"#str_233512"	"VR-headset található: válassz VR módot a használatához"
+	"#str_233520"	"Kézben"
+	"#str_233521"	"Nincs lőszer"
+	"#str_233522"	"Még nem találtad meg"
 }

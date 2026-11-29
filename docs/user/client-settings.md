@@ -90,6 +90,23 @@ The performance presets choose these for you. **Balanced** and below use stencil
 
 These settings are saved like any other, so a settings file written by an earlier build keeps its old values: `g_showPlayerShadow 0`, and Prey's specular model in `r_correctspecular 1` and `r_normalizebumpmap 1`. Set them to `1`, `0` and `0` once for your shadow and Doom 3's lighting.
 
+## The Weapon Wheel
+
+Hold the weapon wheel button and an inverted pentagram burns in over the game, with your arsenal on its ten points. Move the mouse (or point the right stick) towards a weapon and let go of the button to take it. Weapons you have burn orange with their ammunition beneath; weapons you have not found yet are faint chalk outlines; a weapon out of ammunition smoulders dull red. The weapon in your hands has a ring round its point.
+
+- **Buttons.** Hold **Q**, or **LB** on a controller. A quick tap of Q (under a fifth of a second) still selects the soul cube, as Q did in Doom 3. Pressing attack while the wheel is open takes the weapon at once.
+- **Points.** Clockwise from the top, in the order of the number keys: fists and chainsaw (choosing that point again swaps between them), pistol, shotgun, machine gun, chaingun, grenades, plasma gun, rocket launcher, BFG 9000 and the soul cube. In Resurrection of Evil the grabber shares the fists' point, the double-barrel shotgun the shotgun's, and the artifact takes the soul cube's. The flashlight stays on its own key (F).
+- **Changing your mind.** Bring the mouse back to the middle and let go, or press Escape (B on a controller). The mouse wheel steps round the weapons you have while the wheel is open.
+- **While it is open** your view and your gun hold still, and you can still move. In single player the world slows down; in multiplayer it never does.
+- The wheel's buttons come from `opend3_defaults.cfg`; a settings file from an earlier build keeps its own bindings. Bind it yourself with `bind <key> _weaponWheel`.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `g_weaponWheelSlowMo` | `0.3` | How fast the world runs in single player while the wheel is open. `1` keeps full speed |
+| `g_weaponWheelSensitivity` | `12` | How far the mouse moves the wheel's cursor |
+| `g_weaponWheelTap` | `9` | What a quick tap of the button does, as an impulse: `9` is Doom 3's soul cube key, `-1` nothing |
+| `in_weaponWheelSensitivity` | `4` | The cursor speed for a controller whose stick direction the engine cannot read directly |
+
 ## Where Settings Are Saved
 
 Settings are written to `openD3Config.cfg` in your save folder, together with saves, screenshots and logs:

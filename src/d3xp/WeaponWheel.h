@@ -1,0 +1,121 @@
+/*
+===========================================================================
+
+openD3 weapon wheel
+Copyright (C) 2026 DarkMatter Productions
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+===========================================================================
+*/
+
+#ifndef __GAME_WEAPONWHEEL_H__
+#define __GAME_WEAPONWHEEL_H__
+
+/*
+===============================================================================
+
+	idWeaponWheel
+
+	The weapon wheel: an inverted pentagram whose ten points (five tips, five
+	corners of the inner pentagon, 36 degrees apart) hold the arsenal while
+	_weaponWheel is held. docs/dev/weapon-wheel.md is the design record.
+
+	Each idPlayer owns one. Only the local player's does anything: it reads its
+	own usercmds, draws guis/weaponwheel.gui and sends the pick. Everything that
+	both ends of a network game must agree on (the frozen view, the held-off
+	attack, the pick itself) lives in idPlayer and runs from the usercmd.
+
+	This file is the same in src/game and src/d3xp; _D3XP marks the expansion's
+	differences.
+
+===============================================================================
+*/
+
+const int WEAPONWHEEL_POINTS	= 10;
+const int WEAPONWHEEL_VARIANTS	= 4;		// weapons one point can hold
+const int WEAPONWHEEL_LINES		= 5;		// strokes of the star
+const int WEAPONWHEEL_ARCS		= 10;		// pieces of the circle
+const int WEAPONWHEEL_SLOTS		= 32;		// at least MAX_WEAPONS of either game (Player.h)
+
+class idWeaponWheel {
+public:
+							idWeaponWheel();
+
+	// resolves the points from the owner's def_weapon<n>; loads the GUI for the local player
+	void					Init( idPlayer *owner );
+	// closes without a pick and gives the world its time back
+	void					Shutdown( void );
+
+	// local player, once per new game frame, with the usercmd as it arrived
+	void					Update( const usercmd_t &cmd );
+	// local player, before the world renders: the soft focus
+	void					RequestViewEffects( void );
+	// local player, after the view and its effects
+	void					Draw( void );
+
+	bool					IsHolding( void ) const { return holding; }
+	bool					IsShown( void ) const { return shown; }
+	// next/previous weapon while open: walks the lit point round the owned weapons
+	void					Step( int direction );
+	// closes without a pick (Escape, a number key, death, a cinematic)
+	void					Cancel( void );
+
+private:
+	struct point_t {
+		int					slots[ WEAPONWHEEL_VARIANTS ];		// weapon slots, preferred first
+		int					numSlots;
+		int					remembered;							// slot last taken from this point, or -1
+	};
+
+	idPlayer *				owner;
+	idUserInterface *		gui;
+	point_t					points[ WEAPONWHEEL_POINTS ];
+	const idDeclEntityDef *	slotDefs[ WEAPONWHEEL_SLOTS ];
+	idStr					slotIcons[ WEAPONWHEEL_SLOTS ];
+	bool					slotIconWide[ WEAPONWHEEL_SLOTS ];
+
+	// input, local
+	bool					holding;			// the button is down
+	bool					consumed;			// taken or cancelled; waits for the release
+	bool					shown;				// the sigil is drawn
+	int						holdStartMs;
+	int						shownMs;
+	short					lastAngles[ 2 ];
+	idVec2					cursor;				// canvas units from the centre
+	bool					stickMode;			// the controller's stick points
+	bool					attackWasDown;
+	int						lit;				// lit point, or -1
+	int						steppedSlot;		// slot the step put on the lit point, or -1
+	int						loggedWeapon;		// g_weaponWheelDebug: the weapon in hand last logged
+
+	// presentation, real time
+	int						lastDrawMs;
+	float					openFrac;
+	float					heat[ WEAPONWHEEL_POINTS ];
+	float					timeScale;			// single player world speed applied
+	float					takeFlash;
+	int						takePoint;
+
+	void					Resolve( void );
+	void					Open( int nowMs );
+	void					Finish( bool take );
+	void					Take( int point );
+
+	bool					SlotOwned( int slot ) const;
+	bool					SlotUsable( int slot ) const;
+	bool					SlotHasAmmo( int slot ) const;
+	int						SlotRounds( int slot ) const;
+	int						PickForPoint( int point ) const;
+	int						ShownSlotForPoint( int point ) const;
+	int						PointForDirection( float x, float y ) const;
+
+	void					ApplyTimeScale( float scale );
+	void					UpdateGui( int nowMs );
+	void					SetColor( const char *key, float r, float g, float b, float a );
+};
+
+#endif /* !__GAME_WEAPONWHEEL_H__ */

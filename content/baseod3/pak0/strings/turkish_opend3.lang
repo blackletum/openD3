@@ -1760,4 +1760,7 @@
 	"#str_232541"	"Son silah"
 	"#str_100625"	"Bu bağlantı ayarlarıyla internette adanmış olmayan bir sunucu %d oyuncuya uygundur; daha fazlası için adanmış sunucu önerilir. Yine de adanmış olmayan sunucu başlatılsın mı?"
 	"#str_100626"	"Uyarı"
+	"#str_233520"	"Elinde"
+	"#str_233521"	"Cephane yok"
+	"#str_233522"	"Henüz bulunmadı"
 }

@@ -346,6 +346,10 @@ void idGameLocal::Init( void ) {
 		//We want to run this once after the base doom config file has run so we can
 		//have the correct xp binds
 		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "exec default.cfg\n" );
+		// openD3: the engine lays openD3's own defaults (the weapon wheel's
+		// buttons) over default.cfg at start-up; do the same here, or this
+		// first run's unbindall takes them away
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "exec opend3_defaults.cfg\n" );
 		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "seta g_xp_bind_run_once 1\n" );
 		cmdSystem->ExecuteCommandBuffer();
 	}

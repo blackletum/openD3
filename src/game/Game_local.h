@@ -727,6 +727,7 @@ const int	CINEMATIC_SKIP_DELAY	= SEC2MS( 2.0f );
 #include "Item.h"
 #include "PlayerView.h"
 #include "PlayerIcon.h"
+#include "WeaponWheel.h"
 #include "Player.h"
 #include "Mover.h"
 #include "Camera.h"

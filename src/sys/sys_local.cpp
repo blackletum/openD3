@@ -437,9 +437,12 @@ void idSysLocal::DLL_Unload(intptr_t dllHandle ) {
 
 void idSysLocal::DLL_GetFileName( const char *baseName, char *dllName, int maxLength ) {
 	// Arch-tagged openD3 module names (game_x64, renderer-vk_x64) are used
-	// as-is; everything else keeps the legacy CPUSTRING suffix behavior
+	// as-is; everything else keeps the legacy CPUSTRING suffix behavior.
+	// OPEND3: Resurrection of Evil's module is game-d3xp_<arch>; keep "game-"
+	// through upstream merges (the 85c34e0c5 sync dropped it).
 	const bool explicitGameModuleName =
 		idStr::Icmpn( baseName, "game_", 5 ) == 0 ||
+		idStr::Icmpn( baseName, "game-", 5 ) == 0 ||
 		idStr::Icmpn( baseName, "renderer-", 9 ) == 0;
 #ifdef _WIN32
 	if ( explicitGameModuleName ) {

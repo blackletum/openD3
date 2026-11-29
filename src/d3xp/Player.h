@@ -243,6 +243,7 @@ public:
 #ifdef _D3XP
 		EVENT_PICKUPNAME,
 #endif
+		EVENT_WEAPONWHEEL,		// openD3: client -> server, the weapon wheel's pick
 		EVENT_MAXEVENTS
 	};
 
@@ -293,6 +294,8 @@ public:
 	idUserInterface *		hud;				// MP: is NULL if not local player
 	idUserInterface *		objectiveSystem;
 	bool					objectiveSystemOpen;
+
+	idWeaponWheel			weaponWheel;		// openD3: docs/dev/weapon-wheel.md
 
 	int						weapon_soulcube;
 	int						weapon_pda;
@@ -389,6 +392,7 @@ public:
 
 public:
 	CLASS_PROTOTYPE( idPlayer );
+	friend class idWeaponWheel;			// openD3: reads the weapon in hand
 
 							idPlayer();
 	virtual					~idPlayer();
@@ -494,6 +498,11 @@ public:
 	void					NextBestWeapon( void );
 	void					PrevWeapon( void );
 	void					SelectWeapon( int num, bool force );
+	// openD3: the weapon wheel (docs/dev/weapon-wheel.md)
+	bool					CanUseWeaponWheel( void ) const;
+	bool					WeaponWheelHeld( void ) const;
+	void					SelectWheelWeapon( int num );
+	void					WeaponWheelPick( int num );
 	void					DropWeapon( bool died ) ;
 	void					StealWeapon( idPlayer *player );
 	void					AddProjectilesFired( int count );

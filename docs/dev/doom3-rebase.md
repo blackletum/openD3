@@ -731,11 +731,23 @@ release of Doom 3 (1.3.1 packs):
     pentagram's document. The first attempt was refused with "State ID is
     reserved by the GUI source contract: name"; the readout's weapon name is
     now `gui::title`. The pips' smaller size and the lit cell's dimmer box
-    were set after the run and have not been looked at. Not covered: the
+    were set after the run (and seen in the cursor dot's runs below). Not covered: the
     sigil's turning direction, multiplayer, Resurrection of Evil's tree, the
     Minimal layout (`ui_hudLayout 2`) and other screen shapes. The virtual
     controller's left bumper did not reach the wheel in two of the runs; the
     run that drew both styles bound the wheel to JOY1 to JOY6 in its script.
+  - The cursor dot (2026-11-29, two runs of one client, same settings, the
+    wheel bound to the bumpers in the script): in both styles and both
+    presentations (the retained documents and, with `ui_hudLayout 0`, the
+    stock GUIs) the dot showed dim at the centre on opening, ran to the rim
+    with the synthetic mouse (`in_presentationViewProbe`) and lit the machine
+    gun and the BFG, and sat half way out at a half push of the stick (the
+    soul cube lit). In the first run a released stick left the dot where the
+    stick last pointed, which looked like the neighbouring weapon; in the
+    second it settled on the lit point (the grenades) in both styles. The
+    smaller pips and dimmer lit cell set after the previous run were seen
+    here. Not covered: a physical mouse or stick, the mouse wheel's step
+    moving the dot, reduced motion.
 - Controller layouts (2026-11-29; the buttons are listed under "Controllers"
   in `docs/user/client-settings.md`). Classic is now `opend3_defaults.cfg`'s
   controller binds; Bumper Jumper and the one-handed left and right layouts

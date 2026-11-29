@@ -249,7 +249,7 @@ Its layers, all retail Doom 3 by name except the wheel's own textures:
 | Demonic faces drifting in the veil, at 7% | `gui/faces1` and `gui/faces2`, as the Hell monitors (`guis/demonic/hellface.gui`) use them |
 | The Baphomet sigil, turning slowly behind the star, at 16% | `guis/assets/common/pentagramfx2`, the death screen's |
 | The circle (ten arcs) and the five strokes | the wheel's own arc and stroke textures |
-| Nodes, sparks, the cursor, the ember glow, the brand | the wheel's own disc, glow and ring textures |
+| Nodes, sparks, the cursor dot, the ember glow, the brand | the wheel's own disc, dot, glow and ring textures |
 | Open: Hell's horror choir and a whisper | `sound/ed/hell/choir_cluster_loop3_horror`; one of `sound/vo/hell/whisper_death`, `whisper_life`, `sound/xian/unsettling/1shot_clutter_02`, `_04` |
 | A new point lights / a weapon is taken | the death screen's `sound/ed/gui/ping` and `ping2` |
 
@@ -272,7 +272,17 @@ filled (10.5); the sigil is built and then lit (trait 8).
 - Weapons without a retail icon in the installed packs (Resurrection of Evil's
   grabber, double-barrel and artifact, whose icons are in the expansion's packs
   under names openD3 does not know yet, or a mod's) show their name instead.
-- The mouse's cursor is a small mote; with a stick there is none.
+- A cursor dot shows where the aim is, for the mouse and the stick alike. It
+  follows the mouse's cursor, or the stick itself, tilt included (a half push
+  puts it half way out); once the stick is let go it settles on the lit point
+  itself, three quarters of the way out.
+  It eases over a few frames (35 ms), sits at 45% inside the dead zone, where
+  letting go takes nothing, and gathers in while it lights a point: its ring
+  tightens by a fifth and brightens with the point's heat. The HUD wheel's is a
+  hard teal dot in a hairline ring with a faint glow; the pentagram's is a hot
+  ember in a burnt ring (the brand's) with a flickering glow. The game writes
+  its place (`cx`, `cy`), the ring's radius (`cur_r`) and the colours of core,
+  ring and glow (`cur_c`, `cur_e`, `cur_g`).
 - With `ui_retainedReducedMotion 1` cells and strokes appear whole, the sigil
   holds still and flicker holds its mean.
 
@@ -293,10 +303,11 @@ player holds it; only the button bit and the final pick cross the network.
 
 `tools/ui/build_doom3_weapon_wheel.py` writes both GUIs, their materials
 (`materials/weaponwheel_opend3.mtr`), their sound shaders
-(`sound/weaponwheel_opend3.sndshd`) and ten small textures of openD3's own
+(`sound/weaponwheel_opend3.sndshd`) and twelve small textures of openD3's own
 (`guis/assets/opend3/wheel/`): for the pentagram a soft stroke, a 36 degree arc
 of the circle and a ring; for the HUD wheel a cell and its hairline, scan lines,
-and the readout plate and its hairline; for both a soft disc and a wide glow.
+the readout plate and its hairline, and the cursor's hairline ring; for both a
+soft disc, the cursor's hard dot and a wide glow.
 `--check` reports output that differs from what it would write. Everything else
 is retail Doom 3, referenced by name from the installed packs and never copied.
 

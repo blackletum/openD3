@@ -92,7 +92,7 @@ These settings are saved like any other, so a settings file written by an earlie
 
 ## The Weapon Wheel
 
-Hold the weapon wheel button and a ring of ten cells builds itself to the right of the screen's centre in the style of Doom 3's HUD, with your arsenal in it. Move the mouse (or point the right stick) towards a weapon and let go of the button to take it. Weapons you have are lit with their ammunition beneath and a pip at the rim; weapons you have not found yet are faint outlines; a weapon out of ammunition turns amber. The weapon in your hands has the brighter pip. Behind the wheel the scene goes out of focus while your gun stays sharp.
+Hold the weapon wheel button and a ring of ten cells builds itself to the right of the screen's centre in the style of Doom 3's HUD, with your arsenal in it. Move the mouse (or point the right stick) towards a weapon and let go of the button to take it; a dot shows where you are aiming, and its ring closes in when a weapon lights. Weapons you have are lit with their ammunition beneath and a pip at the rim; weapons you have not found yet are faint outlines; a weapon out of ammunition turns amber. The weapon in your hands has the brighter pip. Behind the wheel the scene goes out of focus while your gun stays sharp.
 
 Prefer Hell? `g_weaponWheelPentagram 1` draws the wheel as an inverted pentagram that burns in over the game, its weapons glowing orange, with Hell's whispers when it opens. Everything else works the same.
 

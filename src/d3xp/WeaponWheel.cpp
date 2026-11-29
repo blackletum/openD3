@@ -221,6 +221,10 @@ idWeaponWheel::idWeaponWheel() {
 	lastAngles[0] = lastAngles[1] = 0;
 	cursor.Zero();
 	stickMode = false;
+	aim.Zero();
+	aimLive = false;
+	dot.Zero();
+	dotMs = 0;
 	attackWasDown = false;
 	lit = -1;
 	steppedSlot = -1;
@@ -615,6 +619,7 @@ void idWeaponWheel::Open( int nowMs ) {
 	shown = true;
 	shownMs = nowMs;
 	loggedFocus = false;
+	dotMs = 0;		// the dot starts where the aim is, without sliding there
 	if ( gui != NULL ) {
 		gui->Activate( true, nowMs );
 		gui->HandleNamedEvent( "wheelOpen" );
@@ -804,6 +809,7 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 	const float stickX = cvarSystem->GetCVarFloat( "ui_radialStickX" );
 	const float stickY = cvarSystem->GetCVarFloat( "ui_radialStickY" );
 	const bool controller = cvarSystem->GetCVarBool( "ui_radialStickActive" );
+	aimLive = false;
 	if ( controller && idMath::Sqrt( stickX * stickX + stickY * stickY ) >= WHEEL_STICK_THRESHOLD ) {
 		// the stick points; letting go keeps the point lit
 		stickMode = true;
@@ -815,6 +821,14 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 		cursor.Set( stickX, stickY );
 		cursor.Normalize();
 		cursor *= WHEEL_CURSOR_RADIUS * 0.75f;
+		// the dot follows the stick itself, its tilt included; let go, it
+		// settles on the lit point (the cursor above)
+		aim.Set( stickX, stickY );
+		if ( aim.Length() > 1.0f ) {
+			aim.Normalize();
+		}
+		aim *= WHEEL_CURSOR_RADIUS;
+		aimLive = true;
 	} else if ( !controller || !stickMode ) {
 		// the mouse (or a stick whose direction is not published) moves a cursor
 		const float scale = controller ? cvarSystem->GetCVarFloat( "in_weaponWheelSensitivity" ) : g_weaponWheelSensitivity.GetFloat();
@@ -1252,9 +1266,34 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	digitColor.Lerp( st.digit, st.hot, centerHeat * 0.5f );
 	SetColor( "digit", digitColor.x, digitColor.y, digitColor.z, open * lightUp * ( 0.4f + 0.6f * centerHeat ) );
 
-	// the cursor: a mote where the mouse points
-	const bool showCursor = holding && !consumed && !stickMode;
-	PublishFloat( "cx", WHEEL_CENTER_X + cursor.x );
-	PublishFloat( "cy", WHEEL_CENTER_Y + cursor.y );
-	PublishFloat( "cur_a", showCursor ? open * ( hell ? flicker : breathe ) : 0.0f );
+	// the cursor dot, for the mouse and the stick alike: where the aim is,
+	// eased over a few frames. It is dimmer in the dead zone, where letting go
+	// takes nothing, and gathers in while it lights a point: its ring tightens
+	// and brightens with the point's heat. HUD: a hard teal dot in a hairline
+	// ring; pentagram: an ember in a burnt ring.
+	idVec2 target = aimLive ? aim : cursor;
+	if ( !aimLive && stickMode && lit >= 0 ) {
+		// the stick let go: the dot settles on the lit point itself
+		const float radians = DEG2RAD( lit * 36.0f );
+		target.Set( idMath::Sin( radians ) * WHEEL_CURSOR_RADIUS * 0.75f, -idMath::Cos( radians ) * WHEEL_CURSOR_RADIUS * 0.75f );
+	}
+	const int dotDt = nowMs - dotMs;
+	if ( dotMs == 0 || dotDt <= 0 || dotDt > 250 || reduced ) {
+		dot = target;
+	} else {
+		dot += ( target - dot ) * ( 1.0f - idMath::Exp( -dotDt / 35.0f ) );
+	}
+	dotMs = nowMs;
+	const bool showCursor = holding && !consumed;
+	const float aimed = WheelClamp01( ( dot.Length() - WHEEL_DEAD_ZONE * 0.5f ) / ( WHEEL_DEAD_ZONE * 0.5f ) );
+	const float locked = lit >= 0 ? heat[lit] : 0.0f;
+	const float dotAlpha = showCursor ? open * ( 0.45f + 0.55f * aimed ) * ( hell ? flicker : breathe ) : 0.0f;
+	idVec3 ringColor;
+	ringColor.Lerp( st.owned, st.hot, locked );
+	PublishFloat( "cx", WHEEL_CENTER_X + dot.x );
+	PublishFloat( "cy", WHEEL_CENTER_Y + dot.y );
+	PublishFloat( "cur_r", ( hell ? 10.0f : 8.0f ) * ( 1.0f - 0.22f * locked ) );
+	SetColor( "cur_c", st.hot.x, st.hot.y, st.hot.z, dotAlpha );
+	SetColor( "cur_e", ringColor.x, ringColor.y, ringColor.z, dotAlpha * ( 0.4f + 0.6f * locked ) );
+	SetColor( "cur_g", st.owned.x, st.owned.y, st.owned.z, dotAlpha * ( hell ? 0.55f + 0.45f * locked : 0.25f + 0.35f * locked ) );
 }

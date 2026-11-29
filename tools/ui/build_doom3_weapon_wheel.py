@@ -154,10 +154,23 @@ def point_contents(p: int, ix: float, iy: float, icon_h: float, halo_color: str)
     return parts
 
 
-def cursor(rgb: str) -> list[str]:
-    size = 22.0
-    return [window("Cursor", [f'rect "gui::cx" - {num(size / 2)}, "gui::cy" - {num(size / 2)}, {num(size)}, {num(size)}',
-                              'background "guis/opend3/wheel/disc"', f'matcolor {rgb}, "gui::cur_a"', "noevents 1"])]
+# the cursor dot per style: (glow size, ring material, core size), canvas units;
+# the ring's radius is gui::cur_r, which tightens while the dot lights a point
+CURSOR_HUD = (18.0, "guis/opend3/wheel/ring", 4.5)
+CURSOR_PENTAGRAM = (30.0, "guis/opend3/wheel/brand", 5.5)
+
+
+def cursor(style: tuple) -> list[str]:
+    """The cursor dot: a glow, a ring and a hard core at gui::cx, gui::cy, each
+    coloured by the game (cur_g, cur_e, cur_c)."""
+    glow, ring, core = style
+
+    def at(size: float) -> str:
+        return f'rect "gui::cx" - {num(size / 2)}, "gui::cy" - {num(size / 2)}, {num(size)}, {num(size)}'
+    return [window("CursorGlow", [at(glow), 'background "guis/opend3/wheel/glow"', f"matcolor {color('cur_g')}", "noevents 1"]),
+            window("CursorRing", ['rect "gui::cx" - "gui::cur_r", "gui::cy" - "gui::cur_r", "gui::cur_r" * 2, "gui::cur_r" * 2',
+                                  f'background "{ring}"', f"matcolor {color('cur_e')}", "noevents 1"]),
+            window("CursorDot", [at(core), 'background "guis/opend3/wheel/dot"', f"matcolor {color('cur_c')}", "noevents 1"])]
 
 
 def header(style: str) -> str:
@@ -247,7 +260,7 @@ def build_gui_pentagram() -> str:
                                      "textscale 0.21", "textalign 1", f"forecolor {color('digit')}", "noevents 1"]))
     parts.append(window("Note", [f"rect {num(CX - 110)}, {num(CY + 35)}, 220, 13", 'text "gui::note"', f'font "{FONT_LABEL}"',
                                  "textscale 0.15", "textalign 1", f"forecolor {color('name')}", "noevents 1"]))
-    parts += cursor("1, 0.75, 0.4")
+    parts += cursor(CURSOR_PENTAGRAM)
     return header("Hell's pentagram (g_weaponWheelPentagram 1)") + desktop(parts)
 
 
@@ -286,7 +299,7 @@ def build_gui_hud() -> str:
                                      "textscale 0.34", "textalign 1", f"forecolor {color('digit')}", "noevents 1"]))
     parts.append(window("Note", [f"rect {num(CX - 70)}, {num(CY + 13)}, 140, 12", 'text "gui::note"', f'font "{FONT_LABEL}"',
                                  "textscale 0.14", "textalign 1", f"forecolor {color('name')}", "noevents 1"]))
-    parts += cursor("0.7, 1, 1")
+    parts += cursor(CURSOR_HUD)
     return header("Doom 3's HUD (the default)") + desktop(parts)
 
 
@@ -300,7 +313,9 @@ def build_mtr() -> str:
         ("guis/opend3/wheel/glow", add, "guis/assets/opend3/wheel/glow.tga", "pentagram: the ember glow behind the lit point"),
         ("guis/opend3/wheel/shadeglow", "blend blend", "guis/assets/opend3/wheel/glow.tga", "pentagram: the soft backing behind the wheel"),
         ("guis/opend3/wheel/shade", "blend blend", "guis/assets/opend3/wheel/disc.tga", "pentagram: the dark well at the heart"),
-        ("guis/opend3/wheel/disc", add, "guis/assets/opend3/wheel/disc.tga", "both: nodes, sparks and the cursor"),
+        ("guis/opend3/wheel/disc", add, "guis/assets/opend3/wheel/disc.tga", "both: nodes and sparks"),
+        ("guis/opend3/wheel/dot", add, "guis/assets/opend3/wheel/dot.tga", "both: the cursor dot's hard core"),
+        ("guis/opend3/wheel/ring", add, "guis/assets/opend3/wheel/ring.tga", "HUD: the cursor dot's hairline ring"),
         ("guis/opend3/wheel/cell", "blend blend", "guis/assets/opend3/wheel/cell.tga", "HUD: a cell's plate"),
         ("guis/opend3/wheel/celledge", add, "guis/assets/opend3/wheel/celledge.tga", "HUD: a cell's glowing hairline"),
         ("guis/opend3/wheel/scan", "blend blend", "guis/assets/opend3/wheel/scan.tga", "HUD: scan lines over the ring"),
@@ -395,6 +410,26 @@ def tex_disc() -> bytes:
     def a(x, y):
         r = math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) / (n / 2)
         return min(1.0, 0.9 * gauss(r, 0.16) + 0.35 * gauss(r, 0.42)) * max(0.0, min(1.0, (1.0 - r) * 8))
+    return tga(n, n, a)
+
+
+def tex_dot() -> bytes:
+    """A hard round dot, its edge a pixel of antialiasing at 32 px."""
+    n = 32
+
+    def a(x, y):
+        r = math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2)
+        return max(0.0, min(1.0, 0.86 * n / 2 - r + 0.5))
+    return tga(n, n, a)
+
+
+def tex_ring() -> bytes:
+    """A hairline ring at 82 % of the radius, 3 px thick at 64 px."""
+    n = 64
+
+    def a(x, y):
+        d = abs(math.hypot(x + 0.5 - n / 2, y + 0.5 - n / 2) - 0.82 * n / 2)
+        return max(0.0, min(1.0, 1.5 - d + 0.5))
     return tga(n, n, a)
 
 
@@ -514,6 +549,7 @@ def build_rui() -> tuple[bytes, bytes]:
     """The retained documents, from the same geometry (doom3_weapon_wheel_rui.py)."""
     import json
     import doom3_weapon_wheel_rui as rui
+    rui.CURSORS = {"hud": CURSOR_HUD, "pentagram": CURSOR_PENTAGRAM}
     hud = rui.build_hud(H_R_IN, H_R_OUT, H_SECTOR_HALF_DEG, H_CHAMFER, H_ICON_R, H_ICON_H,
                         (H_PLATE_W, H_PLATE_H, H_PLATE_CUT))
     pentagram = rui.build_pentagram(R_RING, R_INNER, R_ICON_INNER, R_ICON_TIP, P_ICON_H, TIP_ORDER)
@@ -532,6 +568,8 @@ def outputs() -> dict[Path, bytes]:
         SND: build_snd().encode("ascii"),
         TEX / "stroke.tga": tex_stroke(),
         TEX / "disc.tga": tex_disc(),
+        TEX / "dot.tga": tex_dot(),
+        TEX / "ring.tga": tex_ring(),
         TEX / "glow.tga": tex_glow(),
         TEX / "brand.tga": tex_brand(),
         TEX / "arc.tga": tex_arc(),

@@ -99,6 +99,10 @@ private:
 	short					lastAngles[ 2 ];
 	idVec2					cursor;				// canvas units from the centre
 	bool					stickMode;			// the controller's stick points
+	idVec2					aim;				// the stick's own tilt, canvas units from the centre
+	bool					aimLive;			// the stick is past its threshold this frame
+	idVec2					dot;				// the cursor dot as drawn, eased towards the aim
+	int						dotMs;				// when the dot last moved, or 0 to place it at once
 	bool					attackWasDown;
 	int						lit;				// lit point, or -1
 	int						steppedSlot;		// slot the step put on the lit point, or -1

@@ -569,10 +569,22 @@ windowDef Desktop {
 			forecolor "gui::name_r", "gui::name_g", "gui::name_b", "gui::name_a"
 			noevents 1
 		}
-		windowDef Cursor {
-			rect "gui::cx" - 11, "gui::cy" - 11, 22, 22
-			background "guis/opend3/wheel/disc"
-			matcolor 0.7, 1, 1, "gui::cur_a"
+		windowDef CursorGlow {
+			rect "gui::cx" - 9, "gui::cy" - 9, 18, 18
+			background "guis/opend3/wheel/glow"
+			matcolor "gui::cur_g_r", "gui::cur_g_g", "gui::cur_g_b", "gui::cur_g_a"
+			noevents 1
+		}
+		windowDef CursorRing {
+			rect "gui::cx" - "gui::cur_r", "gui::cy" - "gui::cur_r", "gui::cur_r" * 2, "gui::cur_r" * 2
+			background "guis/opend3/wheel/ring"
+			matcolor "gui::cur_e_r", "gui::cur_e_g", "gui::cur_e_b", "gui::cur_e_a"
+			noevents 1
+		}
+		windowDef CursorDot {
+			rect "gui::cx" - 2.25, "gui::cy" - 2.25, 4.5, 4.5
+			background "guis/opend3/wheel/dot"
+			matcolor "gui::cur_c_r", "gui::cur_c_g", "gui::cur_c_b", "gui::cur_c_a"
 			noevents 1
 		}
 	}

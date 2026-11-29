@@ -168,15 +168,31 @@ def centre_readout(doc: WheelDocument, name_face: str, name_size: float, name_ba
     return nodes
 
 
-def cursor(doc: WheelDocument, rgb) -> dict:
-    doc.numbers("cx", "cy", "cur_a")
-    size = u(22)
-    node = picture("cursor", "guis/assets/opend3/wheel/disc", 0, 0, size, size, tint=(*rgb, 1), opacity=0,
-                   blend="additive")
-    node["properties"]["transform"] = ui.transform()
-    doc.opacity(node, S("cur_a"))
-    doc.bind("cursor.place", node["id"], "transform", [op("*", U, S("cx")), op("*", U, S("cy")), 1, 1, 0])
-    return node
+CURSORS: dict = {}      # set by build_doom3_weapon_wheel.py: (glow size, ring material, core size) per style
+RING_IMAGES = {"guis/opend3/wheel/ring": "guis/assets/opend3/wheel/ring",
+               "guis/opend3/wheel/brand": "guis/assets/opend3/wheel/brand"}
+
+
+def cursor(doc: WheelDocument, which: str) -> dict:
+    """The cursor dot, as the GUI draws it: a glow, a ring whose radius is
+    gui::cur_r and a hard core, each tinted by the game (cur_g, cur_e, cur_c),
+    all at gui::cx, gui::cy."""
+    glow, ring, core = CURSORS[which]
+    doc.numbers("cx", "cy", "cur_r")
+    doc.colours("cur_c", "cur_e", "cur_g")
+    rest = 8.0 if which == "hud" else 10.0       # the ring's radius at rest; the art is drawn for it
+    place = [op("*", U, S("cx")), op("*", U, S("cy"))]
+    nodes = []
+    for ident, source, size, key, scaled in (("cursor-glow", "guis/assets/opend3/wheel/glow", glow, "cur_g", False),
+                                             ("cursor-ring", RING_IMAGES[ring], rest * 2, "cur_e", True),
+                                             ("cursor-dot", "guis/assets/opend3/wheel/dot", core, "cur_c", False)):
+        node = picture(ident, source, 0, 0, u(size), u(size), blend="additive")
+        node["properties"]["transform"] = ui.transform()
+        doc.bind(f"{ident}.colour", ident, "image-color", colour_of(key))
+        scale = op("/", S("cur_r"), rest) if scaled else 1
+        doc.bind(f"{ident}.place", ident, "transform", [*place, scale, scale, 0])
+        nodes.append(node)
+    return full("cursor", nodes)
 
 
 def frame(doc: WheelDocument, ident: str, screen: list, wheel: list) -> dict:
@@ -278,7 +294,7 @@ def build_hud(r_in: float, r_out: float, half_deg: float, cut: float, icon_r: fl
     doc.opacity(plate_edge, S("plate_e"))
     wheel += [plate_fill, plate_edge]
     wheel += centre_readout(doc, "bank", u(11), CY - u(14), u(19), CY + u(7), CY + u(21))
-    wheel.append(cursor(doc, (0.7, 1, 1)))
+    wheel.append(cursor(doc, "hud"))
     root = frame(doc, "hud", [], wheel)
     return doc.build(root, {"canvas": {"height": 720, "minWidth": 960},
                             "extensions": {"opend3": {"reference": "docs/dev/weapon-wheel.md", "stock": "guis/weaponwheel.gui"}}})
@@ -378,7 +394,7 @@ def build_pentagram(r_ring: float, r_inner: float, r_icon_inner: float, r_icon_t
             wheel.append(soul_halo(doc, ix, iy, icon_h, rotation=op("*", -2 * ROTATE, S("sigil_rot"))))
         wheel += point_contents(doc, p, ix, iy, icon_h)
     wheel += centre_readout(doc, "an", u(12), CY + u(16), u(10.5), CY + u(31), CY + u(44))
-    wheel.append(cursor(doc, (1, 0.75, 0.4)))
+    wheel.append(cursor(doc, "pentagram"))
     root = frame(doc, "pentagram", [faces, faces2], wheel)
     return doc.build(root, {"canvas": {"height": 720, "minWidth": 960},
                             "extensions": {"opend3": {"reference": "docs/dev/weapon-wheel.md",

@@ -97,6 +97,7 @@ private:
 	int						holdStartMs;
 	int						shownMs;
 	short					lastAngles[ 2 ];
+	short					lastMouse[ 2 ];		// the usercmd's running mouse counts (mx, my) last read
 	idVec2					cursor;				// canvas units from the centre
 	bool					stickMode;			// the controller's stick points
 	idVec2					aim;				// the stick's own tilt, canvas units from the centre
@@ -137,6 +138,9 @@ private:
 	int						PickForPoint( int point ) const;
 	int						ShownSlotForPoint( int point ) const;
 	int						PointForDirection( float x, float y ) const;
+	float					CursorRim( void ) const;
+	float					CursorDeadZone( void ) const;
+	void					BoundCursor( void );
 
 	void					ApplyTimeScale( float scale );
 	void					UpdateGui( int nowMs );

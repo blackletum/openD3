@@ -1978,6 +1978,11 @@ void idUsercmdGenLocal::MouseProbe( void ) {
 		const int counts = static_cast<int>( mouseProbeRemainder );
 		mouseProbeRemainder -= counts;
 		mouseDx += counts;
+#if defined( OPEND3 )
+		// openD3: and into the running counts (usercmd mx) a real mouse also
+		// advances, which the weapon wheel's cursor reads
+		continuousMouseX += counts;
+#endif
 	}
 	mouseProbeLastMsec = now;
 }

@@ -109,7 +109,7 @@ Prefer Hell? `g_weaponWheelPentagram 1` draws the wheel as an inverted pentagram
 | `g_weaponWheelPentagram` | `0` | `1` draws Hell's pentagram instead of the HUD-style ring |
 | `ui_weaponWheelOffset` | `27` | How far right of the centre the wheel sits, as a percentage of the screen's width; `0` centres it, negative values move it left |
 | `g_weaponWheelSlowMo` | `0.3` | How fast the world runs in single player while the wheel is open. `1` keeps full speed |
-| `g_weaponWheelSensitivity` | `12` | How far the mouse moves the wheel's cursor |
+| `g_weaponWheelMouseSpeed` | `0.9` | How far the mouse moves the wheel's cursor, per count of raw mouse motion; your mouse sensitivity and inverted look do not change it |
 | `g_weaponWheelTap` | `9` | What a quick tap of the button does, as an impulse: `9` is Doom 3's soul cube key, `-1` nothing |
 | `in_weaponWheelSensitivity` | `4` | The cursor speed for a controller whose stick direction the engine cannot read directly |
 

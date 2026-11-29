@@ -126,15 +126,27 @@ the usercmd). Hold it to open the wheel, release it to take the lit point.
   `ClientPredictionThink`), so prediction agrees with the server. Attack stays
   held off after the wheel closes until the button is let go, so taking a
   weapon with attack never fires it.
-- **Mouse cursor.** The cursor is the change in the usercmd's view angles
-  while the view is held, at `g_weaponWheelSensitivity` canvas units per degree
-  (default 12: about eight degrees of mouse look cross the wheel), clamped to
-  100 units. Inside 30 units nothing is lit.
+- **Mouse cursor.** The cursor moves by the mouse's raw counts, the usercmd's
+  running `mx` and `my` read since the last frame, at `g_weaponWheelMouseSpeed`
+  canvas units per count (default 0.9: about 170 counts from the centre to the
+  rim, as openQ4's wheel). The view's sensitivity, inverted pitch, smoothing
+  and acceleration do not change it, and the view angles' share of the same
+  motion is ignored. A frame without mouse counts leaves the cursor alone
+  unless a controller is the input (below).
+- **Clipping.** The cursor's travel ends on the wheel's outer rim: the HUD
+  cells' outer edge (150 units) or the pentagram's circle (124). A push past
+  the rim holds it there and further motion slides it round the ring; none of
+  the overshoot is kept, so reversing the mouse starts back at once. Inside
+  27% of the rim (40 and 33 units) nothing is lit. Stepping with the mouse
+  wheel turns a cursor that is out on the ring to the new point at the same
+  reach, so the next motion does not light the old point again; one in the
+  dead zone stays there. This is openQ4's wheel's behaviour.
 - **Stick.** The engine publishes the look stick's raw deflection
   (`ui_radialStickX/Y`, `ui_radialStickActive`, before dead zone and inversion);
   the wheel uses its direction directly when the controller was the last
-  input. Otherwise it falls back to the stick-driven angle change at
-  `in_weaponWheelSensitivity`.
+  input; a full push reaches the rim. Otherwise it falls back to the
+  stick-driven angle change at `in_weaponWheelSensitivity` canvas units per
+  degree, bounded the same way.
 - The wheel will not open while dead, spectating, in a cinematic, with the PDA
   open, in a `no_Weapons` map or without a weapon entity. Number keys still
   work while it is open and close it.
@@ -362,7 +374,7 @@ under `OPEND3`) forwards each `gui::` key the document declares.
 | --- | --- | --- |
 | `g_weaponWheelPentagram` | 0 | 1 draws Hell's pentagram instead of the HUD wheel |
 | `g_weaponWheelSlowMo` | 0.3 | single-player time scale while open; 1 turns the slow-down off |
-| `g_weaponWheelSensitivity` | 12 | mouse cursor speed, canvas units per degree of look |
+| `g_weaponWheelMouseSpeed` | 0.9 | mouse cursor speed, canvas units per mouse count |
 | `g_weaponWheelTap` | 9 | impulse a short tap sends; 9 is Doom 3's Q (soul cube), -1 none |
 | `g_weaponWheelDebug` | 0 | logs the points as resolved, opening and style, the focus used, lit points, picks, the weapon in hand and the world speed |
 | `in_weaponWheelSensitivity` | 4 | engine: controller cursor speed when the stick's direction is not published |

@@ -33,8 +33,8 @@ version.
 
 static idCVar g_weaponWheelSlowMo( "g_weaponWheelSlowMo", "0.3", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
 	"single-player world speed while the weapon wheel is open; 1 keeps full speed (never applied in multiplayer)", 0.1f, 1.0f );
-static idCVar g_weaponWheelSensitivity( "g_weaponWheelSensitivity", "12", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
-	"weapon wheel mouse cursor speed, in canvas units per degree of look", 1.0f, 64.0f );
+static idCVar g_weaponWheelMouseSpeed( "g_weaponWheelMouseSpeed", "0.9", CVAR_GAME | CVAR_ARCHIVE | CVAR_FLOAT,
+	"weapon wheel cursor speed for the mouse, in canvas units per mouse count (the raw motion, whatever the view's sensitivity)", 0.1f, 8.0f );
 static idCVar g_weaponWheelTap( "g_weaponWheelTap", "9", CVAR_GAME | CVAR_ARCHIVE | CVAR_INTEGER,
 	"impulse a short tap of the weapon wheel button sends: 9 is retail Doom 3's Q (the soul cube), -1 none", -1, 63 );
 static idCVar g_weaponWheelDebug( "g_weaponWheelDebug", "0", CVAR_GAME | CVAR_BOOL,
@@ -46,8 +46,12 @@ static_assert( MAX_WEAPONS <= WEAPONWHEEL_SLOTS, "the weapon wheel holds MAX_WEA
 
 static const int	WHEEL_SHOW_DELAY_MS		= 120;		// a hold this long draws the sigil
 static const int	WHEEL_TAP_MS			= 200;		// a release sooner than this is a tap
-static const float	WHEEL_CURSOR_RADIUS		= 100.0f;	// canvas units
-static const float	WHEEL_DEAD_ZONE			= 30.0f;	// canvas units of cursor that light nothing
+// the cursor's travel ends on each wheel's outer rim (canvas units): the HUD
+// cells' outer edge, the pentagram's circle
+static const float	WHEEL_RIM_HUD			= 150.0f;
+static const float	WHEEL_RIM_PENTAGRAM		= 124.0f;
+static const float	WHEEL_MOUSE_DEAD_ZONE	= 0.27f;	// of the rim: the mouse's cursor lights nothing inside it
+static const float	WHEEL_REST_REACH		= 0.75f;	// of the rim: where a stepped or let-go point holds the cursor
 static const float	WHEEL_STICK_THRESHOLD	= 0.35f;	// the engine's radial threshold (sdl3_backend.cpp)
 static const float	WHEEL_CENTER_X			= 320.0f;
 static const float	WHEEL_CENTER_Y			= 240.0f;
@@ -219,6 +223,7 @@ idWeaponWheel::idWeaponWheel() {
 	holdStartMs = 0;
 	shownMs = 0;
 	lastAngles[0] = lastAngles[1] = 0;
+	lastMouse[0] = lastMouse[1] = 0;
 	cursor.Zero();
 	stickMode = false;
 	aim.Zero();
@@ -723,10 +728,52 @@ void idWeaponWheel::Step( int direction ) {
 	}
 	lit = order[at][0];
 	steppedSlot = order[at][1];
-	// park the cursor on the point, so the mouse goes on from there
-	const float radians = DEG2RAD( lit * 36.0f );
-	cursor.Set( idMath::Sin( radians ) * WHEEL_CURSOR_RADIUS * 0.75f, -idMath::Cos( radians ) * WHEEL_CURSOR_RADIUS * 0.75f );
+	// a cursor out on the ring turns to the choice at the same reach, or its
+	// direction would light the old point again at the next motion; one in
+	// the dead zone stays there
+	const float reach = cursor.Length();
+	if ( reach >= CursorDeadZone() ) {
+		const float radians = DEG2RAD( lit * 36.0f );
+		cursor.Set( idMath::Sin( radians ) * reach, -idMath::Cos( radians ) * reach );
+	}
 	Open( WheelRealMs() );
+}
+
+/*
+================
+idWeaponWheel::CursorRim
+
+The cursor's travel: the style's outer rim, so the whole ring is in reach.
+================
+*/
+float idWeaponWheel::CursorRim( void ) const {
+	return style == WHEEL_STYLE_PENTAGRAM ? WHEEL_RIM_PENTAGRAM : WHEEL_RIM_HUD;
+}
+
+/*
+================
+idWeaponWheel::CursorDeadZone
+================
+*/
+float idWeaponWheel::CursorDeadZone( void ) const {
+	return CursorRim() * WHEEL_MOUSE_DEAD_ZONE;
+}
+
+/*
+================
+idWeaponWheel::BoundCursor
+
+The cursor never leaves the wheel. A push past the rim holds it on the rim,
+where further motion slides it round the ring; nothing of the overshoot is
+kept, so reversing the mouse starts back at once.
+================
+*/
+void idWeaponWheel::BoundCursor( void ) {
+	const float length = cursor.Length();
+	const float rim = CursorRim();
+	if ( length > rim ) {
+		cursor *= rim / length;
+	}
 }
 
 /*
@@ -756,6 +803,8 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 		holdStartMs = nowMs;
 		lastAngles[0] = cmd.angles[PITCH];
 		lastAngles[1] = cmd.angles[YAW];
+		lastMouse[0] = cmd.mx;
+		lastMouse[1] = cmd.my;
 		cursor.Zero();
 		stickMode = false;
 		lit = -1;
@@ -799,11 +848,18 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 	}
 	attackWasDown = attackDown;
 
-	// the look input since the last frame: the view itself is held still
+	// the input since the last frame: the mouse's raw counts, and the view
+	// angles' change for look input that is not a mouse. The view itself is
+	// held still.
+	const short mouseDx = (short)( cmd.mx - lastMouse[0] );
+	const short mouseDy = (short)( cmd.my - lastMouse[1] );
+	lastMouse[0] = cmd.mx;
+	lastMouse[1] = cmd.my;
 	const short pitchDelta = (short)( cmd.angles[PITCH] - lastAngles[0] );
 	const short yawDelta = (short)( cmd.angles[YAW] - lastAngles[1] );
 	lastAngles[0] = cmd.angles[PITCH];
 	lastAngles[1] = cmd.angles[YAW];
+	const float rim = CursorRim();
 
 	const int oldLit = lit;
 	const float stickX = cvarSystem->GetCVarFloat( "ui_radialStickX" );
@@ -820,27 +876,39 @@ void idWeaponWheel::Update( const usercmd_t &cmd ) {
 		}
 		cursor.Set( stickX, stickY );
 		cursor.Normalize();
-		cursor *= WHEEL_CURSOR_RADIUS * 0.75f;
+		cursor *= rim * WHEEL_REST_REACH;
 		// the dot follows the stick itself, its tilt included; let go, it
 		// settles on the lit point (the cursor above)
 		aim.Set( stickX, stickY );
 		if ( aim.Length() > 1.0f ) {
 			aim.Normalize();
 		}
-		aim *= WHEEL_CURSOR_RADIUS;
+		aim *= rim;
 		aimLive = true;
-	} else if ( !controller || !stickMode ) {
-		// the mouse (or a stick whose direction is not published) moves a cursor
-		const float scale = controller ? cvarSystem->GetCVarFloat( "in_weaponWheelSensitivity" ) : g_weaponWheelSensitivity.GetFloat();
-		if ( pitchDelta != 0 || yawDelta != 0 ) {
+	} else if ( mouseDx != 0 || mouseDy != 0 || !controller || !stickMode ) {
+		// The mouse moves a cursor by its raw counts, as the menus' cursor
+		// moves: the view's sensitivity, inverted pitch, smoothing and
+		// acceleration do not change it, and the view angles' share of the
+		// same motion is left alone (smoothing would deliver it again a frame
+		// later). A controller whose stick direction is not published moves
+		// it by the view angles' change at the controller's cursor speed.
+		bool moved = false;
+		if ( mouseDx != 0 || mouseDy != 0 ) {
+			const float speed = g_weaponWheelMouseSpeed.GetFloat();
+			cursor.x += mouseDx * speed;
+			cursor.y += mouseDy * speed;
+			moved = true;
+		} else if ( controller && ( pitchDelta != 0 || yawDelta != 0 ) ) {
+			const float speed = cvarSystem->GetCVarFloat( "in_weaponWheelSensitivity" );
+			// turning right lowers yaw; the wheel's x grows to the right
+			cursor.x -= SHORT2ANGLE( yawDelta ) * speed;
+			cursor.y += SHORT2ANGLE( pitchDelta ) * speed;
+			moved = true;
+		}
+		if ( moved ) {
 			stickMode = false;
-			cursor.x -= SHORT2ANGLE( yawDelta ) * scale;
-			cursor.y += SHORT2ANGLE( pitchDelta ) * scale;
-			const float length = cursor.Length();
-			if ( length > WHEEL_CURSOR_RADIUS ) {
-				cursor *= WHEEL_CURSOR_RADIUS / length;
-			}
-			if ( cursor.Length() >= WHEEL_DEAD_ZONE ) {
+			BoundCursor();
+			if ( cursor.Length() >= CursorDeadZone() ) {
 				const int point = PointForDirection( cursor.x, cursor.y );
 				if ( point != lit ) {
 					lit = point;
@@ -1275,7 +1343,7 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	if ( !aimLive && stickMode && lit >= 0 ) {
 		// the stick let go: the dot settles on the lit point itself
 		const float radians = DEG2RAD( lit * 36.0f );
-		target.Set( idMath::Sin( radians ) * WHEEL_CURSOR_RADIUS * 0.75f, -idMath::Cos( radians ) * WHEEL_CURSOR_RADIUS * 0.75f );
+		target.Set( idMath::Sin( radians ) * CursorRim() * WHEEL_REST_REACH, -idMath::Cos( radians ) * CursorRim() * WHEEL_REST_REACH );
 	}
 	const int dotDt = nowMs - dotMs;
 	if ( dotMs == 0 || dotDt <= 0 || dotDt > 250 || reduced ) {
@@ -1285,7 +1353,7 @@ void idWeaponWheel::UpdateGui( int nowMs ) {
 	}
 	dotMs = nowMs;
 	const bool showCursor = holding && !consumed;
-	const float aimed = WheelClamp01( ( dot.Length() - WHEEL_DEAD_ZONE * 0.5f ) / ( WHEEL_DEAD_ZONE * 0.5f ) );
+	const float aimed = WheelClamp01( ( dot.Length() - CursorDeadZone() * 0.5f ) / ( CursorDeadZone() * 0.5f ) );
 	const float locked = lit >= 0 ? heat[lit] : 0.0f;
 	const float dotAlpha = showCursor ? open * ( 0.45f + 0.55f * aimed ) * ( hell ? flicker : breathe ) : 0.0f;
 	idVec3 ringColor;

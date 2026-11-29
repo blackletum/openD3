@@ -595,6 +595,9 @@ release of Doom 3 (1.3.1 packs):
     Vulkan, with a fresh profile's settings. The demo logged no warning. A
     Vulkan screenshot taken partway shows Energy Processing with the HUD
     (64 armour, 84 health), the flashlight on and an imp throwing fire.
+    Rerun on OpenGL after merging `fca445865` (Doom 3's `DECAL_MACRO` among
+    it), the same run took 33.2 seconds, 64.7 fps; whether that is the
+    decals or other load on the machine was not looked into.
   - `playDemo shot_demo001` and `playDemo shot_demo002` each hold their one
     frame (OpenGL, `screenshot`): the Mars City Hangar (`mars_city1`) with
     the HUD at 100 health and a marine by the crates, and the B2 Material

@@ -112,10 +112,13 @@ typedef struct vkDeviceContext_s {
 	uint32_t			physicalDeviceIndex;
 	char				physicalDeviceId[33];
 	VkPhysicalDeviceProperties deviceProperties;
+	// VkDriverId of the selected device (0 until its driver properties are read)
+	int					driverID;
 	// Fixed for the device lifetime. Zero retains the driver's native pattern.
 	// All multisample pipelines and depth-image transitions use the same pattern.
 	VkSampleCountFlags sampleLocationCounts;
 	bool				depthClampSupported;
+	bool				shaderViewportIndexLayer;	// a vertex shader may write gl_Layer
 	// Clip-space z follows OpenGL's [-w, w] in hardware
 	// (VK_EXT_depth_clip_control negativeOneToOne on every graphics pipeline):
 	// projections are then used unmodified, and window depth rounds exactly as
@@ -142,6 +145,11 @@ typedef struct vkDeviceContext_s {
 	// (the texture video-memory budget in vk_Image.cpp); otherwise VMA
 	// estimates 80% of each heap against its own allocations.
 	bool				memoryBudgetEnabled;
+	// Windows: VK_KHR_get_surface_capabilities2 is enabled on the instance, and
+	// VK_EXT_full_screen_exclusive on the device, so each swapchain refuses
+	// driver-chosen exclusive control outside Exclusive Fullscreen.
+	bool				surfaceCapabilities2;
+	bool				fullScreenExclusiveControl;
 	// VK_FORMAT_R5G6B5_UNORM_PACK16 backs the light projection/falloff cookies.
 	// Metal only exposes the packed 16-bit formats on Apple GPUs, so this is
 	// probed and the image path widens to RGBA8 when it is missing.
@@ -152,6 +160,8 @@ typedef struct vkDeviceContext_s {
 	VkQueue				graphicsQueue;
 
 	VkSwapchainKHR		swapchain;
+	// The format every frame is composed in: display-referred SDR, whatever is
+	// presented. Pipelines, captures and the VR mirror are built for it.
 	VkFormat			swapchainFormat;
 	VkExtent2D			swapchainExtent;
 	VkPresentModeKHR	presentMode;
@@ -172,6 +182,47 @@ typedef struct vkDeviceContext_s {
 	VkImage				offscreenImages[ VK_FRAMES_IN_FLIGHT ];
 	VkImageView			offscreenViews[ VK_FRAMES_IN_FLIGHT ];
 	VmaAllocation		offscreenAllocations[ VK_FRAMES_IN_FLIGHT ];
+
+	// --- HDR display output (VK-08) ---
+	// VK_EXT_swapchain_colorspace is enabled on the instance, so the surface
+	// lists its HDR10 and scRGB formats; VK_EXT_hdr_metadata on the device.
+	bool				swapchainColorspace;
+	bool				hdrMetadata;
+	// The swapchain's own format and colour space. They differ from
+	// swapchainFormat only while hdrOutput is set: frames then compose into
+	// this slot's SDR composition image exactly as they compose into an SDR
+	// swapchain image, and the output pass (VK_HDROutput_Encode) writes the
+	// presented image from it. Screenshots, save previews and video frames keep
+	// reading the composition, so captures are the SDR presentation.
+	bool				hdrOutput;
+	VkFormat			presentFormat;
+	VkColorSpaceKHR		presentColorSpace;
+	// r_hdrOutput 2 in a hidden window whose surface lists no HDR colour space:
+	// nothing is presented there, so the output pass still runs, for the
+	// requested encoding, into the stand-in images, while the unused swapchain
+	// stays SDR. It lets the whole path run on a machine without an HDR display.
+	bool				hdrStandIn;
+	VkImage				compositionImages[ VK_FRAMES_IN_FLIGHT ];
+	VkImageView			compositionViews[ VK_FRAMES_IN_FLIGHT ];
+	VmaAllocation		compositionAllocations[ VK_FRAMES_IN_FLIGHT ];
+	// Advances with every new set of composition images: a recreated view can
+	// reuse a destroyed one's handle, so whoever caches a view compares this.
+	unsigned int		compositionGeneration;
+	// A hidden window presents nothing; its output pass writes these stand-ins
+	// for the presented image, which rendererVulkanHDROutputCapture reads.
+	VkImage				hdrProbeImages[ VK_FRAMES_IN_FLIGHT ];
+	VkImageView			hdrProbeViews[ VK_FRAMES_IN_FLIGHT ];
+	VmaAllocation		hdrProbeAllocations[ VK_FRAMES_IN_FLIGHT ];
+	// What the swapchain was created for; a difference recreates it.
+	int					hdrRequest;				// r_hdrOutput
+	int					hdrFormatRequest;		// r_hdrOutputFormat
+	unsigned int		hdrDisplayGeneration;	// renderDisplayHDRState_t::generation
+	bool				hdrSurfaceHDR10, hdrSurfaceScRGB;
+	bool				hdrDisplayOn;
+	float				hdrDisplayWhiteNits;	// the operating system's SDR white; 0 = unknown
+	float				hdrDisplayPeakNits;		// the display's reported peak; 0 = unknown
+	float				hdrMetadataPeakNits;	// peak last sent with VK_EXT_hdr_metadata
+	const char *		hdrReason;				// why the output is SDR, or "active"
 
 	VkCommandPool		commandPool;
 	VkCommandBuffer		commandBuffers[ VK_FRAMES_IN_FLIGHT ];
@@ -293,6 +344,15 @@ void	VK_Device_ServicePresentationRecovery( void );
 // The surface's current extent differs from the swapchain's.
 bool	VK_Device_SurfaceExtentChanged( void );
 int		VK_Device_RequestedSwapInterval( void );
+// HDR display output: the request (r_hdrOutput, r_hdrOutputFormat) or the
+// display's HDR state differs from what the swapchain was created for.
+bool	VK_Device_HDROutputChanged( void );
+// SDR white and the display peak the output pass targets, in nits, from the
+// player's settings or else the display; live, no swapchain recreation.
+void	VK_Device_HDROutputLevels( float &paperWhiteNits, float &peakNits );
+// Sends the mastering metadata again when the targeted peak has changed.
+void	VK_Device_UpdateHDRMetadata( void );
+void	VK_Device_PrintHDROutputInfo( void );
 void	VK_Device_BlockPresentation( renderDisplayOutcome_t outcome, VkResult error, const char *operation );
 
 // Accounts one ordinary indexed draw the way the OpenGL backend's
@@ -300,6 +360,10 @@ void	VK_Device_BlockPresentation( renderDisplayOutcome_t outcome, VkResult error
 // workload. Shadow-volume draws keep their own c_shadow* counters, which
 // is also what GL does, so they must not be passed here.
 void	VK_Device_CountDrawIndexed( int indexCount, int vertexCount );
+// The index count a surface's draw submits: all of it, or one triangle under
+// r_singleTriangle, as RB_DrawElementsWithCounters draws on OpenGL (the
+// benchmark command's "single tri" row measures the frame without its fill).
+uint32_t	VK_Device_DrawIndexCount( int numIndexes );
 
 // per-heap VMA usage, budget and live allocations (gfxInfo,
 // rendererVulkanMemoryInfo)

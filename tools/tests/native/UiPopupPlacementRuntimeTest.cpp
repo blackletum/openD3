@@ -194,7 +194,10 @@ template<class Frame> static void ShowTab(Runtime& runtime,const char* control,d
 struct PopupPageHost final:Host {
     std::map<std::string,std::string> strings;unsigned errors=0,draws=0,masks=0;std::uint64_t frame=1;float expansion=1;bool proportional=false;
     bool ReadFile(const std::string&,std::string&)override{return false;}
-    bool softFocus=false;bool ReadCVar(const std::string& name,size_t type,StateValue& value)override{if(name=="sys_lang"&&type==2){value=std::string("english");return true;}if(name!="ui_retainedSoftFocus"||type!=1)return false;value=softFocus;return true;}
+    bool softFocus=false;bool ReadCVar(const std::string& name,size_t type,StateValue& value)override{if(name=="sys_lang"&&type==2){value=std::string("english");return true;}
+  // SYSTEM reads its HDR Output rows from their CVars: off, with automatic levels.
+  if((name=="r_hdrOutput"||name=="r_hdrOutputPeak"||name=="r_hdrOutputPaperWhite")&&type==0){value=0.;return true;}if(name=="r_hdrOutputCalibration"&&type==1){value=false;return true;}
+ if(name!="ui_retainedSoftFocus"||type!=1)return false;value=softFocus;return true;}
     std::string Translate(const std::string& id)override{return strings.contains(id)?strings.at(id):id.starts_with("#str_")?"Localized label":id;}
     void Log(bool bad,const std::string& message)override{if(bad){++errors;std::fprintf(stderr,"Runtime: %s\n",message.c_str());}}
     std::uintptr_t LoadMaterial(const std::string&,int& w,int& h)override{w=h=256;return 1;}
@@ -244,7 +247,7 @@ static void ProductionPopup(const std::string& source,const std::string& locales
         const bool loaded=runtime.LoadDocument(source,"guis/menu/settings/system.rui",diagnostics);
         for(const auto& d:diagnostics)std::fprintf(stderr,"%s: %s\n",d.pointer.c_str(),d.message.c_str());Check(loaded,"production framed SYSTEM loads");
         std::string error;double time=1;Viewport vp;vp.width=1280;vp.height=720;vp.displayScale=expansion==1?1.25f:2.f;SystemCanvas(vp);
-        runtime.SetReducedMotion(true,time);Check(runtime.SetState({{"settings.open",true},{"settings.phase",1.},{"settings.busy",false},{"settings.confirmationVisible",false},{"settings.renderer.available",true}},error,time),"real SYSTEM editing state");
+        runtime.SetReducedMotion(true,time);Check(runtime.SetState({{"settings.open",true},{"settings.phase",1.},{"settings.draft.r_fullscreen",true},{"settings.busy",false},{"settings.confirmationVisible",false},{"settings.renderer.available",true}},error,time),"real SYSTEM editing state");
         // Two displays show the device and span rows; the device slots read these
         // labels. The second is a long name of short words, as the builder cuts
         // names to 48 code points: where it is wider than the safe area the list
@@ -269,7 +272,7 @@ static void ProductionPopup(const std::string& source,const std::string& locales
         auto key=[&](MenuInput input){runtime.MenuAction(input,true,time);runtime.MenuAction(input,false,time);};frame();
         for(unsigned layout=0;layout<(std::string(locale)=="english"?2u:1u);++layout) {
         if(layout){vp.width=800;vp.height=600;vp.displayScale=1;frame();}
-        for(const char* id:{"settings_preset","settings_display_device","settings_multiscreen","settings_display_mode","settings_display_refresh","settings_postaa","settings_resolution_scale","settings_vsync","settings_renderer","settings_framecap","settings_anisotropy"}) {
+        for(const char* id:{"settings_preset","settings_display_device","settings_display_mode","settings_display_refresh","settings_postaa","settings_resolution_scale","settings_renderer","settings_framecap","settings_anisotropy"}) {
             // The engine opens a dropdown while revealing the newly focused row is
             // still scrolling the panel, and pumps pointer motion before the next
             // paint. Neither may retire the opening before it is ever seen.
@@ -343,7 +346,7 @@ static void WrappedOpening(const std::string& source,const std::string& locales,
     Runtime runtime(host);std::vector<Diagnostic> diagnostics;Check(runtime.LoadDocument(source,"guis/menu/settings/system.rui",diagnostics),"production SYSTEM loads");
     std::string error;double time=1;Viewport vp;vp.width=c.width;vp.height=c.height;vp.displayScale=c.density;vp.textScale=c.text;SystemCanvas(vp);
     runtime.SetReducedMotion(true,time);
-    Check(runtime.SetState({{"settings.open",true},{"settings.phase",1.},{"settings.busy",false},{"settings.confirmationVisible",false},{"settings.renderer.available",true},
+    Check(runtime.SetState({{"settings.open",true},{"settings.phase",1.},{"settings.draft.r_fullscreen",true},{"settings.busy",false},{"settings.confirmationVisible",false},{"settings.renderer.available",true},
         {"settings.display.available",true},{"settings.display.spanAvailable",true},{"settings.display.count",2.},{"settings.display.optionCount",3.},
         {"settings.display.0.label",std::string("1: Primary monitor")},{"settings.display.1.label",c.label}},error,time),"published display lists");
     auto frame=[&]{time+=.02;++host.frame;runtime.Frame(vp,time);Check(host.errors==0,"no SYSTEM Runtime error");};
@@ -384,7 +387,7 @@ static void SequentialOpenings(const std::string& source,const std::string& loca
         Runtime runtime(host);std::vector<Diagnostic> diagnostics;Check(runtime.LoadDocument(source,"guis/menu/settings/system.rui",diagnostics),"production SYSTEM loads");
         std::string error;double time=1;Viewport vp;vp.textScale=2;SystemCanvas(vp);
         runtime.SetReducedMotion(true,time);
-        Check(runtime.SetState({{"settings.open",true},{"settings.phase",1.},{"settings.busy",false},{"settings.confirmationVisible",false},
+        Check(runtime.SetState({{"settings.open",true},{"settings.phase",1.},{"settings.draft.r_fullscreen",true},{"settings.busy",false},{"settings.confirmationVisible",false},
             {"settings.renderer.available",true},{"settings.draft.r_screen",1.}},error,time),"real SYSTEM editing state");
         auto frame=[&]{time+=.02;++host.frame;runtime.Frame(vp,time);Check(host.errors==0,"no SYSTEM Runtime error");};
         auto key=[&](MenuInput input){runtime.MenuAction(input,true,time);runtime.MenuAction(input,false,time);};

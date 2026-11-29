@@ -7,7 +7,10 @@
 // while a shadow-mapped light's GLOBAL map and state are still current. The
 // light's stages march the view through that map into the scattering target;
 // RB_Volumetric_GL_Composite lays the target over the opaque scene before fog
-// and translucent surfaces. See VolumetricLighting.h for the policy.
+// and translucent surfaces. A light that reaches into a fog volume marches the
+// overlap again into the fog scattering target, which
+// RB_Volumetric_GL_CompositeFog adds once the classic fog has drawn. See
+// VolumetricLighting.h for the policy.
 
 #include "tr_local.h"
 #include "RendererCaps.h"
@@ -37,6 +40,9 @@ enum {
 	RB_VOL_U_SCENE_INFO,
 	RB_VOL_U_PARAMS0,
 	RB_VOL_U_PARAMS1,
+	RB_VOL_U_PARAMS2,
+	RB_VOL_U_FOG_MIN,
+	RB_VOL_U_FOG_MAX,
 	RB_VOL_U_LIGHT_ORIGIN,
 	RB_VOL_U_PROJECT_S,
 	RB_VOL_U_PROJECT_T,
@@ -60,6 +66,7 @@ enum {
 static const char *const rbVolumetricUniformNames[RB_VOL_UNIFORM_COUNT] = {
 	"uDepth", "uProjection", "uFalloff", "uShadowMap", "uPointShadowMap", "uScatter",
 	"uClipToWorld", "uEye", "uViewForward", "uTargetInfo", "uSceneInfo", "uParams0", "uParams1",
+	"uParams2", "uFogMin", "uFogMax",
 	"uLightOrigin", "uProjS", "uProjT", "uProjQ", "uFalloffS", "uLightColor", "uBoundsMin", "uBoundsMax",
 	"uShadowRow0", "uShadowRow1", "uShadowRow2", "uShadowRow3", "uShadowAtlasRect", "uShadowSplit",
 	"uShadowBias", "uShadowCascadeCount", "uPointShadow"
@@ -75,9 +82,15 @@ typedef struct rbVolumetricProgram_s {
 } rbVolumetricProgram_t;
 
 static rbVolumetricProgram_t	rbVolumetricPrograms[RB_VOL_PROGRAM_COUNT];
-static idImage *		rbVolumetricDepthImage = NULL;
-static idImage *		rbVolumetricScatterImage = NULL;
-static idRenderTexture *	rbVolumetricScatterTarget = NULL;
+// One depth copy and scattering target per view size (VolumetricLighting.h).
+static volumetricTargetPool_t	rbVolumetricPool;
+static idImage *		rbVolumetricDepthImages[VOLUMETRIC_TARGET_SLOTS];
+static idImage *		rbVolumetricScatterImages[VOLUMETRIC_TARGET_SLOTS];
+static idRenderTexture *	rbVolumetricScatterTargets[VOLUMETRIC_TARGET_SLOTS];
+// The light scattered in fog volumes, added after the classic fog pass;
+// made when a view first needs it.
+static idImage *		rbVolumetricFogImages[VOLUMETRIC_TARGET_SLOTS];
+static idRenderTexture *	rbVolumetricFogTargets[VOLUMETRIC_TARGET_SLOTS];
 
 // The view being drawn.
 typedef struct rbVolumetricView_s {
@@ -87,6 +100,11 @@ typedef struct rbVolumetricView_s {
 	bool			began;
 	bool			depthCopied;
 	bool			targetCleared;
+	bool			fogTargetCleared;	// a light scattered in a fog volume this view
+	bool			fogPending;		// the fog target waits for RB_Volumetric_GL_CompositeFog
+	int			fogCount;
+	volumetricFogVolume_t	fog[VOLUMETRIC_MAX_FOG_VOLUMES];
+	int			slot;			// this view's pair in the target pool
 	int			sceneX;
 	int			sceneY;
 	int			sceneWidth;
@@ -133,6 +151,9 @@ static const char *rbVolumetricInjectSource =
 	"uniform vec4 uTargetInfo;\n"	// xy target pixel to scene uv
 	"uniform vec4 uParams0;\n"	// extinction, scattering, anisotropy, max distance
 	"uniform vec4 uParams1;\n"	// steps, noise offset, debug, divisor
+	"uniform vec4 uParams2;\n"	// light limit
+	"uniform vec4 uFogMin;\n"	// the fog volume of a fog pass, else both zero;
+	"uniform vec4 uFogMax;\n"	// its extinction is then uParams0.y
 	"uniform vec4 uLightOrigin;\n"
 	"uniform vec4 uProjS;\n"
 	"uniform vec4 uProjT;\n"
@@ -196,6 +217,16 @@ static const char *rbVolumetricInjectSource =
 	"	float tNear = max( max( tn.x, tn.y ), max( tn.z, 0.0 ) );\n"
 	"	float tFar = min( min( tf.x, tf.y ), min( tf.z, tEnd ) );\n"
 	"	if ( tFar <= tNear ) discard;\n"
+	// A fog pass marches the overlap of the light and the fog volume; the
+	// fog dims each step by the way from where the ray entered the volume.
+	"	float fogExtinction = uFogMax.x > uFogMin.x ? uParams0.y : 0.0;\n"
+	"	float tFog = 0.0;\n"
+	"	if ( fogExtinction > 0.0 ) {\n"
+	"		vec3 f0 = ( uFogMin.xyz - uEye.xyz ) * inv;\n"
+	"		vec3 f1 = ( uFogMax.xyz - uEye.xyz ) * inv;\n"
+	"		vec3 fn = min( f0, f1 );\n"
+	"		tFog = max( max( fn.x, fn.y ), max( fn.z, 0.0 ) );\n"
+	"	}\n"
 	"	float steps = uParams1.x;\n"
 	"	float dt = ( tFar - tNear ) / steps;\n"
 	"	float jitter = fract( VolumeNoise( gl_FragCoord.xy ) + uParams1.y );\n"
@@ -219,9 +250,22 @@ static const char *rbVolumetricInjectSource =
 	"		if ( visibility <= 0.0 ) continue;\n"
 	"		float c = dot( normalize( uLightOrigin.xyz - p ), dir );\n"
 	"		float phase = ( 1.0 - g2 ) / pow( max( 1.0 + g2 - 2.0 * g * c, 1.0e-4 ), 1.5 );\n"
-	"		sum += light * ( visibility * phase * exp( -uParams0.x * t ) );\n"
+	"		float weight = visibility * phase * exp( -uParams0.x * t );\n"
+	"		if ( fogExtinction > 0.0 ) {\n"
+	// thinning towards the faces of the volume, so it has no cut edge
+	"			vec3 e = ( p - uFogMin.xyz ) / max( uFogMax.xyz - uFogMin.xyz, vec3( 1.0e-3 ) );\n"
+	"			e = min( e, 1.0 - e );\n"
+	"			weight *= exp( -fogExtinction * max( t - tFog, 0.0 ) ) * smoothstep( 0.0, 0.12, min( e.x, min( e.y, e.z ) ) );\n"
+	"		}\n"
+	"		sum += light * weight;\n"
 	"	}\n"
-	"	gl_FragColor = vec4( sum * ( dt * uParams0.y ) * uLightColor.rgb, 0.0 );\n"
+	// The light gathered along the ray as a share of the light's colour,
+	// bounded by the limit and approached smoothly, hue kept.
+	"	vec3 amount = sum * ( dt * uParams0.y );\n"
+	"	float limit = uParams2.x;\n"
+	"	float peak = max( amount.r, max( amount.g, amount.b ) );\n"
+	"	if ( limit > 0.0 && peak > 1.0e-6 ) amount *= limit * ( 1.0 - exp( -peak / limit ) ) / peak;\n"
+	"	gl_FragColor = vec4( amount * uLightColor.rgb, 0.0 );\n"
 	"}\n";
 
 // The composite: a depth-aware 3x3 filter of the scattering target, which
@@ -423,7 +467,7 @@ void RB_Volumetric_GL_BeginView( const viewDef_t *view ) {
 	memset( &state, 0, sizeof( state ) );
 	state.view = view;
 	R_Volumetric_BuildViewSettings( view, view != NULL ? RB_Volumetric_GL_BackendDecline( view ) : NULL, state.settings );
-	R_Volumetric_BeginViewStats( state.stats, state.settings );
+	R_Volumetric_BeginViewStats( state.stats, state.settings, view );
 	state.began = true;
 	if ( !state.settings.active ) {
 		return;
@@ -433,6 +477,8 @@ void RB_Volumetric_GL_BeginView( const viewDef_t *view ) {
 	state.sceneWidth = view->viewport.x2 - view->viewport.x1 + 1;
 	state.sceneHeight = view->viewport.y2 - view->viewport.y1 + 1;
 	R_Volumetric_TargetExtent( state.settings, state.sceneWidth, state.sceneHeight, state.targetWidth, state.targetHeight );
+	state.slot = R_Volumetric_ChooseTargetSlot( rbVolumetricPool, state.sceneWidth, state.sceneHeight,
+		state.settings.resolutionDivisor );
 
 	if ( !R_Volumetric_ViewTransforms( view, state.clipToWorld, state.eye, state.viewForward ) ) {
 		state.settings.active = false;
@@ -440,6 +486,8 @@ void RB_Volumetric_GL_BeginView( const viewDef_t *view ) {
 		state.stats.declineReason = state.settings.declineReason;
 		return;
 	}
+	state.fogCount = R_Volumetric_CollectFogVolumes( view, state.settings, state.fog, state.stats.fogVolumesDark );
+	state.stats.fogVolumes = state.fogCount;
 }
 
 void RB_Volumetric_GL_DeclineView( const char *reason ) {
@@ -456,6 +504,9 @@ static bool RB_Volumetric_EnsureResources( rbVolumetricView_t &state ) {
 	if ( globalImages == NULL ) {
 		return false;
 	}
+	idImage *&rbVolumetricDepthImage = rbVolumetricDepthImages[state.slot];
+	idImage *&rbVolumetricScatterImage = rbVolumetricScatterImages[state.slot];
+	idRenderTexture *&rbVolumetricScatterTarget = rbVolumetricScatterTargets[state.slot];
 	if ( !state.depthCopied ) {
 		idImageOpts depthOpts;
 		depthOpts.textureType = TT_2D;
@@ -465,7 +516,11 @@ static bool RB_Volumetric_EnsureResources( rbVolumetricView_t &state ) {
 		depthOpts.numLevels = 1;
 		depthOpts.numMSAASamples = 0;
 		depthOpts.isPersistant = true;
-		rbVolumetricDepthImage = globalImages->ScratchImage( "_volumetricDepth", &depthOpts, TF_NEAREST, TR_CLAMP, TD_DEPTH );
+		if ( rbVolumetricDepthImage == NULL || rbVolumetricDepthImage->GetUploadWidth() != state.sceneWidth
+				|| rbVolumetricDepthImage->GetUploadHeight() != state.sceneHeight ) {
+			R_Volumetric_NoteTargetAllocation();
+		}
+		rbVolumetricDepthImage = globalImages->ScratchImage( va( "_volumetricDepth%d", state.slot ), &depthOpts, TF_NEAREST, TR_CLAMP, TD_DEPTH );
 		if ( rbVolumetricDepthImage == NULL ) {
 			return false;
 		}
@@ -486,7 +541,8 @@ static bool RB_Volumetric_EnsureResources( rbVolumetricView_t &state ) {
 		opts.numLevels = 1;
 		opts.numMSAASamples = 0;
 		opts.isPersistant = true;
-		rbVolumetricScatterImage = globalImages->ScratchImage( "_volumetricScatter", &opts, TF_NEAREST, TR_CLAMP, TD_DEFAULT );
+		R_Volumetric_NoteTargetAllocation();
+		rbVolumetricScatterImage = globalImages->ScratchImage( va( "_volumetricScatter%d", state.slot ), &opts, TF_NEAREST, TR_CLAMP, TD_DEFAULT );
 		if ( rbVolumetricScatterImage == NULL ) {
 			return false;
 		}
@@ -501,6 +557,38 @@ static bool RB_Volumetric_EnsureResources( rbVolumetricView_t &state ) {
 		}
 	}
 	return true;
+}
+
+// The fog scattering target of this view's slot, at the scattering target's size.
+static bool RB_Volumetric_EnsureFogTarget( rbVolumetricView_t &state ) {
+	if ( globalImages == NULL ) {
+		return false;
+	}
+	idImage *&image = rbVolumetricFogImages[state.slot];
+	idRenderTexture *&target = rbVolumetricFogTargets[state.slot];
+	if ( image != NULL && target != NULL && image->GetUploadWidth() == state.targetWidth
+			&& image->GetUploadHeight() == state.targetHeight ) {
+		return true;
+	}
+	idImageOpts opts;
+	opts.textureType = TT_2D;
+	opts.format = FMT_RGBA16F;
+	opts.width = state.targetWidth;
+	opts.height = state.targetHeight;
+	opts.numLevels = 1;
+	opts.numMSAASamples = 0;
+	opts.isPersistant = true;
+	R_Volumetric_NoteTargetAllocation();
+	image = globalImages->ScratchImage( va( "_volumetricFog%d", state.slot ), &opts, TF_NEAREST, TR_CLAMP, TD_DEFAULT );
+	if ( image == NULL ) {
+		return false;
+	}
+	if ( target == NULL ) {
+		target = tr.CreateRenderTexture( image, NULL );
+	} else if ( target->GetWidth() != state.targetWidth || target->GetHeight() != state.targetHeight ) {
+		tr.ResizeRenderTexture( target, state.targetWidth, state.targetHeight );
+	}
+	return target != NULL;
 }
 
 // Saved scene state across a pass drawn inside the light loop.
@@ -594,11 +682,11 @@ static void RB_Volumetric_BindTexture( int unit, idImage *image ) {
 	}
 }
 
-static void RB_Volumetric_BindTargetAndClear( rbVolumetricView_t &state ) {
-	backEnd.renderTexture = rbVolumetricScatterTarget;
-	rbVolumetricScatterTarget->MakeCurrent();
+static void RB_Volumetric_BindAndClear( rbVolumetricView_t &state, idRenderTexture *target, bool &cleared ) {
+	backEnd.renderTexture = target;
+	target->MakeCurrent();
 	glViewport( 0, 0, state.targetWidth, state.targetHeight );
-	if ( !state.targetCleared ) {
+	if ( !cleared ) {
 		GLfloat clearColor[4];
 		glGetFloatv( GL_COLOR_CLEAR_VALUE, clearColor );
 		glDisable( GL_SCISSOR_TEST );
@@ -606,8 +694,22 @@ static void RB_Volumetric_BindTargetAndClear( rbVolumetricView_t &state ) {
 		glClear( GL_COLOR_BUFFER_BIT );
 		glClearColor( clearColor[0], clearColor[1], clearColor[2], clearColor[3] );
 		glEnable( GL_SCISSOR_TEST );
-		state.targetCleared = true;
+		cleared = true;
 	}
+}
+
+static void RB_Volumetric_BindTargetAndClear( rbVolumetricView_t &state ) {
+	RB_Volumetric_BindAndClear( state, rbVolumetricScatterTargets[state.slot], state.targetCleared );
+}
+
+// A view scissor rectangle in the scattering target.
+static void RB_Volumetric_TargetScissor( const rbVolumetricView_t &state, int x1, int y1, int x2, int y2 ) {
+	const int divisor = state.settings.resolutionDivisor;
+	const int tx1 = x1 / divisor;
+	const int ty1 = y1 / divisor;
+	const int tx2 = Min( state.targetWidth - 1, ( x2 + divisor - 1 ) / divisor );
+	const int ty2 = Min( state.targetHeight - 1, ( y2 + divisor - 1 ) / divisor );
+	glScissor( tx1, ty1, Max( 0, tx2 - tx1 + 1 ), Max( 0, ty2 - ty1 + 1 ) );
 }
 
 /*
@@ -633,12 +735,16 @@ void RB_Volumetric_GL_InjectLight( const viewLight_t *vLight, const volumetricSh
 		}
 		return;
 	}
-	const volumetricShadowKind_t kind = shadow != NULL ? shadow->kind : VOLUMETRIC_SHADOW_NONE;
+	volumetricShadowKind_t kind = shadow != NULL ? shadow->kind : VOLUMETRIC_SHADOW_NONE;
 	volumetricLightOutcome_t outcome = R_Volumetric_ClassifyLight( state.settings, state.view, record,
 		kind, stencilShadowed, mapExpected, state.budgetUsed );
 	if ( !R_Volumetric_OutcomeScatters( outcome ) ) {
 		R_Volumetric_CountOutcome( state.stats, outcome );
 		return;
+	}
+	if ( state.settings.debug == 2 ) {
+		// the same lights with no shadow term
+		kind = VOLUMETRIC_SHADOW_NONE;
 	}
 	const int programIndex = kind == VOLUMETRIC_SHADOW_PROJECTED ? RB_VOL_PROGRAM_PROJECTED
 		: ( kind == VOLUMETRIC_SHADOW_POINT ? RB_VOL_PROGRAM_POINT : RB_VOL_PROGRAM_UNSHADOWED );
@@ -657,11 +763,8 @@ void RB_Volumetric_GL_InjectLight( const viewLight_t *vLight, const volumetricSh
 	RB_Volumetric_BeginPass( saved );
 	RB_Volumetric_BindTargetAndClear( state );
 	const int divisor = state.settings.resolutionDivisor;
-	const int x1 = vLight->scissorRect.x1 / divisor;
-	const int y1 = vLight->scissorRect.y1 / divisor;
-	const int x2 = Min( state.targetWidth - 1, ( vLight->scissorRect.x2 + divisor - 1 ) / divisor );
-	const int y2 = Min( state.targetHeight - 1, ( vLight->scissorRect.y2 + divisor - 1 ) / divisor );
-	glScissor( x1, y1, Max( 0, x2 - x1 + 1 ), Max( 0, y2 - y1 + 1 ) );
+	RB_Volumetric_TargetScissor( state, vLight->scissorRect.x1, vLight->scissorRect.y1,
+		vLight->scissorRect.x2, vLight->scissorRect.y2 );
 	GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS );
 
 	glUseProgramObjectARB( program->program );
@@ -677,18 +780,23 @@ void RB_Volumetric_GL_InjectLight( const viewLight_t *vLight, const volumetricSh
 		static_cast<float>( divisor ) / static_cast<float>( state.sceneWidth ),
 		static_cast<float>( divisor ) / static_cast<float>( state.sceneHeight ), 0.0f, 0.0f
 	};
-	float params0[4], params1[4];
+	float params0[4], params1[4], params2[4];
 	R_Volumetric_PackViewParams( state.settings, params0, params1 );
+	R_Volumetric_PackMediumParams( state.settings, record, NULL, params0, params2 );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_EYE, state.eye );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_VIEW_FORWARD, state.viewForward );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_TARGET_INFO, targetInfo );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_PARAMS0, params0 );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_PARAMS1, params1 );
+	RB_Volumetric_Uniform4( program, RB_VOL_U_PARAMS2, params2 );
+	const float noFog[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	RB_Volumetric_Uniform4( program, RB_VOL_U_FOG_MIN, noFog );
+	RB_Volumetric_Uniform4( program, RB_VOL_U_FOG_MAX, noFog );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_LIGHT_ORIGIN, record.origin );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_BOUNDS_MIN, record.boundsMin );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_BOUNDS_MAX, record.boundsMax );
 
-	RB_Volumetric_BindTexture( 0, rbVolumetricDepthImage );
+	RB_Volumetric_BindTexture( 0, rbVolumetricDepthImages[state.slot] );
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE );
 	RB_Volumetric_BindTexture( 2, record.falloffImage );
 
@@ -742,6 +850,46 @@ void RB_Volumetric_GL_InjectLight( const viewLight_t *vLight, const volumetricSh
 		state.stats.passes++;
 	}
 
+	// The same light, stages and shadow map through each fog volume it
+	// reaches, into the fog scattering target.
+	const int lightScissor[4] = { vLight->scissorRect.x1, vLight->scissorRect.y1,
+		vLight->scissorRect.x2, vLight->scissorRect.y2 };
+	for ( int f = 0; f < state.fogCount; f++ ) {
+		const volumetricFogVolume_t &fog = state.fog[f];
+		float boundsMin[4], boundsMax[4], colorScale[4];
+		int scissor[4];
+		if ( !R_Volumetric_FogPass( state.settings, record, lightScissor, fog, boundsMin, boundsMax, scissor, colorScale ) ) {
+			continue;
+		}
+		if ( !RB_Volumetric_EnsureFogTarget( state ) ) {
+			break;
+		}
+		RB_Volumetric_BindAndClear( state, rbVolumetricFogTargets[state.slot], state.fogTargetCleared );
+		RB_Volumetric_TargetScissor( state, scissor[0], scissor[1], scissor[2], scissor[3] );
+		float fogParams0[4], fogParams2[4];
+		memcpy( fogParams0, params0, sizeof( fogParams0 ) );
+		R_Volumetric_PackMediumParams( state.settings, record, &fog, fogParams0, fogParams2 );
+		RB_Volumetric_Uniform4( program, RB_VOL_U_PARAMS0, fogParams0 );
+		RB_Volumetric_Uniform4( program, RB_VOL_U_PARAMS2, fogParams2 );
+		RB_Volumetric_Uniform4( program, RB_VOL_U_FOG_MIN, fog.boundsMin );
+		RB_Volumetric_Uniform4( program, RB_VOL_U_FOG_MAX, fog.boundsMax );
+		RB_Volumetric_Uniform4( program, RB_VOL_U_BOUNDS_MIN, boundsMin );
+		RB_Volumetric_Uniform4( program, RB_VOL_U_BOUNDS_MAX, boundsMax );
+		for ( int i = 0; i < record.stageCount; i++ ) {
+			const volumetricLightStage_t &stage = record.stages[i];
+			const float color[4] = { stage.color[0] * colorScale[0], stage.color[1] * colorScale[1],
+				stage.color[2] * colorScale[2], 1.0f };
+			RB_Volumetric_BindTexture( 1, stage.image );
+			RB_Volumetric_Uniform4( program, RB_VOL_U_PROJECT_S, stage.projectS );
+			RB_Volumetric_Uniform4( program, RB_VOL_U_PROJECT_T, stage.projectT );
+			RB_Volumetric_Uniform4( program, RB_VOL_U_PROJECT_Q, stage.projectQ );
+			RB_Volumetric_Uniform4( program, RB_VOL_U_FALLOFF_S, stage.falloff );
+			RB_Volumetric_Uniform4( program, RB_VOL_U_LIGHT_COLOR, color );
+			RB_Volumetric_DrawQuad();
+			state.stats.fogPasses++;
+		}
+	}
+
 	if ( kind != VOLUMETRIC_SHADOW_NONE ) {
 		RB_Volumetric_BindTexture( 3, shadow->image );
 		glTexParameteri( shadowTarget, GL_TEXTURE_COMPARE_MODE, savedCompare );
@@ -755,56 +903,31 @@ void RB_Volumetric_GL_InjectLight( const viewLight_t *vLight, const volumetricSh
 	RB_Volumetric_EndPass( saved );
 
 	state.budgetUsed++;
-	R_Volumetric_CountOutcome( state.stats, outcome );
+	R_Volumetric_CountScattered( state.stats, outcome, record );
 }
 
 /*
 ==================
-RB_Volumetric_GL_Composite
+RB_Volumetric_DrawComposite
 
-After the opaque scene and its pre-fog material stages, before fog, blend
-lights and translucent surfaces: scene * transmittance + scattering. Always
-publishes the view's record.
+The depth-aware filter of one scattering target over the scene target that
+is current. additive lays it on as it is (the fog scattering); otherwise the
+scene is attenuated by the medium first, or replaced under r_volumetricDebug.
 ==================
 */
-void RB_Volumetric_GL_Composite( void ) {
-	rbVolumetricView_t &state = rbVolumetricView;
-	if ( !state.began ) {
-		return;
-	}
-	state.began = false;
-	const bool mainView = state.view != NULL && !state.view->isSubview;
-	if ( !state.settings.active ) {
-		if ( state.settings.requested && mainView ) {
-			R_Volumetric_PublishViewStats( "OpenGL", state.stats );
-		}
-		return;
-	}
-	const rbVolumetricProgram_t *program = RB_Volumetric_Program( RB_VOL_PROGRAM_COMPOSITE );
-	idRenderTexture *sceneTarget = backEnd.renderTexture;
-	if ( program == NULL || !RB_Volumetric_EnsureResources( state ) ) {
-		state.stats.declineReason = "composite-unavailable";
-		R_Volumetric_PublishViewStats( "OpenGL", state.stats );
-		return;
-	}
+static void RB_Volumetric_DrawComposite( rbVolumetricView_t &state, const rbVolumetricProgram_t *program,
+		idImage *scatterImage, bool additive ) {
 	rbVolumetricSavedState_t saved;
 	RB_Volumetric_BeginPass( saved );
-	if ( !state.targetCleared ) {
-		// No light scattered: the medium still attenuates the scene.
-		RB_Volumetric_BindTargetAndClear( state );
-		backEnd.renderTexture = sceneTarget;
-		if ( sceneTarget != NULL ) {
-			sceneTarget->MakeCurrent();
-		} else {
-			idRenderTexture::BindNull();
-			R_SetDefaultDrawAndReadBuffers();
-		}
-	}
 	glViewport( state.sceneX, state.sceneY, state.sceneWidth, state.sceneHeight );
 	glScissor( state.sceneX, state.sceneY, state.sceneWidth, state.sceneHeight );
-	GL_State( state.settings.debug
-		? ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS )
-		: ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_SRC_ALPHA | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS ) );
+	if ( additive ) {
+		GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS );
+	} else {
+		GL_State( state.settings.debug != 0
+			? ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS )
+			: ( GLS_SRCBLEND_ONE | GLS_DSTBLEND_SRC_ALPHA | GLS_DEPTHMASK | GLS_DEPTHFUNC_ALWAYS ) );
+	}
 	glUseProgramObjectARB( program->program );
 	RB_Volumetric_Sampler( program, RB_VOL_U_DEPTH, 0 );
 	RB_Volumetric_Sampler( program, RB_VOL_U_SCATTER, 1 );
@@ -818,27 +941,96 @@ void RB_Volumetric_GL_Composite( void ) {
 	const float targetInfo[4] = { static_cast<float>( state.sceneX ), static_cast<float>( state.sceneY ), 0.0f, 0.0f };
 	float params0[4], params1[4];
 	R_Volumetric_PackViewParams( state.settings, params0, params1 );
+	if ( additive ) {
+		// alpha 0, as the debug view writes it: the sum leaves the scene's alone
+		params1[2] = 1.0f;
+	}
 	RB_Volumetric_Uniform4( program, RB_VOL_U_EYE, state.eye );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_SCENE_INFO, sceneInfo );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_TARGET_INFO, targetInfo );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_PARAMS0, params0 );
 	RB_Volumetric_Uniform4( program, RB_VOL_U_PARAMS1, params1 );
-	RB_Volumetric_BindTexture( 0, rbVolumetricDepthImage );
+	RB_Volumetric_BindTexture( 0, rbVolumetricDepthImages[state.slot] );
 	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE );
-	RB_Volumetric_BindTexture( 1, rbVolumetricScatterImage );
+	RB_Volumetric_BindTexture( 1, scatterImage );
 	RB_Volumetric_DrawQuad();
 	RB_Volumetric_BindTexture( 1, NULL );
 	RB_Volumetric_BindTexture( 0, NULL );
 	RB_Volumetric_EndPass( saved );
 	// The pass leaves blending to the next GL_State.
 	GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
+}
+
+/*
+==================
+RB_Volumetric_GL_Composite
+
+After the opaque scene and its pre-fog material stages, before fog, blend
+lights and translucent surfaces: scene * transmittance + scattering. Publishes
+the view's record unless light scattered in a fog volume: then
+RB_Volumetric_GL_CompositeFog does, after the fog.
+==================
+*/
+void RB_Volumetric_GL_Composite( void ) {
+	rbVolumetricView_t &state = rbVolumetricView;
+	if ( !state.began ) {
+		return;
+	}
+	state.began = false;
+	if ( !state.settings.active ) {
+		if ( state.settings.requested ) {
+			R_Volumetric_PublishViewStats( "OpenGL", state.stats );
+		}
+		return;
+	}
+	const rbVolumetricProgram_t *program = RB_Volumetric_Program( RB_VOL_PROGRAM_COMPOSITE );
+	idRenderTexture *sceneTarget = backEnd.renderTexture;
+	if ( program == NULL || !RB_Volumetric_EnsureResources( state ) ) {
+		state.stats.declineReason = "composite-unavailable";
+		R_Volumetric_PublishViewStats( "OpenGL", state.stats );
+		return;
+	}
+	if ( !state.targetCleared ) {
+		// No light scattered: the medium still attenuates the scene.
+		rbVolumetricSavedState_t saved;
+		RB_Volumetric_BeginPass( saved );
+		RB_Volumetric_BindTargetAndClear( state );
+		backEnd.renderTexture = sceneTarget;
+		RB_Volumetric_EndPass( saved );
+	}
+	RB_Volumetric_DrawComposite( state, program, rbVolumetricScatterImages[state.slot], false );
 
 	state.stats.composited = true;
 	state.stats.width = state.targetWidth;
 	state.stats.height = state.targetHeight;
-	if ( mainView || state.settings.requested ) {
-		R_Volumetric_PublishViewStats( "OpenGL", state.stats );
+	if ( state.fogTargetCleared ) {
+		state.fogPending = true;
+		return;
 	}
+	R_Volumetric_PublishViewStats( "OpenGL", state.stats );
+}
+
+/*
+==================
+RB_Volumetric_GL_CompositeFog
+
+After fog and blend lights: adds the light scattered in the fog volumes. The
+classic fog pass has laid the fog's own colour over the scene by then, and
+the march already dimmed each step by the fog in front of it.
+==================
+*/
+void RB_Volumetric_GL_CompositeFog( void ) {
+	rbVolumetricView_t &state = rbVolumetricView;
+	if ( !state.fogPending ) {
+		return;
+	}
+	state.fogPending = false;
+	const rbVolumetricProgram_t *program = RB_Volumetric_Program( RB_VOL_PROGRAM_COMPOSITE );
+	if ( program != NULL && rbVolumetricFogImages[state.slot] != NULL ) {
+		RB_Volumetric_DrawComposite( state, program, rbVolumetricFogImages[state.slot], true );
+		state.stats.fogComposited = true;
+	}
+	R_Volumetric_PublishViewStats( "OpenGL", state.stats );
 }
 
 void RB_Volumetric_GL_Shutdown( void ) {
@@ -850,11 +1042,19 @@ void RB_Volumetric_GL_Shutdown( void ) {
 		}
 	}
 	// The images belong to the image manager.
-	if ( rbVolumetricScatterTarget != NULL ) {
-		tr.DestroyRenderTexture( rbVolumetricScatterTarget );
-		rbVolumetricScatterTarget = NULL;
+	for ( int i = 0; i < VOLUMETRIC_TARGET_SLOTS; i++ ) {
+		if ( rbVolumetricScatterTargets[i] != NULL ) {
+			tr.DestroyRenderTexture( rbVolumetricScatterTargets[i] );
+			rbVolumetricScatterTargets[i] = NULL;
+		}
+		if ( rbVolumetricFogTargets[i] != NULL ) {
+			tr.DestroyRenderTexture( rbVolumetricFogTargets[i] );
+			rbVolumetricFogTargets[i] = NULL;
+		}
+		rbVolumetricDepthImages[i] = NULL;
+		rbVolumetricScatterImages[i] = NULL;
+		rbVolumetricFogImages[i] = NULL;
 	}
-	rbVolumetricDepthImage = NULL;
-	rbVolumetricScatterImage = NULL;
+	memset( &rbVolumetricPool, 0, sizeof( rbVolumetricPool ) );
 	memset( &rbVolumetricView, 0, sizeof( rbVolumetricView ) );
 }

@@ -68,7 +68,9 @@ void R_ListRenderLightDefs_f( const idCmdArgs &args ) {
 		}
 		totalRef += rCount;
 
-		common->Printf( "%4i: %3i intr %2i refs %s\n", i, iCount, rCount, ldef->lightShader->GetName());
+		// the origin identifies an authored light for r_singleLight
+		common->Printf( "%4i: %3i intr %2i refs %s at %s\n", i, iCount, rCount, ldef->lightShader->GetName(),
+			ldef->parms.origin.ToString( 0 ) );
 		active++;
 	}
 
@@ -112,7 +114,8 @@ void R_ListRenderEntityDefs_f( const idCmdArgs &args ) {
 		}
 		totalRef += rCount;
 
-		common->Printf( "%4i: %3i intr %2i refs %s\n", i, iCount, rCount, mdef->parms.hModel->Name());
+		common->Printf( "%4i: %3i intr %2i refs %s (%.0f %.0f %.0f)\n", i, iCount, rCount, mdef->parms.hModel->Name(),
+			mdef->parms.origin.x, mdef->parms.origin.y, mdef->parms.origin.z );
 		active++;
 	}
 
@@ -355,6 +358,8 @@ bool idRenderWorldLocal::UpdateEffectDef(qhandle_t effectHandle, const renderEff
 		def->world = this;
 		def->dynamicModel = NULL;
 		def->dynamicModelFrameCount = 0;
+		def->cullOriginValid = false;
+		def->cullAreasValid = false;
 		def->updateFramenum = -1;
 		def->newEffect = false;
 		def->expired = true;
@@ -901,6 +906,21 @@ void idRenderWorldLocal::FreeLightDef( qhandle_t lightHandle ) {
 	}
 
 	if ( light->referencedFrameNum == tr.frameCount || R_RenderThread_InFlight() ) {
+		// The frame still draws this light, so its interactions live until the
+		// frame ends. Take them out of the interaction table now: the handle can
+		// be reused this frame, and a table built before the frame ends (the
+		// first game frame's GenerateAllInteractions, after a load) walks
+		// lightDefs and would never see them. Either way their table slots would
+		// not be theirs when FreeDeferredLightDefs unlinks them.
+		if ( interactionTable ) {
+			for ( idInteraction *inter = light->firstInteraction; inter != NULL; inter = inter->lightNext ) {
+				const int index = light->index * interactionTableWidth + inter->entityDef->index;
+				if ( interactionTable[index] == inter ) {
+					interactionTable[index] = NULL;
+				}
+			}
+		}
+		light->interactionTableDetached = true;
 		deferredFreeLightDefs.Append( light );
 		lightDefs[lightHandle] = NULL;
 		return;
@@ -1175,6 +1195,25 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, int render
 		common->Error( "idRenderWorld::RenderScene: bad FOVs: %f, %f", renderView->fov_x, renderView->fov_y );
 	}
 
+	// A model window (renderDef) in a GUI that is shown on a world surface
+	// asks for its scene from inside R_RenderGuiSurf, in the middle of the
+	// view that shows the GUI. Going on would flush the GUI's quads drawn so
+	// far as a full-screen 2D view, render the model's world into a rectangle
+	// of the screen under the view being built, and replace tr.primaryWorld
+	// and tr.primaryView, which the back ends read to find the main scene:
+	// the game's view lost its lighting or its post chain, differently from
+	// launch to launch and between the renderers. A model window can only
+	// draw where 2D is drawn outside a view (a full-screen GUI); here it is
+	// left out and the rest of the GUI draws on its surface.
+	if ( tr.guiRecursionLevel > 0 && ( renderFlags & RF_INDEPENDENT_VIEW ) == 0 ) {
+		static bool warned = false;
+		if ( !warned ) {
+			warned = true;
+			common->Warning( "a GUI on a world surface holds a model window (renderDef): it is not drawn there" );
+		}
+		return;
+	}
+
 	// close any gui drawing
 	tr.guiModel->EmitFullScreen();
 	tr.guiModel->Clear();
@@ -1194,6 +1233,7 @@ void idRenderWorldLocal::RenderScene( const renderView_t *renderView, int render
 	viewDef_t		*parms = (viewDef_t *)R_ClearedFrameAlloc( sizeof( *parms ) );
 	parms->renderView = *renderView;
 	parms->renderFlags = renderFlags;
+	R_DepthOfField_LatchRequest( parms );
 
 	// an off-axis eye frustum must enclose its axis with finite, ordered
 	// tangents; anything else renders through the symmetric fov_x/fov_y
@@ -2324,7 +2364,7 @@ void idRenderWorldLocal::PushPolytopeIntoTree_r( idRenderEntityLocal *def, idRen
 
 		if ( r_useNodeCommonChildren.GetBool() &&
 			node->commonChildrenArea != CHILDREN_HAVE_MULTIPLE_AREAS &&
-			portalAreas[ node->commonChildrenArea ].viewCount == tr.viewCount ) {
+			portalAreas[ node->commonChildrenArea ].refCount == tr.areaRefCount ) {
 			return;
 		}
 
@@ -2401,10 +2441,10 @@ void idRenderWorldLocal::PushPolytopeIntoTree_r( idRenderEntityLocal *def, idRen
 	}
 
 	portalArea_t *area = &portalAreas[ -1 - nodeNum ];
-	if ( area->viewCount == tr.viewCount ) {
+	if ( area->refCount == tr.areaRefCount ) {
 		return;
 	}
-	area->viewCount = tr.viewCount;
+	area->refCount = tr.areaRefCount;
 
 	if ( def ) {
 		AddEntityRefToArea( def, area );
@@ -2431,7 +2471,7 @@ Used for both light volumes and model volumes.
 This does not clip the points by the planes, so some slop
 occurs.
 
-tr.viewCount should be bumped before calling, allowing it
+tr.areaRefCount should be bumped before calling, allowing it
 to prevent double checking areas.
 
 We might alternatively choose to do this with an area flow.
@@ -2448,10 +2488,10 @@ void idRenderWorldLocal::PushVolumeIntoTree_r( idRenderEntityLocal *def, idRende
 		int		areaNum = -1 - nodeNum;
 
 		area = &portalAreas[ areaNum ];
-		if ( area->viewCount == tr.viewCount ) {
+		if ( area->refCount == tr.areaRefCount ) {
 			return;	// already added a reference here
 		}
-		area->viewCount = tr.viewCount;
+		area->refCount = tr.areaRefCount;
 
 		if ( def ) {
 			AddEntityRefToArea( def, area );
@@ -2473,7 +2513,7 @@ void idRenderWorldLocal::PushVolumeIntoTree_r( idRenderEntityLocal *def, idRende
 		// yet, because the test volume may yet wind up being in the
 		// solid part, which would cause bounds slightly poked into
 		// a wall to show up in the next room
-		if ( portalAreas[ node->commonChildrenArea ].viewCount == tr.viewCount ) {
+		if ( portalAreas[ node->commonChildrenArea ].refCount == tr.areaRefCount ) {
 			return;
 		}
 	}

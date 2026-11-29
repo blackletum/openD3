@@ -76,6 +76,10 @@ typedef struct {
 	// carrying per-interaction shadowTris.
 	bool					shadowStencilEligible;
 	bool					shadowStencilUsesPrelight;
+	// R_CreateShadowVolume ran for this surface and produced no volume (a
+	// mirror the light stands behind, say): the stencil path casts nothing
+	// from it, so a shadow map that leaves it out loses nothing.
+	bool					shadowVolumeBuiltEmpty;
 
 	// Lifetime cache of the point-light emitter-panel caster verdict. Its inputs
 	// (shadow shader, ambientTris, the interaction's local light origin/radius)
@@ -83,6 +87,12 @@ typedef struct {
 	// rebuilds these surfaces, clearing the flag, so it never goes stale.
 	bool					pointEmitterCasterVerdictValid;
 	bool					pointEmitterCasterSkip;
+
+	// When this surface interaction was first linked into a view, in real
+	// milliseconds; 0 before that. One that has lasted is given index cache
+	// blocks for its own lists (R_InteractionIndexBlockDue, Vulkan). Freeing
+	// the interaction's surfaces frees this record with them.
+	int						firstLinkMsec;
 
 	int						expCulled;			// only for the experimental shadow buffer renderer
 

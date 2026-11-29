@@ -64,6 +64,7 @@ OUTPUTS = {
     "mp_welcome": PAK0 / "guis" / "menu" / "mp_welcome.rui",
     "mp_summary": PAK0 / "guis" / "menu" / "mp_summary.rui",
     "arena_pause": PAK0 / "guis" / "menu" / "arena_pause.rui",
+    "keyboard": PAK0 / "guis" / "menu" / "keyboard.rui",
 }
 
 U = 1.5            # dp per stock source unit at the 720 dp canvas
@@ -242,6 +243,70 @@ def text_source(doc: "Document") -> dict:
     """The document's view.text source, declared once; its value."""
     doc.state[TEXT_STATE] = {"type": "number", "initial": 1, "view": "text"}
     return TEXT
+
+
+# The interface variant (docs/dev/ui/interface-variants.md): the runtime's
+# view sources name the presentation (desktop, touch or vr), the device class
+# (desk, couch, handheld, phone, tablet or headset), whether a keyboard and a
+# mouse are present, and the physical dp one document dp spans. A document
+# declares what it reads through these helpers and keeps one layout with
+# variant conditions; a change applies live.
+VARIANT_STATE, DEVICE_STATE = "view.variant", "view.device"
+KEYBOARD_STATE, MOUSE_STATE, PHYSICAL_STATE, TARGET_STATE = "view.keyboard", "view.mouse", "view.physical", "view.target"
+TOUCH_TARGET_DP = 48.0                    # section 13.6: a touch hit region, in physical dp
+
+
+def variant_source(doc: "Document") -> dict:
+    """The document's view.variant source, declared once; its value."""
+    doc.state[VARIANT_STATE] = {"type": "string", "initial": "", "view": "variant"}
+    return {"state": VARIANT_STATE}
+
+
+def variant_is(doc: "Document", *names: str) -> dict:
+    """True while the variant is one of `names` (desktop, touch or vr)."""
+    value = variant_source(doc)
+    return either(*({"op": "==", "args": [value, name]} for name in names))
+
+
+def either(*tests: dict) -> dict:
+    """Any of `tests`, as the runtime's two-operand ||."""
+    return tests[0] if len(tests) == 1 else {"op": "||", "args": [tests[0], either(*tests[1:])]}
+
+
+def touch_variant(doc: "Document") -> dict:
+    """True in the touch variant."""
+    return variant_is(doc, "touch")
+
+
+def device_is(doc: "Document", *names: str) -> dict:
+    """True while the device class is one of `names`."""
+    doc.state[DEVICE_STATE] = {"type": "string", "initial": "", "view": "device"}
+    return either(*({"op": "==", "args": [{"state": DEVICE_STATE}, name]} for name in names))
+
+
+def keyboard_present(doc: "Document") -> dict:
+    """True while a keyboard is attached or was typed on."""
+    doc.state[KEYBOARD_STATE] = {"type": "boolean", "initial": True, "view": "keyboard"}
+    return {"state": KEYBOARD_STATE}
+
+
+def mouse_present(doc: "Document") -> dict:
+    """True while a mouse is attached or was moved."""
+    doc.state[MOUSE_STATE] = {"type": "boolean", "initial": True, "view": "mouse"}
+    return {"state": MOUSE_STATE}
+
+
+def physical_density(doc: "Document") -> dict:
+    """The physical dp one document dp spans."""
+    doc.state[PHYSICAL_STATE] = {"type": "number", "initial": 1, "view": "physical"}
+    return {"state": PHYSICAL_STATE}
+
+
+def touch_target(doc: "Document") -> dict:
+    """The document dp section 13.6's 48 dp touch target spans in the touch
+    variant; 0 in any other, so a size grown to it stays as authored."""
+    doc.state[TARGET_STATE] = {"type": "number", "initial": 0, "view": "target"}
+    return {"state": TARGET_STATE}
 
 
 def text_times(value):
@@ -3124,6 +3189,8 @@ def title_document() -> dict:
     exit_modal = confirmation(doc, "exitModal", "#str_200169", "#str_200170", "quit", frame_leave_ms=200,
                               dim=(("wordmark", "image-color", colour([1, 1, 1, 1]), colour([0.4, 0.4, 0.4, 1])),))
     mods_dialog = mods_modal(doc)
+    from retained_vr import setup_modal
+    vr_modal = setup_modal(doc)
     doc.events["onBack"] = [{"op": "call", "event": "exitModalShow"}]
 
     # The message line at 44,364 u explains the focused item (section 13.7):
@@ -3180,6 +3247,7 @@ def title_document() -> dict:
     ])
     tall_title(doc, stage, content["children"][0], nav, base, [row[3] for row in rows])
     tall_dialog(doc, exit_modal)
+    tall_dialog(doc, vr_modal)
     field = lit_field("field", 0.7)
     root = group("screen", {**FULL, "background-color": colour([0, 0, 0, 1]), "font-family": font("marine"),
                             "font-size": length(16), "color": colour([1, 1, 1, 0.8])}, [
@@ -3202,6 +3270,7 @@ def title_document() -> dict:
                           ("multiplayer", "#str_200002", 272.2), ("settings", "#str_200009", 302.2)], continue_rows=True),
         exit_modal,
         mods_dialog,
+        vr_modal,
         group("fade", {**FULL, "background-color": colour([0, 0, 0, 0]), "pointer-events": keyword("none")}),
     ])
     band_motion(doc, "band", "home", [("wordmark", "image-color", colour([1, 1, 1, 1]), colour([1, 1, 1, 0])),
@@ -4745,19 +4814,34 @@ def pause_document(strogg: bool = False) -> dict:
         plates = [navigation_plate(doc, ident, key, action=action, event=event) for ident, key, action, event in items]
     nav = group("nav", {**absolute(left=0, top=U * 182.2, width=U * 413), "display": keyword("flex"),
                         "flex-direction": keyword("column")}, plates)
+    from retained_vr import SHOW as VR_SETUP_SHOW, TITLE as VR_SETUP_TITLE, hand_menu, setup_modal, vr_state
     if strogg:
         # The actions translate 45 ms apart, EXIT after them, and the level
         # block's lines follow.
         exit_link = strogg_link(doc, "link_exit", "#str_200013", translation, 120 + 45 * len(items), event="exitModalShow")
-        wrap_menu(plates, [exit_link], edges=True)
-        home_parts = [strogg_title(translation), nav, strogg_level_block(doc, translation, 120 + 45 * (len(items) + 1)),
-                      strogg_plinth([exit_link])]
+        vr_link = strogg_link(doc, "link_vrsetup", VR_SETUP_TITLE, translation, 120 + 45 * len(items), event=VR_SETUP_SHOW)
     else:
         exit_link = link(doc, "link_exit", "#str_200013", event="exitModalShow")
-        wrap_menu(plates, [exit_link], edges=True)
+        vr_link = link(doc, "link_vrsetup", VR_SETUP_TITLE, event=VR_SETUP_SHOW)
+    # VR SETUP (retained_vr) stands after EXIT while the game presents to a
+    # headset: Left and Right pass over it while it is hidden.
+    vr_link["properties"]["display"] = keyword("none")
+    doc.bind("link_vrsetup.display", "link_vrsetup", "display", {"op": "select", "args": [vr_state(doc), "block", "none"]})
+    wrap_menu(plates, [exit_link, vr_link], edges=True)
+    if strogg:
+        home_parts = [strogg_title(translation), nav, strogg_level_block(doc, translation, 120 + 45 * (len(items) + 1)),
+                      strogg_plinth([exit_link, vr_link])]
+    else:
         home_parts = [label("paused-title", "#str_230031", {**absolute(left=U * 44, top=U * 134, width=U * 330, height=U * 24),
                             **typeface("marine", 18, U * 24, [1, 1, 1, 0.5]), "white-space": keyword("nowrap")}),
-                      nav, level_block(doc), plinth(doc, [exit_link])]
+                      nav, level_block(doc), plinth(doc, [exit_link, vr_link])]
+    vr_modal = setup_modal(doc, strogg=strogg)
+    # In a headset the pause is a card over the off hand (retained_vr.hand_menu,
+    # VR-09): the desktop pause's backdrop, bands, level block, prompts and
+    # carried titles stand down, and the world shows round the card.
+    vr = vr_state(doc)
+    flat = {"op": "select", "args": [vr, "none", "block"]}
+    vr_card = hand_menu(doc, strogg=strogg)
     # GAME PAUSED is the screen's title; the level block's details grow.
     fixed_text(doc, home_parts[0])
     reflow_level_block(doc, home_parts[2], strogg)
@@ -4767,7 +4851,7 @@ def pause_document(strogg: bool = False) -> dict:
     ])
     # A tall view stands the title, actions, EXIT and level block in one column.
     tall_pause(doc, content["children"][0], *home_parts)
-    for modal in (quit_modal, exit_modal):
+    for modal in (quit_modal, exit_modal, vr_modal):
         tall_dialog(doc, modal)
     # The paused view, softened and never dimmed (sections 9 and 13.7). The
     # specification gives scene softening no values of its own, so the pause
@@ -4777,8 +4861,11 @@ def pause_document(strogg: bool = False) -> dict:
     doc.state["soft_focus"] = {"type": "boolean", "initial": False, "cvar": "ui_retainedSoftFocus"}
     softened = group("scene-softfocus", {**FULL, "display": keyword("none"), "backdrop-blur": length(SOFT_FOCUS_BLUR),
                                          "backdrop-saturate": number(SOFT_FOCUS_SATURATION)})
-    doc.bind("scene-softfocus.display", "scene-softfocus", "display", {"op": "select", "args": [{"state": "soft_focus"}, "block", "none"]})
-    doc.bind("scrim.display", "scrim", "display", {"op": "select", "args": [{"state": "soft_focus"}, "none", "block"]})
+    not_vr = {"op": "!", "args": [vr]}
+    doc.bind("scene-softfocus.display", "scene-softfocus", "display",
+             {"op": "select", "args": [{"op": "&&", "args": [{"state": "soft_focus"}, not_vr]}, "block", "none"]})
+    doc.bind("scrim.display", "scrim", "display",
+             {"op": "select", "args": [{"op": "||", "args": [{"state": "soft_focus"}, vr]}, "none", "block"]})
     scrim = vector("scrim", {**FULL, "display": keyword("block"), "opacity": number(1)}, [
         path("dim", [(0, 0), ({"fraction": 1}, 0), ({"fraction": 1}, {"fraction": 1}), (0, {"fraction": 1})], fill=solid([0, 0, 0, 0.45])),
         path("lead", [(0, 0), (vx(413), 0), (vx(413), {"fraction": 1}), (0, {"fraction": 1})],
@@ -4805,16 +4892,33 @@ def pause_document(strogg: bool = False) -> dict:
     # Everything but the softened view and its stand-in: returning to the
     # game hides it at once (section 8), while the backdrop releases.
     doc.state["pause.released"] = {"type": "boolean", "initial": False}
+    # The Objectives page in a headset reads off a plate of its own: the lit
+    # field and bands it stands on at the desktop stand down there.
+    vr_backing = group("vr-objectives-backing", {**FULL, "background-color": colour([0, 0, 0, 0.88]), "display": keyword("none"),
+                                                 "pointer-events": keyword("none")})
+    doc.bind("vr-objectives-backing.display", "vr-objectives-backing", "display",
+             {"op": "select", "args": [{"op": "&&", "args": [vr, {"state": "objectives.visible"}]}, "block", "none"]})
+    # The field, the Objectives bar, the bands and the home stay siblings, as
+    # the Awakening's frost reads them (retained_awakening.awaken_frame).
+    desktop = [group("desktop-home", {**FULL, "display": keyword("block")}, [*field, objectives_bar, *bands, content]),
+               vr_backing,
+               objectives,
+               prompt,
+               carry]
+    doc.bind("desktop-home.display", "desktop-home", "display", flat)
+    # The prompt bar and the carried titles stand down in VR each on its own:
+    # a full-size group round them, after the home and the Objectives page,
+    # would take the pointer's hits over their buttons.
+    # A bound property needs its base value in the node.
+    for node in (prompt, carry):
+        shown = node["properties"].setdefault("display", keyword("block"))["value"]
+        doc.bind(f"{node['id']}.display", node["id"], "display", {"op": "select", "args": [vr, "none", shown]})
     chrome = group("chrome", {**FULL, "display": keyword("block")}, [
-        *field,
-        objectives_bar,
-        *bands,
-        content,
-        objectives,
-        prompt,
-        carry,
+        *desktop,
+        vr_card,
         quit_modal,
         exit_modal,
+        vr_modal,
         group("fade", {**FULL, "background-color": colour([0, 0, 0, 0]), "pointer-events": keyword("none")}),
     ])
     doc.bind("chrome.display", "chrome", "display", {"op": "select", "args": [{"state": "pause.released"}, "none", "block"]})
@@ -4842,7 +4946,8 @@ def pause_document(strogg: bool = False) -> dict:
     reset = {"op": "setState", "values": {"objectives.visible": False, "objectives.leaving": False, "pause.released": False}}
     # Each opening focuses RESUME, the primary action (section 13.4); a page's
     # Back (returnHome) keeps the focus on the item that led there.
-    resume = {"op": "focus", "control": "nav_resume"}
+    resume = {"op": "if", "condition": vr, "then": [{"op": "focus", "control": "vr_resume"}],
+              "else": [{"op": "focus", "control": "nav_resume"}]}
     doc.events["open"] = [reset, *doc.events.get("open", [{"op": "playTimeline", "timeline": "open"}]), resume]
     # Returning to the game closes the screen at once (section 8), but the
     # softened view, or the scrim standing in for it, releases over 250 ms as
@@ -5421,6 +5526,7 @@ def main() -> int:
     from retained_audio import audio_document
     from retained_game import game_document
     from retained_controls import controls_document
+    from retained_keyboard import keyboard_document
     from retained_settings_page import settings_page_document
     from retained_system import system_document
     documents = {"title": title_document(), "pause": pause_document(), "pause_strogg": pause_document(strogg=True),
@@ -5441,10 +5547,16 @@ def main() -> int:
                  "createserver": create_server_document(),
                  "joingame": join_game_document(),
                  "mp_escape": escape_document(), "mp_welcome": welcome_document(), "mp_summary": summary_document(),
-                 "mp_buy": buy_document(),
+                 "mp_buy": buy_document(), "keyboard": keyboard_document(),
                  "arena_pause": arena_pause_document(), "audio": audio_document(),
                  "game": game_document(), "controls": controls_document(), "system": system_document(),
                  "settings": settings_page_document()}
+    # The settings pages' tooltips (retained_tooltips), before the Awakening
+    # family copies the pages.
+    from retained_tooltips import PAGES as TOOLTIP_PAGES, check_table, with_tooltips
+    for name in TOOLTIP_PAGES:
+        documents[name] = with_tooltips(documents[name])
+    check_table(documents)
     # The Awakening's in-game menus, carried from the Marine ones.
     from retained_awakening import AWAKENING_OUTPUTS, awakening_documents
     documents.update(awakening_documents(documents))
@@ -5453,6 +5565,17 @@ def main() -> int:
     # loading screen, the Strogg family's pages and the multiplayer cards.
     for name in NOTICE_DOCUMENTS:
         documents[name] = with_notices(documents[name])
+    # The touch variant (retained_touch): the menu levels' touch column, and
+    # the settings pages the adapter loads in place of the desktop ones.
+    from retained_touch import TOUCH_PAGES, touch_geometry, touch_message_box, with_touch_menus
+    with_touch_menus(documents)
+    documents["touch_msgbox"] = touch_message_box()
+    OUTPUTS["touch_msgbox"] = PAK0 / "guis" / "menu" / "touch" / "msgbox.rui"
+    with touch_geometry():
+        builders = {"game": game_document, "controls": controls_document, "audio": audio_document, "system": system_document}
+        for page, name in TOUCH_PAGES.items():
+            documents[name] = builders[page](touch=True)
+            OUTPUTS[name] = PAK0 / "guis" / "menu" / "touch" / f"{page}.rui"
     for document in documents.values():
         safe_frame(document)
         check_text_bindings(document)

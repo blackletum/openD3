@@ -1,4 +1,9 @@
 // Copyright (C) 2026 DarkMatter Productions. GPL-3.0-or-later.
+// The opt-in diagnostic dump below reads one variable with std::getenv, which
+// the Windows CRT marks deprecated; -Werror would otherwise reject the fixture.
+#if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #include "src/ui/retained/Input.h"
 #include <algorithm>
 #include <cstdio>
@@ -388,7 +393,13 @@ static void PromptButtonsReplayKeys() {
 	// With nothing focused, Accept has nothing to act on.
 	Check(interaction.Focus(""),"leave the page without focus");
 	Check(click("prompt.select","").empty(),"a click on SELECT without a focused control does nothing");
-	// The document contract: an input replaces the action or event and needs focusable false.
+}
+#ifndef OPEND3_UI_INTERACTION_ONLY
+// The document contract: an input replaces the action or event and needs
+// focusable false. It loads JSON through the production Document, which the
+// Meson target links; tools/tests/ui_number_native.py compiles this file without
+// the JSON library and defines OPEND3_UI_INTERACTION_ONLY to leave it out.
+static void PromptButtonDocumentContract() {
 	const auto load = [](const char* control) {
 		const std::string source = std::string(R"({"format":"retained-ui","version":1,"id":"prompt-schema",)") +
 			R"("actions":{"go":{"operation":"session.menu","arguments":{"command":"go"}}},"timelines":[)"
@@ -407,9 +418,33 @@ static void PromptButtonsReplayKeys() {
 		"an input replaces the action");
 	Check(!load((R"({"role":"button","label":"#str_1","input":"next","focusable":false,)" + states + "}").c_str()),"only accept and back replay");
 }
+#endif
+// A press on the page's background, off every control, lets go of the focus,
+// and the next navigation key resumes on the control it left. A dialog, which
+// always holds a focus, keeps it.
+static void BackgroundPressReleasesFocus() {
+	Fixture f;
+	const auto press = [&](const char* id) { f.interaction.PointerPart(id); f.interaction.Pointer(true); f.interaction.Pointer(false); };
+	press("");
+	Check(f.interaction.Focused().empty(),"a press off every control releases the focus");
+	Check(f.Actions().empty(),"releasing the focus dispatches nothing");
+	f.Key(MenuInput::Down);
+	Check(f.interaction.Focused() == "page.opener","the next key resumes on the control it left");
+	press("page.first");
+	Check(f.interaction.Focused() == "page.first","a press on a control still takes the focus");
+	f.Actions();
+	f.Sync({"a"});
+	Check(f.interaction.Focused() == "a.safe","the dialog takes its focus");
+	press("");
+	Check(f.interaction.Focused() == "a.safe" && f.Actions().empty(),"a press beside a dialog's controls keeps its focus");
+}
 int main() {
+	BackgroundPressReleasesFocus();
 	PreviousFocusAndFreshLayout(); DefaultEligibilityAndAsyncChanges(); NestedAndDisjointScopes();
 	HeldSourcesAndRepeats(); IndependentNavigationPulse(); BackIdentityAndNoImplicitDismiss(); PendingSnapshotRestoration(); ActivationOwnership();
 	InvalidLayoutAndEmptyRestoration(); ManualScopeCompatibility(); PromptButtonsReplayKeys();
+#ifndef OPEND3_UI_INTERACTION_ONLY
+	PromptButtonDocumentContract();
+#endif
 	std::printf("UiModalInteractionTest: %u checks passed (production Interaction/Input, no devices or rendering).\n",checks);
 }

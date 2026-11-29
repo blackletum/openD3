@@ -86,6 +86,7 @@ SHADERS = [
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "shadow_caster.vert",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "shadow_caster.frag",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "shadow_point_caster.vert",
+    REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "shadow_point_caster_layered.vert",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "shadow_point_caster.frag",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "shadow_moment_caster.vert",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "shadow_moment_caster.frag",
@@ -126,6 +127,8 @@ POST_SHADERS = [
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_underwater.frag",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_debug_view.frag",
     REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_skymask.frag",
+    REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_dof.frag",
+    REPO_ROOT / "src" / "renderer" / "Vulkan" / "shaders" / "post_stereo.frag",
 ]
 
 # The scene overlays (vk_SceneEffects.cpp): light grid, player visibility
@@ -180,6 +183,11 @@ EXTRA_HEADERS = [
         [REPO_ROOT / "src/renderer/Vulkan/shaders" / name for name in
          ("color_resolve.vert", "color_resolve.frag")],
         "__VK_COLOR_RESOLVE_SPV_H__",
+    ),
+    (
+        REPO_ROOT / "src/renderer/Vulkan/shaders/hdr_output_spv.h",
+        [REPO_ROOT / "src/renderer/Vulkan/shaders/hdr_output.frag"],
+        "__VK_HDR_OUTPUT_SPV_H__",
     ),
     (
         REPO_ROOT / "src/renderer/Vulkan/shaders/target_test_spv.h",

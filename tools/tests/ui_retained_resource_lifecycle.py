@@ -38,6 +38,7 @@ static void Record(const char* kind,int id=0,double time=-1) { events.push_back(
 namespace opend3::ui {
 struct Viewport { int width=0,height=0; float displayScale=1,userScale=1,pixelDensityX=1,pixelDensityY=1,originX=0,originY=0,textScale=1;
     float safeLeft=0,safeTop=0,safeRight=0,safeBottom=0;
+    InterfaceVariant variant=InterfaceVariant::Desktop; InterfaceDeviceClass device=InterfaceDeviceClass::Desk; bool keyboard=true,mouse=true;
     int fits=0;float minimumWidth=0,minimumHeight=0;
     void FitToMinimum(float w,float h){++fits;minimumWidth=w;minimumHeight=h;}
 };
@@ -72,6 +73,9 @@ public:
     void SetGeneratedImageProbe(bool){}
 };
 namespace opend3::ui {
+// The parsed model a runtime holds: a renderer restart loads it again
+// instead of the source text.
+class Document {};
 class Runtime {
 public:
     class PreparedDocument {};
@@ -86,7 +90,12 @@ public:
     ~Runtime() { Shutdown(); runtimes.erase(std::find(runtimes.begin(),runtimes.end(),this)); Record("destroy",id); }
     bool IsLoaded() const { return loaded; }
     bool LoadDocument(const std::string&,const std::string&,std::vector<Diagnostic>&) {
-        Record("load",id,PresentationTime()); loaded=!failLoad; state=0; return loaded;
+        Record("load",id,PresentationTime()); loaded=!failLoad; state=0; ++sourceLoads; return loaded;
+    }
+    int sourceLoads=0,parsedLoads=0;
+    std::unique_ptr<Document> CopyLoadedDocument() const { return loaded ? std::make_unique<Document>() : nullptr; }
+    bool LoadDocument(const Document&,const std::string&,std::vector<Diagnostic>&) {
+        Record("load",id,PresentationTime()); loaded=!failLoad; state=0; ++parsedLoads; return loaded;
     }
     bool LoadMarkup(const std::string& source,const std::string& path) {
         std::vector<Diagnostic> diagnostics; return LoadDocument(source,path,diagnostics);
@@ -147,7 +156,10 @@ struct CVar {
     float value;
     float GetFloat() const { return value; }
     bool GetBool() const { return value!=0; }
-} ui_retainedDensity{0},ui_retainedScale{1.5f},ui_retainedTextScale{1.75f},ui_retainedReducedMotion{0},ui_retainedWarm{1};
+} ui_retainedDensity{0},ui_retainedScale{1.5f},ui_retainedTextScale{1.75f},ui_retainedReducedMotion{0},ui_retainedWarm{1},
+  ui_retainedVRTextScale{1.25f};
+// No headset presents here: the VR text floor stays out of the viewport.
+struct VRSystem { bool IsActive() const { return false; } } vrSystemObject, *vrSystem=&vrSystemObject;
 struct StringCVar {
     std::string value;
     const char* GetString() const { return value.c_str(); }
@@ -157,6 +169,14 @@ static int LangDict_GetCodePageGeneration() { return codePageGeneration; }
 '''
 
 HELPERS = r'''
+// The interface variant's resolution has its own native test; here a phone's
+// signals show the viewport carries what the refresh applied.
+struct { opend3::ui::InterfaceVariantTracker tracker; opend3::ui::InterfaceSignals signals; } interfaceVariantState;
+static int interfaceRefreshes=0;
+void RefreshInterfaceVariant() {
+    ++interfaceRefreshes; interfaceVariantState.signals={}; interfaceVariantState.signals.mobileBuild=true; interfaceVariantState.signals.mouse=true;
+    interfaceVariantState.tracker.Update(interfaceVariantState.signals,opend3::ui::InterfaceVariantRequest::Auto);
+}
 void RetainedUI_EndInitialization() { Record("end-initialization"); }
 void SetApplicationOpen(bool value) { applicationOpen.store(value); }
 void CancelInput(bool=false,bool=true) { Record("cancel-preview"); }
@@ -232,9 +252,14 @@ int main() {
     assert(epoch==initialEpoch && !RetainedUI_PrepareView(empty));
     RetainedUI_DestroyView(empty);
     const int resetsBefore=host.resets;
+    const int sourceLoadsBefore=left.runtime->sourceLoads+right.runtime->sourceLoads+runtime->sourceLoads;
     events.clear(); ++renderer.generation;
     assert(RetainedUI_PrepareView(a));
     CheckRefreshOrder(3,3);
+    // A renderer restart changes no document: each is loaded from the parsed
+    // model it had, not parsed again from its source.
+    assert(left.runtime->parsedLoads==1 && right.runtime->parsedLoads==1 && runtime->parsedLoads==1);
+    assert(left.runtime->sourceLoads+right.runtime->sourceLoads+runtime->sourceLoads==sourceLoadsBefore);
     assert(host.resets==resetsBefore+1 && left.runtime->state==11 && right.runtime->state==22 && runtime->state==33);
     assert(left.runtime==RetainedUI_ViewRuntime(a) && right.runtime==RetainedUI_ViewRuntime(b) && runtime==previewRuntime);
     assert(left.before==1 && right.before==1 && left.restored==1 && right.restored==1);
@@ -247,9 +272,12 @@ int main() {
         left.runtime->failSave=failure==0;
         left.runtime->failLoad=failure==1;
         left.runtime->failRestore=failure==2;
+        const int peerSourceLoads=right.runtime->sourceLoads;
         events.clear(); ++languageRevision;
         assert(!RetainedUI_PrepareView(a));
         CheckRefreshOrder(3,failure==2?3:2);
+        // a language change parses every document's source again
+        assert(right.runtime->parsedLoads==1 && right.runtime->sourceLoads==peerSourceLoads+1);
         assert(a->failed && !left.runtime->IsLoaded() && left.failed==failure+1);
         assert(RetainedUI_PrepareView(b) && RetainedUI_PrepareView(previewView));
         assert(right.runtime->state==22 && runtime->state==33);
@@ -265,6 +293,8 @@ int main() {
     assert(viewport.textScale==1.75f);
     assert(viewport.fits==1 && viewport.minimumWidth==640 && viewport.minimumHeight==480);
     assert(!viewport.safeLeft && !viewport.safeTop && !viewport.safeRight && !viewport.safeBottom);
+    assert(interfaceRefreshes==1 && viewport.variant==opend3::ui::InterfaceVariant::Touch &&
+           viewport.device==opend3::ui::InterfaceDeviceClass::Phone && !viewport.keyboard && viewport.mouse);
     // Window insets count only where they reach past the UI viewport's own
     // margin; test insets apply where they reach further; a malformed or
     // non-finite test value sets none.
@@ -366,7 +396,10 @@ def main():
         'bool RetainedUI_WarmViewRoot(',
         'void RetainedUI_Shutdown()',
     )
-    code = SUPPORT + header.replace('#pragma once', '').replace('#include "retained/DocumentEdit.h"', '') + view + globals_source + HELPERS
+    variant = (ROOT / 'src/ui/retained/InterfaceVariant.h').read_text(encoding='utf-8').replace('#pragma once', '')
+    code = (SUPPORT.replace('namespace opend3::ui {', variant + '\nnamespace opend3::ui {', 1) +
+            header.replace('#pragma once', '').replace('#include "retained/DocumentEdit.h"', '').replace('#include "retained/InterfaceVariant.h"', '') +
+            view + globals_source + HELPERS)
     code += '\n'.join(function_body(source, signature) for signature in signatures) + MAIN
     compiler = next((found for name in ('clang++', 'g++', 'c++') if (found := shutil.which(name))), None)
     if not compiler:

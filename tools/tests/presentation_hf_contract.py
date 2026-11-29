@@ -4,8 +4,9 @@
 
 Late look (in_presentationView), weapon view lights, unbound client debris and
 alternate views are draw-only. These checks pin the read-only engine sampler,
-the frozen per-draw correction, the identical SP/MP bodies and the gameplay
-state each owner must never write, and the HF-06 guard that makes event
+the frozen per-draw correction, the gameplay state each owner must never
+write, the absence of any single-player/multiplayer gate in those owners (one
+game tree serves both modes since CORE-07, so both run the same bodies), and the HF-06 guard that makes event
 dispatch, scripts, physics and effect spawns report themselves when they run
 inside a prepared draw, and HF-07's declared frame-rate policy (hidden-window,
 loading-screen and preset caps). Behaviour of the look policy itself is
@@ -21,7 +22,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TREES = ("src/game", "src/mpgame")
+GAME_TREE = "src/game"
+# Mode gates (docs/dev/unified-game-module.md). The presentation owners are the
+# same in single-player and multiplayer; a gate in one of them is mode drift.
+MODE_GATE = re.compile(r"\b(?:isMultiplayer|IsMultiplayerMode)\b")
 
 
 def read(relative: str) -> str:
@@ -90,8 +94,12 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
         "NormalizeMouseDeltasForCpi( mx, my, strafeMx, strafeMy )",
         "CalculateMouseSensitivity( mx, my, NULL, NULL ) * GetZoomLookSensitivityScale()",
         "opend3::PresentationRateShare( yawRate, elapsedSeconds, tickSeconds )",
+        # PAD-04: gyro aim not yet in a usercmd, looked at and never taken
+        "GyroLookActive() && Sys_GetGyroLook( gyroYaw, gyroPitch, false )",
+        "yaw += gyroYaw * gyroScale;",
     ):
         require(sampler, token, context)
+    reject(sampler, "Sys_GetGyroLook( gyroYaw, gyroPitch, true )", f"{context} must not take gyro motion from the next usercmd")
     require_before(sampler, "Sys_EnterCriticalSection();", "Mouse();", f"{context}: drained under the async lock")
     require_before(sampler, "Mouse();", "Sys_LeaveCriticalSection();", f"{context}: drained under the async lock")
     # Read-only: the next usercmd must still receive all of the input.
@@ -108,11 +116,28 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
     rate = function(usercmd_cpp, "bool idUsercmdGenLocal::PresentationLookRate( float &yawRate, float &pitchRate )", context)
     for token in ("in_yawSpeed.GetFloat()", "in_pitchSpeed.GetFloat()", "in_angleSpeedKey.GetFloat()",
                   "Sys_GetJoystickAxisState( axis, value )", "retainedAxisBlocked[axis]",
-                  "in_joystickInvertLook", "ScoreboardScrolls()", "in_joystickLookSensitivity",
-                  "GetZoomLookSensitivityScale()"):
+                  # PAD-02: the stick through the usercmd's own transform, the boost from a copy
+                  "opend3::TurnBoostState boostPreview = turnBoost;",
+                  "StickLookRate( axes, false, boostPreview, stickYawRate, stickPitchRate )"):
         require(rate, token, f"{context} held-rate mirror")
-    reject_pattern(rate, r"\b(viewangles|joystickAxis|scoreboardStick\w*)\s*(\[[^\]]+\])?\s*[-+*/]?=(?!=)", f"{context} held-rate read-only")
+    reject_pattern(rate, r"\b(viewangles|joystickAxis|scoreboardStick\w*|turnBoost)\s*(\[[^\]]+\])?\s*[-+*/]?=(?!=)", f"{context} held-rate read-only")
     reject(rate, "ScrollScoreboard", f"{context} held-rate read-only")
+
+    # PAD-02: one stick-look transform for the usercmd and the drawn view.
+    stick = function(usercmd_cpp, "bool idUsercmdGenLocal::StickLookRate( const int axes[MAX_JOYSTICK_AXIS], bool radial, opend3::TurnBoostState &boost, float &yawRate, float &pitchRate )", context)
+    for token in ("in_joystickInvertLook", "ScoreboardScrolls()", "in_joystickLookSensitivity",
+                  "in_joystickYawSpeed", "in_joystickPitchSpeed", "in_joystickTurnBoost",
+                  "GetZoomLookSensitivityScale()", "zoomScale >= 1.0f",
+                  "opend3::AdvanceTurnBoost( boost, lookAxisX, common->GetUserCmdSec(), boostAllowed, boostSettings )",
+                  "opend3::ComputeStickLookRate( lookAxisX, lookAxisY, settings, share )"):
+        require(stick, token, f"{context} shared stick transform")
+    reject_pattern(stick, r"\b(viewangles|joystickAxis|scoreboardStick\w*|turnBoost|cmd\.\w+)\s*(\[[^\]]+\])?\s*[-+*/|&]?=(?!=)", f"{context} shared stick transform writes only its results")
+    reject(stick, "ScrollScoreboard", f"{context} shared stick transform never scrolls")
+    reject(stick, "IsRunButtonActive", f"{context}: stick turning is independent of walking and running")
+    joystick_move = function(usercmd_cpp, "void idUsercmdGenLocal::JoystickMove( void )", context)
+    require(joystick_move, "StickLookRate( joystickAxis, radial, turnBoost, yawRate, pitchRate )", f"{context}: the usercmd uses the shared stick transform")
+    reject(joystick_move, "in_joystickLookSensitivity", f"{context}: the usercmd repeats no look arithmetic")
+    reject(joystick_move, "IsRunButtonActive", f"{context}: stick turning is independent of walking and running")
 
     make_current = function(usercmd_cpp, "void idUsercmdGenLocal::MakeCurrent( void )", context)
     require(make_current, "lastBuildMsec = Sys_GetClockTicks() * 1000.0 / Sys_ClockTicksPerSecond();", f"{context} build stamp")
@@ -141,7 +166,7 @@ def check_engine(usercmd_h: str, usercmd_cpp: str, game_h: str, common_cpp: str)
     require(console, "if ( Usercmd_ConsumeLatencyFlash() && com_latencyFlash.GetBool() ) {", "latency flash consumed every frame, drawn when enabled")
     require(console, '"latencyFlashTest", Con_LatencyFlashTest_f, CMD_FL_SYSTEM | CMD_FL_CHEAT', "latency flash test is cheat-gated")
 
-    require(game_h, "const int GAME_API_VERSION\t\t= 61;", "game ABI v61")
+    require(game_h, "const int GAME_API_VERSION\t\t= 66;", "game ABI v66")
     require(game_h, "idUsercmdGen *\t\t\t\tusercmdGen;", "gameImport_t carries the generator")
     require(common_cpp, "gameImport.usercmdGen\t\t\t\t= ::usercmdGen;", "engine hands the generator to the game")
 
@@ -235,7 +260,8 @@ def check_frame_rate_policy(common: str | None = None) -> None:
     require(load, "return Max( ceilingMsec, common->GetUserCmdMsecFloat() );", f"{context}: uncapped dedicated pacifier at most once per tick")
     presets = read("src/framework/PerformancePreset.cpp")
     caps = {}
-    for name, fps in re.findall(r'\{ "(\w+)", \d+, "[\w-]+",\s*\d+, \d+, \d+, (\d+),', presets):
+    # A preset row: name, machine spec, renderer class, then MSAA, post AA and the cap.
+    for name, fps in re.findall(r'\{ "(\w+)", \d+, "[\w-]+",\s*\d+, \d+, (\d+),', presets):
         caps[name] = int(fps)
     expected = {"minimum": 30, "lowpower": 30, "low": 60, "performance": 60, "balanced": 120, "enhanced": 144, "quality": 144, "ultra": 240, "maximum": 240}
     if caps != expected:
@@ -501,13 +527,17 @@ def check_tree(tree: str) -> dict[str, str]:
     }
 
 
+def check_mode_independent(bodies: dict[str, str]) -> None:
+    for name, body in bodies.items():
+        match = MODE_GATE.search(body)
+        if match:
+            raise AssertionError(f"SP/MP presentation drift: {name} tests {match.group(0)}")
+
+
 def run() -> None:
     check_engine(read("src/framework/UsercmdGen.h"), read("src/framework/UsercmdGen.cpp"),
                  read("src/game/Game.h"), read("src/framework/Common.cpp"))
-    sp, mp = (check_tree(tree) for tree in TREES)
-    for name, body in sp.items():
-        if body != mp[name]:
-            raise AssertionError(f"SP/MP presentation drift: {name}")
+    check_mode_independent(check_tree(GAME_TREE))
 
 
 def mutations() -> None:
@@ -519,7 +549,17 @@ def mutations() -> None:
         "sampler skips the filter guard": usercmd_cpp.replace(
             "m_smooth.GetInteger() > 1 || GetMouseFilterSamples() > 0", "false", 1),
         "held rates scroll the scoreboard": usercmd_cpp.replace(
-            "\t\tlookAxisY = 0.0f;\n\t}\n\tfloat joystickLookSensitivity", "\t\tScrollScoreboard( 1 );\n\t}\n\tfloat joystickLookSensitivity", 1),
+            "\t\tlookAxisY = 0.0f;\n\t}\n\tif ( !hasDedicatedLookAxis && ButtonState( UB_STRAFE ) ) {",
+            "\t\tScrollScoreboard( 1 );\n\t}\n\tif ( !hasDedicatedLookAxis && ButtonState( UB_STRAFE ) ) {", 1),
+        "late look takes the gyro motion": usercmd_cpp.replace(
+            "GyroLookActive() && Sys_GetGyroLook( gyroYaw, gyroPitch, false )",
+            "GyroLookActive() && Sys_GetGyroLook( gyroYaw, gyroPitch, true )", 1),
+        "late look advances the turn boost": usercmd_cpp.replace(
+            "StickLookRate( axes, false, boostPreview, stickYawRate, stickPitchRate )",
+            "StickLookRate( axes, false, turnBoost, stickYawRate, stickPitchRate )", 1),
+        "stick turning slows while walking": usercmd_cpp.replace(
+            "\t\tconst float zoomScale = GetZoomLookSensitivityScale();\n",
+            "\t\tconst float zoomScale = GetZoomLookSensitivityScale() * ( IsRunButtonActive() ? 1.0f : 0.66f );\n", 1),
     }
     for name, mutated in cases.items():
         if mutated == usercmd_cpp:
@@ -540,6 +580,16 @@ def mutations() -> None:
         pass
     else:
         raise AssertionError("mutation survived: late look writes the view")
+    gated = player.replace("\tpresentationLookActive = true;\n}",
+                           "\tif ( !gameLocal.isMultiplayer ) {\n\t\tpresentationLookActive = true;\n\t}\n}", 1)
+    if gated == player:
+        raise AssertionError("mutation did not apply: late look forks by mode")
+    try:
+        check_mode_independent({"look": normalized(function(gated, "void idPlayer::UpdatePresentationLook( void )", "mutation"))})
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("mutation survived: late look forks by mode")
     event = read("src/game/gamesys/Event.cpp")
     unguarded = event.replace('\tgameLocal.NotePresentationGameplay( "idEvent::ServiceEvents" );\n', "", 1)
     if unguarded == event:
@@ -576,7 +626,7 @@ def mutations() -> None:
         pass
     else:
         raise AssertionError("mutation survived: the waiter keeps a retiring swapchain")
-    print("presentation_hf_contract mutations: 8 rejected")
+    print("presentation_hf_contract mutations: 12 rejected")
 
 
 def main() -> None:

@@ -73,6 +73,9 @@ If you have questions concerning this license or the applicable additional terms
 #include <SDL3/SDL_locale.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_cpuinfo.h>
+#if defined( __ANDROID__ )
+#include <SDL3/SDL_system.h>	// SDL_IsTablet
+#endif
 // The refresh of the display the game window is on, 0 when unknown (sdl3_backend.cpp).
 float Sys_SDL_GetWindowRefreshHz( void );
 // Reads the operating system's window messages into SDL's queue during a load (sdl3_backend.cpp).
@@ -85,6 +88,9 @@ void Sys_SDL_KeepWindowResponsive( void );
 void openD3_PrintFramePacingSnapshot( const char *reason );
 void openD3_RecordMultiplayerFramePacing( void );
 void Session_FinishPendingSave();
+#ifndef ID_DEDICATED
+void Session_DeclareMultiplayerMenuGameCVars( void );
+#endif
 static void Com_ProfileFrameWork_f( const idCmdArgs &args );
 
 #ifdef OPEND3_RENDERER_MODULE_ONLY
@@ -188,7 +194,7 @@ idCVar com_showFramePacing( "com_showFramePacing", "0", CVAR_INTEGER | CVAR_SYST
 idCVar com_showMemoryUsage( "com_showMemoryUsage", "0", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT, "show total and per frame memory usage" );
 idCVar com_showAsyncStats( "com_showAsyncStats", "0", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT, "show async network stats" );
 idCVar com_showSoundDecoders( "com_showSoundDecoders", "0", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT, "show sound decoders" );
-idCVar com_timestampPrints( "com_timestampPrints", "0", CVAR_SYSTEM, "print time with each console print, 1 = msec, 2 = sec", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar com_timestampPrints( "com_timestampPrints", "0", CVAR_SYSTEM, "print time with each console print, 1 = sec, 2 = msec", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
 idCVar com_timescale( "timescale", "1", CVAR_SYSTEM | CVAR_FLOAT, "scales the time", 0.1f, 10.0f );
 idCVar com_logFile( "logFile", "0", CVAR_SYSTEM | CVAR_NOCHEAT, "1 = buffer log, 2 = flush after each print", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
 idCVar com_logFileName( "logFileName", "qconsole.log", CVAR_SYSTEM | CVAR_NOCHEAT, "name of log file, if empty, qconsole.log will be used" );
@@ -207,9 +213,12 @@ static bool openD3_IsValidGameModuleName( const char *moduleName );
 
 idCVar com_product_lang_ext( "com_product_lang_ext", "1", CVAR_INTEGER | CVAR_SYSTEM | CVAR_ARCHIVE, "Extension to use when creating language files." );
 idCVar r_skipGlowOverlay( "r_skipGlowOverlay", "0", CVAR_ARCHIVE | CVAR_RENDERER, "skip glow overlays when non-zero" );
+static idCVar r_softParticlesAutoMigrated( "r_softParticlesAutoMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "one-time migration flag for r_softParticles becoming automatic by preset tier" );
 static idCVar r_borderlessDefaultMigrated( "r_borderlessDefaultMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "one-time migration flag for legacy bordered window defaults" );
 static idCVar net_rateDefaultMigrated( "net_rateDefaultMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "one-time migration flag for the legacy 25600 B/s network rate caps" );
+static idCVar r_screenFractionPresetMigrated( "r_screenFractionPresetMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "one-time migration flag for render scales lowered by older performance presets" );
 static idCVar vr_weaponOffsetDefaultMigrated( "vr_weaponOffsetDefaultMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "one-time migration flag for the VR weapon offsets that held weapons replaced" );
+static idCVar vr_hudHeightDefaultMigrated( "vr_hudHeightDefaultMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "one-time migration flag for the VR HUD height that moved below the line of sight" );
 static idCVar s_audioDefaultsMigrated( "s_audioDefaultsMigrated", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_INTEGER, "number of one-time audio default migrations already applied" );
 
 static void Common_MigrateLegacyConsoleAllowCVar( void ) {
@@ -261,6 +270,30 @@ static void Common_MigrateLinuxLegacyLowVRamTexturePreset( void ) {
 	cvarSystem->SetCVarInteger( "image_downSizeSpecular", 0, CVAR_ARCHIVE );
 	cvarSystem->SetCVarInteger( "image_downSizeBump", 0, CVAR_ARCHIVE );
 #endif
+}
+
+/*
+==================
+Common_MigrateLegacySoftParticles
+
+r_softParticles was an on/off setting that defaulted to on and had no menu
+entry, and every config archives it. Its default is now -1, automatic: on from
+the Performance preset up and off on Minimum, Low Power and Low. A saved 1
+cannot be told from a deliberate one, so it moves to automatic once; a saved 0
+stays off, and a 1 set afterwards stays on.
+==================
+*/
+static void Common_MigrateLegacySoftParticles( void ) {
+	if ( r_softParticlesAutoMigrated.GetBool() ) {
+		return;
+	}
+
+	if ( cvarSystem->GetCVarInteger( "r_softParticles" ) == 1 ) {
+		common->Printf( "Migrating legacy display config: r_softParticles 1 -> -1 (on from the Performance preset up)\n" );
+		cvarSystem->SetCVarInteger( "r_softParticles", -1, CVAR_ARCHIVE );
+	}
+
+	r_softParticlesAutoMigrated.SetBool( true );
 }
 
 static void Common_MigrateLegacyBorderlessWindowDefault( void ) {
@@ -340,6 +373,56 @@ static void Common_MigrateLegacyVRWeaponOffsets( void ) {
 
 /*
 ==================
+Common_MigrateLegacyVRHudHeight
+
+The head-locked HUD used to hang 0.1 m below eye level, which left its
+panels round the middle of the view, over whatever the player was aiming at.
+It now hangs below the line of sight by default. Every archived setting is
+saved, so a configuration still holding the old default moves to the new
+one, once; any other height was chosen and stays.
+==================
+*/
+static void Common_MigrateLegacyVRHudHeight( void ) {
+	if ( vr_hudHeightDefaultMigrated.GetBool() ) {
+		return;
+	}
+	if ( cvarSystem->GetCVarFloat( "vr_hudHeightOffset" ) == -0.1f ) {
+		common->Printf( "Migrating legacy VR config: the HUD hangs below the line of sight, vr_hudHeightOffset -0.1 -> -0.3\n" );
+		cvarSystem->SetCVarFloat( "vr_hudHeightOffset", -0.3f, CVAR_ARCHIVE );
+	}
+	vr_hudHeightDefaultMigrated.SetBool( true );
+}
+
+/*
+==================
+Common_MigratePresetRenderScale
+
+Performance presets and their automatic detection used to lower r_screenFraction
+(Performance 85%, Low 75%, Minimum 50%, and less on large displays). Presets no
+longer touch the render scale, so a scale below native that came with a named
+preset returns to 100% once. A custom configuration is left alone, as is any
+scale set after this runs. Runs on the saved configuration before autoexec.cfg,
+so a scale an autoexec sets is kept. Returns whether it changed a setting.
+==================
+*/
+static bool Common_MigratePresetRenderScale( void ) {
+	if ( r_screenFractionPresetMigrated.GetBool() ) {
+		return false;
+	}
+	// An empty value is a configuration without a render scale (a dedicated server).
+	const char *scale = cvarSystem->GetCVarString( "r_screenFraction" );
+	const int screenFraction = ( scale != NULL && scale[0] != '\0' ) ? atoi( scale ) : 100;
+	const char *preset = cvarSystem->GetCVarString( "com_performancePreset" );
+	if ( screenFraction < 100 && preset != NULL && opend3::FindPerformancePreset( preset ) != NULL ) {
+		common->Printf( "Migrating render scale set by the '%s' performance preset: r_screenFraction %d -> 100 (native)\n", preset, screenFraction );
+		cvarSystem->SetCVarInteger( "r_screenFraction", 100, CVAR_ARCHIVE );
+	}
+	r_screenFractionPresetMigrated.SetBool( true );
+	return true;
+}
+
+/*
+==================
 Common_MigrateLegacyAudioDefaults
 
 Archived audio defaults that turned out wrong; changing a default reaches new
@@ -362,9 +445,17 @@ Step 3:
   0.5, s_musicvolume_dB -6 with s_musicVolume 0.5). Doom 3 starts at full
   volume and has no music volume, so a profile still on both legacy values of a
   pair moves to 0 dB.
+
+Step 4:
+- s_openALHRTF 0 (auto) was the default, and OpenAL Soft turns HRTF on for any
+  endpoint the system labels headphones, which many laptop and front-panel
+  outputs are whatever is plugged in. Its built-in HRTF thins the bass of every
+  positional sound, so HRTF is a choice now (default 1, off). An archived 0
+  cannot be told from a deliberate Auto, so it moves to off once; Auto and On
+  stay in the menu.
 ==================
 */
-static const int OPEND3_AUDIO_DEFAULTS_MIGRATION_STEPS = 3;
+static const int OPEND3_AUDIO_DEFAULTS_MIGRATION_STEPS = 4;
 
 static void Common_MigrateLegacyVolumePair( const char *linearName, const char *dbName ) {
 	if ( cvarSystem->GetCVarFloat( linearName ) == 0.5f && cvarSystem->GetCVarFloat( dbName ) == -6.0f ) {
@@ -398,6 +489,10 @@ static void Common_MigrateLegacyAudioDefaults( void ) {
 	if ( applied < 3 ) {
 		Common_MigrateLegacyVolumePair( "s_volume", "s_volume_dB" );
 		Common_MigrateLegacyVolumePair( "s_musicVolume", "s_musicvolume_dB" );
+	}
+	if ( applied < 4 && cvarSystem->GetCVarInteger( "s_openALHRTF" ) == 0 ) {
+		common->Printf( "Migrating legacy audio config: s_openALHRTF 0 -> 1 (headphone HRTF is off unless chosen; Settings > Audio turns it on)\n" );
+		cvarSystem->SetCVarInteger( "s_openALHRTF", 1, CVAR_ARCHIVE );
 	}
 	s_audioDefaultsMigrated.SetInteger( OPEND3_AUDIO_DEFAULTS_MIGRATION_STEPS );
 }
@@ -451,15 +546,24 @@ static bool Common_IsGameWindowShown( void ) {
 #endif
 }
 
+static idCVar com_hiddenWindowCap( "com_hiddenWindowCap", "1", CVAR_SYSTEM | CVAR_BOOL, "1 = a hidden or minimized window presents at 60 Hz at most, whatever com_maxfps says; 0 = it follows com_maxfps, for headless frame-time measurements that need the GPU kept busy" );
+
 static int Common_GetRequestedPresentationCap( void ) {
 	// a headset session paces every frame through xrWaitFrame
 	if ( vrSystem != NULL && vrSystem->IsPacing() ) {
 		return 0;
 	}
+	// openD3 MP-22: a multi-view timedemo measures frames as fast as they come
+	if ( idAsyncNetwork::multiViewDemo.IsTimeDemo() ) {
+		return 0;
+	}
 
 	// A window that shows nothing never presents faster than 60 Hz, uncapped
 	// included, so a hidden or minimized client does not spin (HF-07).
-	return opend3::PresentationCapForWindow( com_maxfps.GetInteger(), Common_IsGameWindowShown() );
+	// com_hiddenWindowCap 0 lifts that for a headless measurement: under the cap
+	// a GPU with time to spare lowers its clock, an integrated one by a lot, and
+	// every pass then times longer the less work the frame holds (FPS-10).
+	return opend3::PresentationCapForWindow( com_maxfps.GetInteger(), Common_IsGameWindowShown() || !com_hiddenWindowCap.GetBool() );
 }
 
 // Whether the limiter waits on the high-resolution timer (PresentationPacing.h).
@@ -3703,9 +3807,9 @@ static bool Common_DetectPerformancePreset( openD3PerformancePreset_t &preset, i
   case Reason::ArmBoard:policy="ARM board power budget";break;
   default:break;
  }
- reason=va("%s; GPU=%s, RAM=%d MiB, dedicated VRAM=%d MiB (0=unknown/shared), drawable=%dx%d, CPUs=%d, scene scale=%d%%, post AA=%d, display=%d Hz (0=unknown), frame cap=%d",
+ reason=va("%s; GPU=%s, RAM=%d MiB, dedicated VRAM=%d MiB (0=unknown/shared), drawable=%dx%d, CPUs=%d, post AA=%d, display=%d Hz (0=unknown), frame cap=%d",
   policy,RendererGpuClassName(signals.gpuClass),detected.systemRamMB,detected.videoRamMB,
-  signals.drawableWidth,signals.drawableHeight,signals.logicalCpus,preset.screenFraction,preset.postAA,
+  signals.drawableWidth,signals.drawableHeight,signals.logicalCpus,preset.postAA,
   signals.displayRefreshHz,preset.maxFps);
  return true;
 }
@@ -3802,13 +3906,68 @@ static bool Common_BootstrapStartupPerformancePreset(
 	return true;
 }
 
+#ifndef ID_DEDICATED
+static bool Common_PerformancePresetValueChanged(
+	const openD3PerformancePresetCVarBackup_t before[OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT], const char *name ) {
+	for ( int i = 0; i < OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT; ++i ) {
+		if ( idStr::Icmp( before[i].name, name ) != 0 ) {
+			continue;
+		}
+		const idCVar *cvar = cvarSystem->Find( name );
+		return before[i].valid && cvar != NULL && idStr::Icmp( before[i].value.c_str(), cvar->GetString() ) != 0;
+	}
+	return false;
+}
+
+/*
+===============
+Common_StartupPresetRestartCommands
+
+What a first launch's detected preset needs restarted, given the values the
+running devices were created with (openPR06 issue #61). Every other target
+reaches them as it stands, as the Settings page applies it (settings-live-apply.md):
+texture reduction and sampling reload the images they affect
+(idImageManager::CheckCvars), image_ignoreHighQuality re-parses the materials
+that read it, the upload stream resizes itself at BeginFrame, and the shadow,
+post-processing and benchmark-budget cvars are read per frame. 3D views
+multisample in render targets, so r_multiSamples needs a new window only where
+the window itself carries the samples (OpenGL ES, or desktop OpenGL with
+r_glWindowMultisample); Vulkan's swapchain is single-sample. A renderer module
+selection still pending reloads through vid_restart. The sound device takes its
+speaker layout and EFX when it opens.
+
+The detection runs before any interface, game or menu media loads, so those load
+once, under the detected settings. Until this, every first launch shut the
+device down and brought it up again, whatever the preset changed.
+===============
+*/
+static idStr Common_StartupPresetRestartCommands(
+	const openD3PerformancePresetCVarBackup_t before[OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT] ) {
+	const auto api = R_RendererModule_GetStatus().activeApi;
+	const bool windowCarriesSamples = api == RENDER_MODULE_API_GLES ||
+		( ( api == RENDER_MODULE_API_GL || api == RENDER_MODULE_API_GL_MODULE ) &&
+			( cvarSystem->GetCVarBool( "r_glWindowMultisample" ) || cvarSystem->GetCVarBool( "r_glesContext" ) ) );
+	idStr commands;
+	if ( R_RendererModule_SelectionReloadPending() ||
+		( windowCarriesSamples && Common_PerformancePresetValueChanged( before, "r_multiSamples" ) ) ) {
+		commands += "vid_restart\n";
+	}
+	if ( Common_PerformancePresetValueChanged( before, "s_numberOfSpeakers" ) ||
+		Common_PerformancePresetValueChanged( before, "s_useEAXReverb" ) ) {
+		commands += "s_restart\n";
+	}
+	return commands;
+}
+
 // First launch starts with a small bootstrap profile until a real device can be
 // observed. Keep settings supplied by autoexec/launch options over that profile;
 // a named profile is an explicit choice, including Minimum. Existing saved
 // configurations never enter this path just because their spec marker is gone.
+// restartCommands receives what the running devices cannot take as they stand.
 static bool Common_ApplyStartupPerformancePreset(
 	const openD3PerformancePresetCVarBackup_t bootstrap[OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT],
-	const bool assigned[OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT] ) {
+	const bool assigned[OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT], idStr &restartCommands ) {
+	restartCommands.Clear();
 	idStr reason;
 	bool explicitPreset = false;
 	for ( int i = 0; i < OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT; ++i ) {
@@ -3843,11 +4002,13 @@ static bool Common_ApplyStartupPerformancePreset(
 	}
 	// The bootstrap ran before a device existed; record what the device reported.
 	if ( detectedVideoRamMB > 0 ) com_videoRam.SetInteger( detectedVideoRamMB );
+	restartCommands = Common_StartupPresetRestartCommands( configured );
 	common->Printf( "First-launch performance preset '%s'%s%s; preserving configured overrides.\n",
 		preset->name, reason.c_str()[0] == '\0' ? "" : ": ", reason.c_str() );
 	Common_PrintQualityProfile();
 	return true;
 }
+#endif // !ID_DEDICATED
 
 static const char *commonCommandCompletionMatch = NULL;
 static bool commonCommandCompletionFound = false;
@@ -3922,7 +4083,6 @@ static bool Common_DetectPerformancePresetCheck( opend3::PerformancePresetCheck 
 	found.drawableWidth = signals.drawableWidth;
 	found.drawableHeight = signals.drawableHeight;
 	found.displayRefreshHz = signals.displayRefreshHz;
-	found.screenFraction = resolved.screenFraction;
 	found.maxFps = resolved.maxFps;
 	found.postAA = resolved.postAA;
 	idStr reason;
@@ -3966,14 +4126,18 @@ void Common_ClearPerformancePresetCheck() {
 	com_performancePresetCheck.SetString( "" );
 }
 
-bool Common_ApplyPerformancePresetCheck( bool &changed, std::string &error ) {
+bool Common_ApplyPerformancePresetCheck( bool &changed, std::string &error, std::string &restartCommands ) {
 	changed = false;
+	restartCommands.clear();
 	opend3::PerformancePresetCheck check;
 	openD3PerformancePreset_t resolved;
 	if ( !Common_DetectPerformancePresetCheck( check, resolved, error ) ) {
 		common->Printf( "Performance preset check: detection unavailable (%s); settings were preserved\n", error.c_str() );
 		return false;
 	}
+	// what the renderer and the sound device are running with
+	openD3PerformancePresetCVarBackup_t before[OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT];
+	Common_BackupPerformancePresetCVars( before );
 	if ( !Common_ApplyPerformancePreset( resolved, true ) ) {
 		error = "the detected preset did not apply; settings were preserved";
 		common->Printf( "Performance preset check: %s\n", error.c_str() );
@@ -3988,6 +4152,15 @@ bool Common_ApplyPerformancePresetCheck( bool &changed, std::string &error ) {
 	common->Printf( "Performance preset check: applied '%s' (%d setting%s changed; %s)\n", resolved.name,
 		check.differences, check.differences == 1 ? "" : "s", check.summary.c_str() );
 	Common_RecordPerformancePresetCheck( "applied the recommendation" );
+#ifndef ID_DEDICATED
+	// The check used to restart the renderer and the sound device whatever
+	// had changed: a new window and device, every image and font loaded again
+	// and every menu document rebuilt, seconds of black between the check and
+	// the main menu. A preset's settings apply to running devices, as the
+	// Settings page applies them and as a first launch does; restart only
+	// what the same rule says cannot take them.
+	restartCommands = Common_StartupPresetRestartCommands( before ).c_str();
+#endif
 	return true;
 }
 
@@ -4178,34 +4351,41 @@ static bool Common_ValidatePerformancePresetIntent( const openD3PerformancePrese
 	bool passed = true;
 
 	// Enhanced is the affordable modern-effects tier; lower tiers retain stencil.
+	// Each tier names one level of the shadow ladder (PerformancePreset.h), which
+	// carries every shadow value: none for the three tiers for the documented
+	// minimum hardware and below, Quake 4's stencil shadows for Performance and
+	// Balanced, and one shadow-map level for each of the four modern tiers.
 	const bool shadowMapTier = Common_PerformancePresetIsNamed( preset, "enhanced" ) || Common_PerformancePresetIsNamed( preset, "quality" ) || Common_PerformancePresetIsNamed( preset, "ultra" ) || Common_PerformancePresetIsNamed( preset, "maximum" );
-	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_useShadowMap", preset.useShadowMap, shadowMapTier ? 1 : 0 );
+	const bool shadowlessTier = Common_PerformancePresetIsNamed( preset, "minimum" ) || Common_PerformancePresetIsNamed( preset, "lowpower" )
+		|| Common_PerformancePresetIsNamed( preset, "low" );
+	const int expectedShadowQuality = shadowlessTier ? opend3::ShadowQualityOff
+		: !shadowMapTier ? opend3::ShadowQualityOriginal
+		: Common_PerformancePresetIsNamed( preset, "enhanced" ) ? opend3::ShadowQualityLow
+		: Common_PerformancePresetIsNamed( preset, "quality" ) ? opend3::ShadowQualityMedium
+		: Common_PerformancePresetIsNamed( preset, "ultra" ) ? opend3::ShadowQualityHigh
+		: opend3::ShadowQualityUltra;
+	passed &= Common_PerformancePresetCheckExpectedInt( preset, "shadow level", preset.shadowQuality, expectedShadowQuality );
+	// A shadow-map budget makes moving shadows stale: the tiers that draw
+	// shadow maps leave it unlimited.
+	if ( shadowMapTier ) {
+		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapMaxUpdatesPerView", preset.shadowMapMaxUpdates, 0 );
+	}
 	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_bloom", preset.bloom, shadowMapTier ? 1 : 0 );
 	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_ssao", preset.ssao, shadowMapTier ? 1 : 0 );
 	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_hdrToneMap", preset.hdrToneMap, shadowMapTier ? 1 : 0 );
 	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_motionBlur", preset.motionBlur, Common_PerformancePresetIsNamed( preset, "maximum" ) ? 1 : 0 );
-#if defined( OPEND3 )
-	// OPEND3: every shadow-map tier maps point lights, Enhanced included, and
-	// the stencil tiers keep the inert default.
-	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointLights", preset.shadowMapPointLights, 1 );
-#else
-	// Only Enhanced leaves point lights on stencil shadows; every other shadow-map
-	// tier maps them, and the stencil tiers keep the inert default.
-	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointLights", preset.shadowMapPointLights, Common_PerformancePresetIsNamed( preset, "enhanced" ) ? 0 : 1 );
-#endif
+	// The game's depth of field (weapon wheel, scripted cinematics) belongs to
+	// the top half of the ladder, the same tiers as the modern effects.
+	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_depthOfField", preset.depthOfField, shadowMapTier ? 1 : 0 );
 	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_crt", preset.crt, 0 );
-	// Only the two tiers below the documented minimum hardware draw no shadows
-	// and skip the light-grid indirect pass; Low restores both, and every tier
-	// above it keeps them.
-	const bool shadowlessTier = Common_PerformancePresetIsNamed( preset, "minimum" ) || Common_PerformancePresetIsNamed( preset, "lowpower" );
-	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadows", preset.shadows, shadowlessTier ? 0 : 1 );
+	// The shadowless tiers also skip the light-grid indirect pass; Performance
+	// restores it, and every tier above it keeps it.
 	passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_useLightGrid", preset.useLightGrid, shadowlessTier ? 0 : 1 );
 
-	if ( shadowlessTier || Common_PerformancePresetIsNamed( preset, "low" ) ) {
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_maxfps", preset.maxFps, shadowlessTier ? 30 : 60 );
+	if ( shadowlessTier ) {
+		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_maxfps", preset.maxFps, Common_PerformancePresetIsNamed( preset, "low" ) ? 60 : 30 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_machineSpec", preset.machineSpec, 0 );
 		passed &= Common_PerformancePresetCheckBenchmarkPreset( preset, "low" );
-		passed &= Common_PerformancePresetCheckIntAtMost( preset, "r_screenFraction", preset.screenFraction, 75 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_multiSamples", preset.multiSamples, 0 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_postAA", preset.postAA, 0 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_downSize", preset.downSize, 1 );
@@ -4219,7 +4399,6 @@ static bool Common_ValidatePerformancePresetIntent( const openD3PerformancePrese
 	} else if ( Common_PerformancePresetIsNamed( preset, "performance" ) ) {
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_machineSpec", preset.machineSpec, 1 );
 		passed &= Common_PerformancePresetCheckBenchmarkPreset( preset, "baseline" );
-		passed &= Common_PerformancePresetCheckIntAtMost( preset, "r_screenFraction", preset.screenFraction, 85 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_multiSamples", preset.multiSamples, 0 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_postAA", preset.postAA, 1 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_downSize", preset.downSize, 0 );
@@ -4231,7 +4410,6 @@ static bool Common_ValidatePerformancePresetIntent( const openD3PerformancePrese
 	} else if ( Common_PerformancePresetIsNamed( preset, "balanced" ) ) {
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_machineSpec", preset.machineSpec, 2 );
 		passed &= Common_PerformancePresetCheckBenchmarkPreset( preset, "baseline" );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_screenFraction", preset.screenFraction, 100 );
 		passed &= Common_PerformancePresetCheckIntAtLeast( preset, "r_multiSamples", preset.multiSamples, 2 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_postAA", preset.postAA, 1 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_downSize", preset.downSize, 0 );
@@ -4240,31 +4418,19 @@ static bool Common_ValidatePerformancePresetIntent( const openD3PerformancePrese
 	} else if ( Common_PerformancePresetIsNamed( preset, "enhanced" ) ) {
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_machineSpec", preset.machineSpec, 2 );
 		passed &= Common_PerformancePresetCheckBenchmarkPreset( preset, "modern" );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_screenFraction", preset.screenFraction, 100 );
 		// FPS-02 Enhanced holds 144 Hz: SMAA high instead of MSAA.
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_multiSamples", preset.multiSamples, 0 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_postAA", preset.postAA, 2 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_maxfps", preset.maxFps, 144 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_anisotropy", preset.anisotropy, 16 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapSize", preset.shadowMapSize, 1024 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointSize", preset.shadowMapPointSize, 512 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapFilterMode", preset.shadowMapFilterMode, 0 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapFilterTaps", preset.shadowMapFilterTaps, 5 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_ssaoSamples", preset.ssaoSamples, 12 );
 		passed &= Common_PerformancePresetCheckRestoredAudio( preset );
 	} else if ( Common_PerformancePresetIsNamed( preset, "quality" ) ) {
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_machineSpec", preset.machineSpec, 3 );
 		passed &= Common_PerformancePresetCheckBenchmarkPreset( preset, "modern" );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_screenFraction", preset.screenFraction, 100 );
 		// FPS-02 Quality holds 100 Hz with every light class shadow-mapped.
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_multiSamples", preset.multiSamples, 2 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_anisotropy", preset.anisotropy, 16 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapSize", preset.shadowMapSize, 2048 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointSize", preset.shadowMapPointSize, 512 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapFilterMode", preset.shadowMapFilterMode, 2 );
-		// Sunlight and distant sources are cascaded; spotlights keep one map.
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapCSM", preset.shadowMapCSM, 1 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapProjectedCSM", preset.shadowMapProjectedCSM, 0 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_usePrecompressedTextures", preset.usePrecompressedTextures, 1 );
 		passed &= Common_PerformancePresetCheckIntAtLeast( preset, "r_rendererUploadMegs", preset.uploadMegs, 32 );
 		passed &= Common_PerformancePresetCheckRestoredAudio( preset );
@@ -4272,17 +4438,9 @@ static bool Common_ValidatePerformancePresetIntent( const openD3PerformancePrese
 		// FPS-02 Ultra: the best image that holds 75 Hz on the reference machine.
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_machineSpec", preset.machineSpec, 3 );
 		passed &= Common_PerformancePresetCheckBenchmarkPreset( preset, "high-end" );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_screenFraction", preset.screenFraction, 100 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_multiSamples", preset.multiSamples, 4 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_anisotropy", preset.anisotropy, 16 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_postAA", preset.postAA, 3 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapSize", preset.shadowMapSize, 4096 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointSize", preset.shadowMapPointSize, 512 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapFilterTaps", preset.shadowMapFilterTaps, 13 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapFilterMode", preset.shadowMapFilterMode, 2 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapAtlasSize", preset.shadowMapAtlasSize, 8192 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapCSM", preset.shadowMapCSM, 1 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapProjectedCSM", preset.shadowMapProjectedCSM, 0 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_ssaoSamples", preset.ssaoSamples, 32 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_usePrecompressedTextures", preset.usePrecompressedTextures, 1 );
 		passed &= Common_PerformancePresetCheckIntAtLeast( preset, "r_rendererUploadMegs", preset.uploadMegs, 32 );
@@ -4290,19 +4448,9 @@ static bool Common_ValidatePerformancePresetIntent( const openD3PerformancePrese
 	} else if ( Common_PerformancePresetIsNamed( preset, "maximum" ) ) {
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "com_machineSpec", preset.machineSpec, 3 );
 		passed &= Common_PerformancePresetCheckBenchmarkPreset( preset, "high-end" );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_screenFraction", preset.screenFraction, 100 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_multiSamples", preset.multiSamples, 8 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "image_anisotropy", preset.anisotropy, 16 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_postAA", preset.postAA, 3 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapSize", preset.shadowMapSize, 4096 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointSize", preset.shadowMapPointSize, 2048 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapFilterTaps", preset.shadowMapFilterTaps, 13 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointFilterTaps", preset.shadowMapPointFilterTaps, 13 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapFilterMode", preset.shadowMapFilterMode, 2 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapPointFilterMode", preset.shadowMapPointFilterMode, 1 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapAtlasSize", preset.shadowMapAtlasSize, 16384 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapCSM", preset.shadowMapCSM, 1 );
-		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_shadowMapProjectedCSM", preset.shadowMapProjectedCSM, 1 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_ssaoSamples", preset.ssaoSamples, 32 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_bloomMipCount", preset.bloomMipCount, 5 );
 		passed &= Common_PerformancePresetCheckExpectedInt( preset, "r_motionBlurSamples", preset.motionBlurSamples, 16 );
@@ -4315,6 +4463,57 @@ static bool Common_ValidatePerformancePresetIntent( const openD3PerformancePrese
 		passed = false;
 	}
 
+	return passed;
+}
+
+// The shadow ladder: off and original draw no shadow maps, every later level
+// does, no level asks for less than the one before, and each shadow-map level
+// reads back as itself (the menu's Shadows choice shows a level by that match).
+static bool Common_ValidateShadowQualityLadder( void ) {
+	bool passed = true;
+	const auto &levels = opend3::ShadowQualities();
+	for ( int i = 0; i < opend3::ShadowQualityCount; ++i ) {
+		const opend3::ShadowQuality &level = levels[i];
+		const bool valid = level.name != NULL && level.name[0] != '\0'
+			&& level.shadows == ( i == opend3::ShadowQualityOff ? 0 : 1 )
+			&& level.useShadowMap == ( i >= opend3::ShadowQualityLow ? 1 : 0 )
+			&& ( level.pointLights == 0 || level.pointLights == 1 )
+			&& level.size >= 128 && level.size <= 4096
+			&& level.pointSize >= 128 && level.pointSize <= 2048
+			&& ( level.filterTaps == 1 || level.filterTaps == 5 || level.filterTaps == 9 || level.filterTaps == 13 )
+			&& ( level.pointFilterTaps == 1 || level.pointFilterTaps == 5 || level.pointFilterTaps == 9 || level.pointFilterTaps == 13 )
+			&& level.filterMode >= 0 && level.filterMode <= 2
+			&& level.pointFilterMode >= 0 && level.pointFilterMode <= 1
+			&& level.atlasSize >= 2048 && level.atlasSize <= 16384
+			&& ( level.csm == 0 || level.csm == 1 ) && ( level.projectedCSM == 0 || level.projectedCSM == 1 )
+			// a cascaded light takes a 2x2 block of cells: the atlas holds one
+			&& level.atlasSize >= level.size * ( level.csm != 0 ? 2 : 1 );
+		if ( !valid ) {
+			common->Printf( "PerformancePreset self-test failed: shadow level %d has out-of-range values\n", i );
+			passed = false;
+		}
+		if ( opend3::ShadowQualityFor( level ) != i ) {
+			common->Printf( "PerformancePreset self-test failed: shadow level %d reads back as %d\n", i, opend3::ShadowQualityFor( level ) );
+			passed = false;
+		}
+		if ( i >= opend3::ShadowQualityMedium ) {
+			const opend3::ShadowQuality &previous = levels[i - 1];
+			if ( level.size < previous.size || level.pointSize < previous.pointSize || level.filterTaps < previous.filterTaps
+					|| level.pointFilterTaps < previous.pointFilterTaps || level.filterMode < previous.filterMode
+					|| level.pointFilterMode < previous.pointFilterMode || level.atlasSize < previous.atlasSize
+					|| level.pointLights < previous.pointLights || level.csm < previous.csm ) {
+				common->Printf( "PerformancePreset self-test failed: shadow level %s asks for less than %s\n", level.name, previous.name );
+				passed = false;
+			}
+		}
+	}
+	// A mix no level names is custom, never the nearest level.
+	opend3::ShadowQuality mixed = levels[opend3::ShadowQualityMedium];
+	mixed.filterTaps = 13;
+	if ( opend3::ShadowQualityFor( mixed ) != -1 ) {
+		common->Printf( "PerformancePreset self-test failed: a custom shadow mix reads back as a level\n" );
+		passed = false;
+	}
 	return passed;
 }
 
@@ -4349,11 +4548,10 @@ static bool Common_ValidatePerformancePresetProgression( void ) {
 		const openD3PerformancePreset_t &preset = OPEND3_PERFORMANCE_PRESETS[i];
 
 		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "com_machineSpec", previousPreset.machineSpec, preset.machineSpec );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_screenFraction", previousPreset.screenFraction, preset.screenFraction );
 		// Entering the shadow-mapped tiers may trade MSAA for the modern effects
 		// (FPS-02: Enhanced spends its 144 Hz budget on them and keeps SMAA high);
 		// within a renderer class sample counts only rise.
-		if ( previousPreset.useShadowMap == preset.useShadowMap ) {
+		if ( ( previousPreset.shadowQuality >= opend3::ShadowQualityLow ) == ( preset.shadowQuality >= opend3::ShadowQualityLow ) ) {
 			passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_multiSamples", previousPreset.multiSamples, preset.multiSamples );
 		}
 		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_postAA", previousPreset.postAA, preset.postAA );
@@ -4361,16 +4559,8 @@ static bool Common_ValidatePerformancePresetProgression( void ) {
 		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "image_anisotropy", previousPreset.anisotropy, preset.anisotropy );
 		passed &= Common_PerformancePresetCheckNonDecreasingBudget( previousPreset, preset, "image_downSizeLimit", previousPreset.downSizeLimit, preset.downSizeLimit );
 		passed &= Common_PerformancePresetCheckNonDecreasingBudget( previousPreset, preset, "s_maxSoundsPerShader", previousPreset.maxSoundsPerShader, preset.maxSoundsPerShader );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadows", previousPreset.shadows, preset.shadows );
+		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "shadow level", previousPreset.shadowQuality, preset.shadowQuality );
 		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_useLightGrid", previousPreset.useLightGrid, preset.useLightGrid );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_useShadowMap", previousPreset.useShadowMap, preset.useShadowMap );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadowMapSize", previousPreset.shadowMapSize, preset.shadowMapSize );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadowMapPointSize", previousPreset.shadowMapPointSize, preset.shadowMapPointSize );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadowMapFilterTaps", previousPreset.shadowMapFilterTaps, preset.shadowMapFilterTaps );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadowMapPointFilterTaps", previousPreset.shadowMapPointFilterTaps, preset.shadowMapPointFilterTaps );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadowMapFilterMode", previousPreset.shadowMapFilterMode, preset.shadowMapFilterMode );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadowMapPointFilterMode", previousPreset.shadowMapPointFilterMode, preset.shadowMapPointFilterMode );
-		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_shadowMapAtlasSize", previousPreset.shadowMapAtlasSize, preset.shadowMapAtlasSize );
 		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_ssaoSamples", previousPreset.ssaoSamples, preset.ssaoSamples );
 		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_bloomMipCount", previousPreset.bloomMipCount, preset.bloomMipCount );
 		passed &= Common_PerformancePresetCheckNonDecreasingInt( previousPreset, preset, "r_motionBlurSamples", previousPreset.motionBlurSamples, preset.motionBlurSamples );
@@ -4399,7 +4589,6 @@ static bool Common_ValidatePerformancePresetDefinition( const openD3PerformanceP
 		passed = false;
 	}
 	if ( preset.machineSpec < 0 || preset.machineSpec > 3 ||
-		 preset.screenFraction < 10 || preset.screenFraction > 200 ||
 		 !Common_PerformancePresetMultiSamplesAreValid( preset.multiSamples ) ||
 		 preset.postAA < 0 || preset.postAA > 4 ||
 		 preset.maxFps < 0 || preset.maxFps > 1000 ||
@@ -4409,17 +4598,7 @@ static bool Common_ValidatePerformancePresetDefinition( const openD3PerformanceP
 		 ( preset.ignoreHighQuality != 0 && preset.ignoreHighQuality != 1 ) ||
 		 preset.usePrecompressedTextures < 0 || preset.usePrecompressedTextures > 2 ||
 		 preset.maxSoundsPerShader < 0 ||
-		 ( preset.useShadowMap != 0 && preset.useShadowMap != 1 ) ||
-		 ( preset.shadows != 0 && preset.shadows != 1 ) ||
-		 preset.shadowMapSize < 128 || preset.shadowMapSize > 4096 ||
-		 preset.shadowMapPointSize < 128 || preset.shadowMapPointSize > 2048 ||
-		 preset.shadowMapFilterTaps < 1 || preset.shadowMapFilterTaps > 13 ||
-		 preset.shadowMapPointFilterTaps < 1 || preset.shadowMapPointFilterTaps > 13 ||
-		 preset.shadowMapFilterMode < 0 || preset.shadowMapFilterMode > 2 ||
-		 preset.shadowMapPointFilterMode < 0 || preset.shadowMapPointFilterMode > 1 ||
-		 preset.shadowMapAtlasSize < 2048 || preset.shadowMapAtlasSize > 16384 ||
-		 preset.shadowMapCSM < 0 || preset.shadowMapCSM > 1 ||
-		 preset.shadowMapProjectedCSM < 0 || preset.shadowMapProjectedCSM > 1 ||
+		 preset.shadowQuality < 0 || preset.shadowQuality >= opend3::ShadowQualityCount ||
 		 preset.ssaoSamples < 4 || preset.ssaoSamples > 32 ||
 		 preset.bloomMipCount < 1 || preset.bloomMipCount > 5 ||
 		 preset.motionBlurSamples < 1 || preset.motionBlurSamples > 16 ||
@@ -4429,6 +4608,7 @@ static bool Common_ValidatePerformancePresetDefinition( const openD3PerformanceP
 		 ( preset.ssao != 0 && preset.ssao != 1 ) ||
 		 ( preset.hdrToneMap != 0 && preset.hdrToneMap != 1 ) ||
 		 ( preset.motionBlur != 0 && preset.motionBlur != 1 ) ||
+		 ( preset.depthOfField != 0 && preset.depthOfField != 1 ) ||
 		 ( preset.crt != 0 && preset.crt != 1 ) ||
 		 ( preset.useLightGrid != 0 && preset.useLightGrid != 1 ) ||
 		 preset.uploadMegs < 1 || preset.uploadMegs > 128 ||
@@ -4506,16 +4686,17 @@ static bool Common_ValidatePerformancePresetDefinitions( void ) {
 			}
 		}
 	}
+	passed &= Common_ValidateShadowQualityLadder();
 	passed &= Common_ValidatePerformancePresetProgression();
 	return passed;
 }
 
 static bool Common_ValidatePerformancePresetApplied( const openD3PerformancePreset_t &preset ) {
 	bool passed = true;
+	const opend3::ShadowQuality &shadow = opend3::ShadowQualities()[idMath::ClampInt( 0, opend3::ShadowQualityCount - 1, preset.shadowQuality )];
 	passed &= Common_CheckPerformancePresetString( preset.name, "com_performancePreset", preset.name );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "com_machineSpec", preset.machineSpec );
 	passed &= Common_CheckPerformancePresetString( preset.name, "r_rendererBenchmarkPreset", preset.rendererBenchmarkPreset );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_screenFraction", preset.screenFraction );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_multiSamples", preset.multiSamples );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_postAA", preset.postAA );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "com_maxfps", preset.maxFps );
@@ -4530,8 +4711,8 @@ static bool Common_ValidatePerformancePresetApplied( const openD3PerformancePres
 	passed &= Common_CheckPerformancePresetInt( preset.name, "image_ignoreHighQuality", preset.ignoreHighQuality );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "image_writeGeneratedImages", 1 );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "s_maxSoundsPerShader", preset.maxSoundsPerShader );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_useShadowMap", preset.useShadowMap );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapSize", preset.shadowMapSize );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_useShadowMap", shadow.useShadowMap );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapSize", shadow.size );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapMaxUpdatesPerView", preset.shadowMapMaxUpdates );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_bloom", preset.bloom );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_ssao", preset.ssao );
@@ -4544,29 +4725,30 @@ static bool Common_ValidatePerformancePresetApplied( const openD3PerformancePres
 	passed &= Common_CheckPerformancePresetInt( preset.name, "s_numberOfSpeakers", preset.numberOfSpeakers );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "s_useEAXReverb", preset.useEAXReverb );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "s_maxEmitterChannels", preset.maxEmitterChannels );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointSize", preset.shadowMapPointSize );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapFilterTaps", preset.shadowMapFilterTaps );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointFilterTaps", preset.shadowMapPointFilterTaps );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapFilterMode", preset.shadowMapFilterMode );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointFilterMode", preset.shadowMapPointFilterMode );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapAtlasSize", preset.shadowMapAtlasSize );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointSize", shadow.pointSize );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapFilterTaps", shadow.filterTaps );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointFilterTaps", shadow.pointFilterTaps );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapFilterMode", shadow.filterMode );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointFilterMode", shadow.pointFilterMode );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapAtlasSize", shadow.atlasSize );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_ssaoSamples", preset.ssaoSamples );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_bloomMipCount", preset.bloomMipCount );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_motionBlurSamples", preset.motionBlurSamples );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointLights", preset.shadowMapPointLights );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapPointLights", shadow.pointLights );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_hdrSceneTarget", preset.hdrToneMap );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadows", preset.shadows );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadows", shadow.shadows );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_skipBump", 0 );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_skipSpecular", 0 );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_skipSky", 0 );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "image_picmip", 0 );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapCSM", preset.shadowMapCSM );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapCSM", shadow.csm );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapCascadeCount", 4 );
-	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapProjectedCSM", preset.shadowMapProjectedCSM );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapProjectedCSM", shadow.projectedCSM );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapCascadeStabilize", 1 );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_motionBlurObjectVectors", 1 );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapHashedAlpha", 1 );
 	passed &= Common_CheckPerformancePresetInt( preset.name, "r_shadowMapTranslucentReceivers", 1 );
+	passed &= Common_CheckPerformancePresetInt( preset.name, "r_depthOfField", preset.depthOfField );
 	passed &= Common_CheckPerformancePresetTargetsArchived( preset.name );
 	return passed;
 }
@@ -4594,7 +4776,9 @@ static bool Common_ValidatePerformancePresetPlatformCeilings( void ) {
 		{ "Raspberry Pi", board, "lowpower", 30 },
 		{ "Apple Silicon on Asahi Linux", board, "balanced", 144 },
 		{ "Apple Silicon on macOS", board, "balanced", 144 },
-		{ "Windows on ARM", board, "balanced", 144 },
+		{ "Windows on ARM", board, "low", 144 },
+		{ "x86 integrated GPU", board, "low", 144 },
+		{ "Steam Deck", board, "performance", 60 },
 	};
 	cases[1].signals.raspberryPi = true;
 	cases[1].signals.systemRamMB = 8058;
@@ -4603,6 +4787,9 @@ static bool Common_ValidatePerformancePresetPlatformCeilings( void ) {
 	cases[3].signals.appleGpu = true;
 	cases[3].signals.linuxHost = false;
 	cases[4].signals.linuxHost = false;
+	cases[5].signals.arm64 = false;
+	cases[6].signals.arm64 = false;
+	cases[6].signals.steamDeck = true;
 	bool passed = true;
 	for ( const platformCase_t &entry : cases ) {
 		const opend3::PerformancePresetDetection detected = opend3::DetectPerformancePreset( entry.signals );
@@ -4980,13 +5167,25 @@ static void Com_NetIPv4SelfTest_f( const idCmdArgs &args ) {
 			static const byte markerPacket[] = { 0x49, 0x50, 0x76, 0x34 };
 			sender.SendPacket( destination, oversizePacket, sizeof( oversizePacket ) );
 			sender.SendPacket( destination, markerPacket, sizeof( markerPacket ) );
-			receivedSize = -1;
-			if ( receiver.GetPacketBlocking( source, exactReceived, receivedSize, sizeof( exactReceived ), 1000 ) || receivedSize != 0 ) {
-				Common_NetIPv4SelfTestFailure( passed, "oversized UDP datagram was not rejected" );
+			// The read that meets an oversized datagram discards it and goes on to the
+			// next one, so it cannot end a server's packet drain. Neither its bytes nor a
+			// truncated copy may reach the caller, and the marker behind it must arrive:
+			// in the same read, or in a second one if it was not yet queued.
+			bool oversizeDelivered = false;
+			bool markerReceived = false;
+			for ( int markerRead = 0; markerRead < 2 && !markerReceived && !oversizeDelivered; ++markerRead ) {
+				receivedSize = -1;
+				if ( !receiver.GetPacketBlocking( source, exactReceived, receivedSize, sizeof( exactReceived ), 1000 ) ) {
+					oversizeDelivered = receivedSize != 0;
+				} else if ( receivedSize != sizeof( markerPacket ) || memcmp( exactReceived, markerPacket, sizeof( markerPacket ) ) != 0 ) {
+					oversizeDelivered = true;
+				} else {
+					markerReceived = true;
+				}
 			}
-			receivedSize = 0;
-			if ( !receiver.GetPacketBlocking( source, exactReceived, receivedSize, sizeof( exactReceived ), 1000 ) ||
-					receivedSize != sizeof( markerPacket ) || memcmp( exactReceived, markerPacket, sizeof( markerPacket ) ) != 0 ) {
+			if ( oversizeDelivered ) {
+				Common_NetIPv4SelfTestFailure( passed, "oversized UDP datagram was not rejected" );
+			} else if ( !markerReceived ) {
 				Common_NetIPv4SelfTestFailure( passed, "packet after oversized UDP datagram was not preserved" );
 			}
 		}
@@ -7572,7 +7771,7 @@ static bool openD3_IsValidGameModuleName( const char *moduleName ) {
 // module, so openD3_NormalizeGameTypeForModule only acts on legacy game_mp
 // requests; the table stays so upstream's call sites keep their meaning.
 // Mirror of the multiplayer rows in the GameLibs descriptor table
-// (src/mpgame/mp/GameTypes.cpp), including whether each row is selectable. The
+// (src/game/mp/GameTypes.cpp), including whether each row is selectable. The
 // engine has to choose a game module before any module is loaded, so it cannot
 // ask the game for its own table; tools/tests/game_type_module_selection.py
 // cross-checks the two tables.
@@ -8398,6 +8597,16 @@ void idCommonLocal::InitGame( void ) {
 
 	PrintLoadingMessage( common->GetLanguageDict()->GetString( "#str_04343" ) );
 
+#ifndef ID_DEDICATED
+	// The multiplayer menu edits game settings, and the configs run before the
+	// game module loads and declares them. Declare them first, so a saved value
+	// lands on the declaration rather than on a bare console cvar (Session.cpp).
+	// Session::Init skips them for a dedicated server, as this does.
+	if ( idAsyncNetwork::serverDedicated.GetInteger() != 1 ) {
+		Session_DeclareMultiplayerMenuGameCVars();
+	}
+#endif
+
 	// exec the startup scripts
 	if ( fileSystem->ReadFile( "editor.cfg", NULL ) >= 0 ) {
 		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "exec editor.cfg\n" );
@@ -8422,12 +8631,28 @@ void idCommonLocal::InitGame( void ) {
 	if ( platformProfileConfig.Length() > 0 && fileSystem->ReadFile( platformProfileConfig, NULL ) >= 0 ) {
 		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "exec %s\n", platformProfileConfig.c_str() ) );
 	}
+#if defined( __ANDROID__ ) && defined( USE_SDL3 )
+	// openD3: the device class's text size (docs/dev/ui/interface-variants.md).
+	// The retained menus' 720 dp canvas spans the view rather than following
+	// the platform's density, so a phone starts at 150 % and a tablet at 125 %.
+	// A default only, as a platform profile's: the saved config executed below
+	// and Android's interface setup keep the player's choice.
+	cvarSystem->SetCVarFloat( "ui_retainedTextScale", SDL_IsTablet() ? 1.25f : 1.5f );
+#endif
 
 	const char *legacyConfigNameToMigrate = NULL;
 
 	// skip the config file if "safe" is on the command line
+	bool migratedRenderScale = false;
 	if ( !SafeMode() ) {
-		openD3_ExecConfigFromSavePath( CONFIG_FILE );
+		if ( openD3_ExecConfigFromSavePath( CONFIG_FILE ) ) {
+			// Before autoexec.cfg, which may set its own render scale.
+			cmdSystem->ExecuteCommandBuffer();
+			migratedRenderScale = Common_MigratePresetRenderScale();
+		} else {
+			// A new configuration has no preset-lowered scale to repair.
+			r_screenFractionPresetMigrated.SetBool( true );
+		}
 	}
 
 	// An installer's q4base/autoexec.cfg supplies the first launch's language.
@@ -8499,13 +8724,15 @@ void idCommonLocal::InitGame( void ) {
 
 	// if any archived cvars are modified after this, we will trigger a writing of the config file
 	cvarSystem->ClearModifiedFlags( CVAR_ARCHIVE );
-	if ( repairedUnsetMachineSpec || startupLanguageAutoSelected ) {
+	if ( repairedUnsetMachineSpec || startupLanguageAutoSelected || migratedRenderScale ) {
 		cvarSystem->SetModifiedFlags( CVAR_ARCHIVE );
 	}
 	Common_MigrateLinuxLegacyLowVRamTexturePreset();
 	Common_MigrateLegacyBorderlessWindowDefault();
+	Common_MigrateLegacySoftParticles();
 	Common_MigrateLegacyNetworkRateCaps();
 	Common_MigrateLegacyVRWeaponOffsets();
+	Common_MigrateLegacyVRHudHeight();
 	Common_MigrateLegacyAudioDefaults();
 
 	// cvars are initialized, but not the rendering system. Allow preference startup dialog
@@ -8529,6 +8756,10 @@ void idCommonLocal::InitGame( void ) {
 	// init async network
 	idAsyncNetwork::Init();
 	Updater_Init();
+
+	// A first launch's detected preset, applied once the device exists.
+	bool startupPresetApplied = false;
+	idStr startupPresetRestart;
 
 #ifdef	ID_DEDICATED
 	idAsyncNetwork::server.InitPort();
@@ -8555,6 +8786,14 @@ void idCommonLocal::InitGame( void ) {
 			return;
 		}
 		InitRenderSystem();
+		// Detect as soon as the device can be observed, before the interface,
+		// the game and the menu precache load anything: they then load once,
+		// under the detected settings, and the running device takes the preset
+		// without a restart unless it changes what the device was created with
+		// (openPR06 issue #61). A pending settings recovery owns these fields.
+		if ( detectStartupPreset && !UI_SettingsStartupActive() && !UI_SettingsRecoveryPending() ) {
+			startupPresetApplied = Common_ApplyStartupPerformancePreset( startupPresetBootstrap, startupPresetAssigned, startupPresetRestart );
+		}
 	}
 #endif
 
@@ -8588,11 +8827,23 @@ void idCommonLocal::InitGame( void ) {
 	// InitGame cannot mistake the temporary bootstrap for completed detection.
 	const bool startupRecovery = UI_SettingsStartupActive() || UI_SettingsRecoveryPending();
 	bool startupPresetReady = !detectStartupPreset;
-	if ( detectStartupPreset && !startupRecovery && Common_ApplyStartupPerformancePreset( startupPresetBootstrap, startupPresetAssigned ) ) {
-		// Apply the selected AA/texture/resource policy to the live device before
-		// startup map commands run. Detection never changes the window mode.
-		cmdSystem->BufferCommandText( CMD_EXEC_NOW, "vid_restart\ns_restart\n" );
-		cmdSystem->ExecuteCommandBuffer();
+	if ( startupPresetApplied && !startupRecovery ) {
+		// What the running devices could not take as they stand restarts here,
+		// before startup map commands run. Detection never changes the window mode.
+		if ( !startupPresetRestart.IsEmpty() ) {
+			idStr shown = startupPresetRestart;
+			shown.Replace( "\n", " " );
+			shown.StripTrailingWhitespace();
+			common->Printf( "First-launch performance preset: restarting for settings the running devices cannot take (%s)\n",
+				shown.c_str() );
+			cmdSystem->BufferCommandText( CMD_EXEC_NOW, startupPresetRestart.c_str() );
+			cmdSystem->ExecuteCommandBuffer();
+			// A rebuilt device has presented nothing yet: show the start-up
+			// screen again at once, not a blank window until the menu draws.
+			if ( startupPresetRestart.Find( "vid_restart" ) >= 0 ) {
+				PrintLoadingMessage( common->GetLanguageDict()->GetString( "#str_04351" ) );
+			}
+		}
 		startupPresetReady = true;
 		// This detection is the system check: a new configuration starts on the
 		// current presets, so the check has nothing to offer it.

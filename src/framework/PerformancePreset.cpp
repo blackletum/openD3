@@ -7,77 +7,135 @@ namespace opend3 {
 namespace {
 #if defined( OPEND3 )
 // OPEND3: a tier that turns shadow maps on maps every light. Doom 3 lights most
-// of its scenes with point lights, so Enhanced's stencil point lights mixed
-// hard stencil edges into soft mapped shadows across nearly every room.
-static constexpr int EnhancedShadowMapPointLights = 1;
+// of its scenes with point lights, so the low level's stencil point lights
+// (Enhanced) mixed hard stencil edges into soft mapped shadows across nearly
+// every room.
+static constexpr int LowShadowMapPointLights = 1;
 #else
-static constexpr int EnhancedShadowMapPointLights = 0;
+static constexpr int LowShadowMapPointLights = 0;
 #endif
+// The shadow ladder (PerformancePreset.h). Columns: r_shadows, r_useShadowMap,
+// r_shadowMapPointLights, r_shadowMapSize, r_shadowMapPointSize,
+// r_shadowMapFilterTaps, r_shadowMapPointFilterTaps, r_shadowMapFilterMode,
+// r_shadowMapPointFilterMode, r_shadowMapAtlasSize, r_shadowMapCSM,
+// r_shadowMapProjectedCSM.
+//
+// low leaves point lights on the stencil shadows retail used (openD3 maps them,
+// LowShadowMapPointLights): their cube maps were the largest cost of a shadow-mapped frame, and 1024 maps for projected
+// and parallel lights cost nothing over stencil (performance-report.md 11.2).
+// medium and high cascade sunlight and distant sources only (spotlights keep
+// one map): Quake 4 lights outdoor areas with a few huge lights, whose single
+// map is ~25 world units a texel at the player and loses most near shadows.
+// Point cubes stay at 512 below ultra (larger cubes cost more than every other
+// upgrade together) and are 1024 there, not 2048: a 2048 cube is 96 MB, so the
+// default r_shadowMapPointCacheMegs held five and a Vulkan view's pool twelve,
+// and views with a hundred shadowing point lights (mcc_landing) put most of
+// them on stencil shadows (#258). The renderer gives cubes above 512 three
+// times that figure (R_ShadowMapPointCacheBudgetMegsFor), so ultra's 1024
+// cubes have 1536 MiB and all 64 cache slots; it is not a column here.
+static const std::array<ShadowQuality,ShadowQualityCount> ShadowLevels{{
+	{ "off",      0, 0, 1,  512,  512,  1,  1, 0, 0,  2048, 0, 1 },
+	{ "original", 1, 0, 1, 1024,  512,  5,  5, 0, 0,  2048, 0, 1 },
+	{ "low",      1, 1, LowShadowMapPointLights, 1024,  512,  5,  5, 0, 0,  4096, 0, 1 },
+	{ "medium",   1, 1, 1, 2048,  512,  9,  9, 2, 0,  4096, 1, 0 },
+	{ "high",     1, 1, 1, 4096,  512, 13,  9, 2, 0,  8192, 1, 0 },
+	{ "ultra",    1, 1, 1, 4096, 1024, 13, 13, 2, 1, 16384, 1, 1 }
+}};
+// Columns: name, com_machineSpec, r_rendererBenchmarkPreset |
+// r_multiSamples, r_postAA, com_maxfps |
+// image_anisotropy, image_downSizeLimit, image_downSize, image_ignoreHighQuality,
+// image_usePrecompressedTextures, s_maxSoundsPerShader |
+// the shadow level, r_shadowMapMaxUpdatesPerView |
+// r_bloom, r_ssao, r_hdrToneMap, r_motionBlur, r_crt, r_useLightGrid, r_depthOfField |
+// r_ssaoSamples, r_bloomMipCount, r_motionBlurSamples |
+// r_rendererUploadMegs, r_rendererUploadFrameBuffers |
+// s_numberOfSpeakers, s_useEAXReverb, s_maxEmitterChannels.
+// tools/ui/retained_system.py reads both tables from this file for the menu's
+// Custom state: keep one initializer per level and per preset.
 static const std::array<PerformancePreset,PerformancePresetCount> Presets{{
 	// The three bottom recipes are for hardware at and below the documented
-	// minimum (4 GiB RAM, a 1 GiB ARB2-class GPU). Lowering resolution alone left
-	// every rendering feature in place, so the two lowest also draw no shadows:
+	// minimum (4 GiB RAM, a 1 GiB ARB2-class GPU). No preset lowers the render
+	// scale or the display resolution, so none of the three draws shadows:
 	// no shadow volumes are built, submitted or filled. They also skip the
 	// light-grid indirect pass, an openD3 addition to retail lighting that costs a
 	// full-screen pass, a depth copy and the map's grid atlases in shared memory.
-	// Their 30 Hz cap also stands automatic temporal AA down (r_temporalAA 2):
-	// a 75% scene is stretched rather than reconstructed from history.
+	// The two lowest cap at 30 Hz, which also stands automatic temporal AA down
+	// (r_temporalAA 2).
 	//
 	// Minimum is the floor: software and limited renderers, 2 GiB systems.
 	{ "minimum", 0, "low",
-		50, 0, 0, 30,
+		0, 0, 30,
 		1, 512, 1, 1, 1, 1,
-		0, 512, 1, 0, 0, 0, 0, 0, 0, 8, 3,
-		0, 1, 24, 512, 1, 1, 0, 0, 2048, 4, 1, 4, 0, 1, 0, 1 },
+		ShadowQualityOff, 1,
+		0, 0, 0, 0, 0, 0, 0,
+		4, 1, 4,
+		8, 3,
+		0, 1, 24 },
 	// Low Power is the battery and small-board recipe: Raspberry Pi, low-memory
 	// phones and an explicit power request. No shadows, 30 Hz.
 	{ "lowpower", 0, "low",
-		75, 0, 0, 30,
+		0, 0, 30,
 		1, 1024, 1, 1, 1, 1,
-		0, 512, 1, 0, 0, 0, 0, 0, 0, 8, 3,
-		0, 1, 32, 512, 1, 1, 0, 0, 2048, 4, 1, 4, 0, 1, 0, 1 },
-	// Low is the documented minimum PC: the original stencil shadows at 60 Hz,
-	// with Low Power's reduced scene and texture sizes.
+		ShadowQualityOff, 1,
+		0, 0, 0, 0, 0, 0, 0,
+		4, 1, 4,
+		8, 3,
+		0, 1, 32 },
+	// Low is the documented minimum PC at 60 Hz: Low Power's recipe with 2x
+	// anisotropic filtering. A GPU of the Intel Iris Xe class holds 60 Hz at
+	// 1080p only without the stencil shadows and the light grid: with them that
+	// GPU held Low at 43-50 Hz in combat (docs/dev/ui/performance-presets.md,
+	// "Low-end measurements").
+	// Performance is the first tier that draws them.
 	{ "low", 0, "low",
-		75, 0, 0, 60,
+		0, 0, 60,
 		2, 1024, 1, 1, 1, 1,
-		0, 512, 1, 0, 0, 0, 0, 0, 1, 8, 3,
-		0, 1, 32, 512, 1, 1, 0, 0, 2048, 4, 1, 4, 0, 1, 1, 1 },
+		ShadowQualityOff, 1,
+		0, 0, 0, 0, 0, 0, 0,
+		4, 1, 4,
+		8, 3,
+		0, 1, 32 },
 	{ "performance", 1, "baseline",
-		85, 0, 1, 60,
+		0, 1, 60,
 		2, 0, 0, 0, 1, 0,
-		0, 1024, 2, 0, 0, 0, 0, 0, 1, 16, 4,
-		0, 1, 40, 512, 5, 5, 0, 0, 2048, 8, 3, 8, 0, 1, 1, 1 },
+		ShadowQualityOriginal, 2,
+		0, 0, 0, 0, 0, 1, 0,
+		8, 3, 8,
+		16, 4,
+		0, 1, 40 },
 	{ "balanced", 2, "baseline",
-		100, 2, 1, 120,
+		2, 1, 120,
 		4, 0, 0, 0, 1, 0,
-		0, 1024, 0, 0, 0, 0, 0, 0, 1, 16, 4,
-		0, 1, 48, 512, 5, 5, 0, 0, 2048, 8, 3, 8, 0, 1, 1, 1 },
+		ShadowQualityOriginal, 0,
+		0, 0, 0, 0, 0, 1, 0,
+		8, 3, 8,
+		16, 4,
+		0, 1, 48 },
 	// The three top recipes are built from measured feature costs to hold a
 	// refresh class on the reference machine (RTX 4060 Laptop, 2560x1440, both
 	// backends, every timed scene; docs/dev/performance-report.md section 11):
 	// Enhanced 144 Hz average / 90 Hz 1% low, Quality 100/60, Ultra 75/45.
 	//
-	// Enhanced spends its budget on the modern effects: projected and parallel
-	// lights keep 1024 shadow maps, point lights keep the stencil shadows retail
-	// used (their cube maps were its largest cost), and SMAA high replaces MSAA.
-	// openD3 maps point lights here too (EnhancedShadowMapPointLights).
-	// Keep unlimited updates: a low budget can make moving shadows stale.
+	// Enhanced spends its budget on the modern effects, with the low shadow
+	// level and SMAA high in place of MSAA. openD3's low level maps point lights.
 	{ "enhanced", 2, "modern",
-		100, 0, 2, 144,
+		0, 2, 144,
 		16, 0, 0, 0, 1, 0,
-		1, 1024, 0, 1, 1, 1, 0, 0, 1, 16, 4,
-		0, 1, 48, 512, 5, 5, 0, 0, 4096, 12, 5, 8, 0, EnhancedShadowMapPointLights, 1, 1 },
-	// Quality shadow-maps every light class: 2048 projected maps with PCSS and
-	// 512 point cubes, with 2x MSAA under SMAA high. Sunlight and distant
-	// sources are cascaded (spotlights keep one map): Quake 4 lights outdoor
-	// areas with a few huge lights, whose single map is ~25 world units a
-	// texel at the player and loses most near shadows outdoors.
+		ShadowQualityLow, 0,
+		1, 1, 1, 0, 0, 1, 1,
+		12, 5, 8,
+		16, 4,
+		0, 1, 48 },
+	// Quality shadow-maps every light class (the medium level), with 2x MSAA
+	// under SMAA high.
 	{ "quality", 3, "modern",
-		100, 2, 2, 144,
+		2, 2, 144,
 		16, 0, 0, 0, 1, 0,
-		1, 2048, 0, 1, 1, 1, 0, 0, 1, 32, 4,
-		0, 1, 48, 512, 9, 9, 2, 0, 4096, 20, 5, 8, 1, 1, 1, 0 },
+		ShadowQualityMedium, 0,
+		1, 1, 1, 0, 0, 1, 1,
+		20, 5, 8,
+		32, 4,
+		0, 1, 48 },
 	// image_usePrecompressedTextures stays at 1 here even though retail's top
 	// machine spec used 0. In openD3 that cvar also gates user-supplied DDS
 	// replacement packs, so 0 silently discarded a player's high-resolution BC7
@@ -85,33 +143,36 @@ static const std::array<PerformancePreset,PerformancePresetCount> Presets{{
 	// highest preset should do.
 	//
 	// Ultra is the best image that still holds 75 Hz: 4x MSAA under SMAA ultra,
-	// 4096 projected maps with 13-tap PCSS in an 8192 atlas, and 32 SSAO samples.
-	// Point cubes stay at 512 (larger cubes cost more than every other upgrade
-	// together). Sunlight is cascaded as on Quality; spotlight cascades and
-	// motion blur are left to Maximum.
+	// the high shadow level and 32 SSAO samples. Spotlight cascades and motion
+	// blur are left to Maximum.
 	{ "ultra", 3, "high-end",
-		100, 4, 3, 240,
+		4, 3, 240,
 		16, 0, 0, 0, 1, 0,
-		1, 4096, 0, 1, 1, 1, 0, 0, 1, 32, 4,
-		0, 1, 48, 512, 13, 9, 2, 0, 8192, 32, 5, 8, 1, 1, 1, 0 },
+		ShadowQualityHigh, 0,
+		1, 1, 1, 0, 0, 1, 1,
+		32, 5, 8,
+		32, 4,
+		0, 1, 48 },
 	// Maximum requests every supported quality maximum and carries no frame-rate
 	// target (FPS-02): it is the choice for players who want everything on.
 	// MSAA is 8 samples, the most the Vulkan renderer draws, so Maximum is one
 	// image on both renderers (FPS-05); 16 stays a manual choice for OpenGL.
-	// Render scale stays native. CRT and exposure/strength
+	// CRT and exposure/strength
 	// controls are artistic preferences, not quality levels; experimental
 	// rendering modes stay opt-in.
 	{ "maximum", 3, "high-end",
-		100, 8, 3, 240,
+		8, 3, 240,
 		16, 0, 0, 0, 1, 0,
-		1, 4096, 0, 1, 1, 1, 1, 0, 1, 32, 4,
-		0, 1, 48, 2048, 13, 13, 2, 1, 16384, 32, 5, 16, 1, 1, 1, 1 }
+		ShadowQualityUltra, 0,
+		1, 1, 1, 1, 0, 1, 1,
+		32, 5, 16,
+		32, 4,
+		0, 1, 48 }
 }};
 static const std::array<const char*,PerformancePresetTargetCount> Targets{{
 	"com_performancePreset",
 	"com_machineSpec",
 	"r_rendererBenchmarkPreset",
-	"r_screenFraction",
 	"r_multiSamples",
 	"r_postAA",
 	"com_maxfps",
@@ -147,7 +208,7 @@ static const std::array<const char*,PerformancePresetTargetCount> Targets{{
 	"r_skipBump", "r_skipSpecular", "r_skipSky", "image_picmip",
 	"r_shadowMapCSM", "r_shadowMapCascadeCount", "r_shadowMapProjectedCSM",
 	"r_shadowMapCascadeStabilize", "r_motionBlurObjectVectors",
-	"r_shadowMapHashedAlpha", "r_shadowMapTranslucentReceivers"
+	"r_shadowMapHashedAlpha", "r_shadowMapTranslucentReceivers", "r_depthOfField"
 }};
 bool EqualAscii(std::string_view a,std::string_view b) noexcept {
  if(a.size()!=b.size())return false;
@@ -159,6 +220,19 @@ bool BoundedName(const char* text) noexcept {
  for(size_t i=0;i<=64;++i)if(text[i]=='\0')return true;
  return false;
 }
+}
+const std::array<ShadowQuality,ShadowQualityCount>& ShadowQualities() noexcept{return ShadowLevels;}
+int ShadowQualityFor(const ShadowQuality& values) noexcept{
+ if(!values.shadows)return ShadowQualityOff;
+ if(!values.useShadowMap)return ShadowQualityOriginal;
+ for(int level=ShadowQualityLow;level<ShadowQualityCount;++level){
+  const ShadowQuality& known=ShadowLevels[level];
+  if(values.pointLights==known.pointLights&&values.size==known.size&&values.pointSize==known.pointSize&&
+     values.filterTaps==known.filterTaps&&values.pointFilterTaps==known.pointFilterTaps&&
+     values.filterMode==known.filterMode&&values.pointFilterMode==known.pointFilterMode&&
+     values.atlasSize==known.atlasSize&&values.csm==known.csm&&values.projectedCSM==known.projectedCSM)return level;
+ }
+ return -1;
 }
 const std::array<PerformancePreset,PerformancePresetCount>& PerformancePresets() noexcept{return Presets;}
 const std::array<const char*,PerformancePresetTargetCount>& PerformancePresetTargets() noexcept{return Targets;}
@@ -172,11 +246,12 @@ const PerformancePreset* PerformancePresetForMachineSpec(int machineSpec) noexce
 }
 bool ExpandPerformancePreset(const PerformancePreset& preset,PerformancePresetAssignments& output,std::string& error){
  if(!BoundedName(preset.name)||!BoundedName(preset.rendererBenchmarkPreset)){error="Invalid performance profile name";return false;}
+ if(preset.shadowQuality<0||preset.shadowQuality>=ShadowQualityCount){error="Invalid performance profile shadow level";return false;}
+ const ShadowQuality& shadow=ShadowLevels[preset.shadowQuality];
  try{
   PerformancePresetAssignments candidate{{
   {"com_machineSpec",preset.machineSpec},
   {"r_rendererBenchmarkPreset",std::string(preset.rendererBenchmarkPreset)},
-  {"r_screenFraction",preset.screenFraction},
   {"r_multiSamples",preset.multiSamples},
   {"r_postAA",preset.postAA},
   {"com_maxfps",preset.maxFps},
@@ -191,8 +266,8 @@ bool ExpandPerformancePreset(const PerformancePreset& preset,PerformancePresetAs
   {"image_ignoreHighQuality",preset.ignoreHighQuality},
   {"image_writeGeneratedImages",1},
   {"s_maxSoundsPerShader",preset.maxSoundsPerShader},
-  {"r_useShadowMap",preset.useShadowMap},
-  {"r_shadowMapSize",preset.shadowMapSize},
+  {"r_useShadowMap",shadow.useShadowMap},
+  {"r_shadowMapSize",shadow.size},
   {"r_shadowMapMaxUpdatesPerView",preset.shadowMapMaxUpdates},
   {"r_bloom",preset.bloom},
   {"r_ssao",preset.ssao},
@@ -205,29 +280,30 @@ bool ExpandPerformancePreset(const PerformancePreset& preset,PerformancePresetAs
   {"s_numberOfSpeakers",preset.numberOfSpeakers},
   {"s_useEAXReverb",preset.useEAXReverb},
   {"s_maxEmitterChannels",preset.maxEmitterChannels},
-  {"r_shadowMapPointSize",preset.shadowMapPointSize},
-  {"r_shadowMapFilterTaps",preset.shadowMapFilterTaps},
-  {"r_shadowMapPointFilterTaps",preset.shadowMapPointFilterTaps},
-  {"r_shadowMapFilterMode",preset.shadowMapFilterMode},
-  {"r_shadowMapPointFilterMode",preset.shadowMapPointFilterMode},
-  {"r_shadowMapAtlasSize",preset.shadowMapAtlasSize},
+  {"r_shadowMapPointSize",shadow.pointSize},
+  {"r_shadowMapFilterTaps",shadow.filterTaps},
+  {"r_shadowMapPointFilterTaps",shadow.pointFilterTaps},
+  {"r_shadowMapFilterMode",shadow.filterMode},
+  {"r_shadowMapPointFilterMode",shadow.pointFilterMode},
+  {"r_shadowMapAtlasSize",shadow.atlasSize},
   {"r_ssaoSamples",preset.ssaoSamples},
   {"r_bloomMipCount",preset.bloomMipCount},
   {"r_motionBlurSamples",preset.motionBlurSamples},
-  {"r_shadowMapPointLights",preset.shadowMapPointLights},
+  {"r_shadowMapPointLights",shadow.pointLights},
   {"r_hdrSceneTarget",preset.hdrToneMap},
-  {"r_shadows",preset.shadows},
+  {"r_shadows",shadow.shadows},
   {"r_skipBump",0},
   {"r_skipSpecular",0},
   {"r_skipSky",0},
   {"image_picmip",0},
-  {"r_shadowMapCSM",preset.shadowMapCSM},
+  {"r_shadowMapCSM",shadow.csm},
   {"r_shadowMapCascadeCount",4},
-  {"r_shadowMapProjectedCSM",preset.shadowMapProjectedCSM},
+  {"r_shadowMapProjectedCSM",shadow.projectedCSM},
   {"r_shadowMapCascadeStabilize",1},
   {"r_motionBlurObjectVectors",1},
   {"r_shadowMapHashedAlpha",1},
   {"r_shadowMapTranslucentReceivers",1},
+  {"r_depthOfField",preset.depthOfField},
   {"com_performancePreset",std::string(preset.name)}
   }};
   static_assert(std::is_nothrow_move_assignable_v<PerformancePresetAssignments>);
@@ -244,6 +320,11 @@ PerformancePresetDetection DetectPerformancePreset(const PerformancePresetSignal
  enum{Minimum,LowPower,Low,Performance,Balanced,Enhanced,Quality,Ultra};
  const int ram=result.systemRamMB, vram=result.videoRamMB;
  const bool discrete=signals.gpuClass==RendererGpuClass::Discrete;
+ // An ARM board's GPU has no capacity signal and no name list that keeps up
+ // with new boards. RK3588's Mali-G610 is a mid-range phone GPU, the class
+ // phones already get Performance for, so every board gets the handheld ceiling.
+ // The Pi's own hint below is stricter; Apple and discrete GPUs are not boards.
+ const bool armBoard=PerformancePresetIsArmBoard(signals);
  int tier=Performance; // Missing telemetry is Performance, never invented desktop capacity.
  result.reason=Reason::Unknown;
  if(signals.gpuClass==RendererGpuClass::Software){tier=Minimum;result.reason=Reason::Software;}
@@ -258,11 +339,18 @@ PerformancePresetDetection DetectPerformancePreset(const PerformancePresetSignal
  else if(signals.gpuClass==RendererGpuClass::Virtual){tier=Performance;result.reason=Reason::Virtual;}
  else if(ram==0||ram<8192){tier=Performance;result.reason=Reason::ModestMemory;}
  else if(signals.gpuClass==RendererGpuClass::Integrated){
-  // UMA has no dedicated VRAM. Apple Silicon and x86 APUs follow the same rule;
-  // CPU instruction set and a tiny firmware reservation are not GPU capacity.
-  // Balanced uses classic lighting. Optional GLSL 1.30 post effects are not a
-  // prerequisite for native-resolution textures and hardware MSAA (Apple GL).
-  tier=Balanced;result.reason=Reason::Shared;
+  // UMA has no dedicated VRAM, and a tiny firmware reservation is not GPU
+  // capacity. A PC's integrated GPU starts at Low: an Intel Iris Xe holds
+  // Low's 60 Hz at 1080p and misses it with stencil shadows (FPS-10,
+  // docs/dev/ui/performance-presets.md), and nothing here tells a faster
+  // integrated GPU from that one. The CPU's instruction set does not rank it
+  // either, so Windows on ARM follows the same rule.
+  // Apple Silicon keeps Balanced, which uses classic lighting: optional GLSL
+  // 1.30 post effects are not a prerequisite for native-resolution textures
+  // and hardware MSAA (Apple GL). Phones, handhelds and ARM boards keep
+  // Balanced here too, for the ceilings below to lower: each has its own rule.
+  const bool ownRule=signals.appleGpu||signals.mobile||signals.steamDeck||armBoard;
+  tier=ownRule?Balanced:Low;result.reason=Reason::Shared;
  }
  else if(discrete&&vram>0){
   tier=vram<=2048?Performance:Balanced;result.reason=Reason::Dedicated;
@@ -286,14 +374,9 @@ PerformancePresetDetection DetectPerformancePreset(const PerformancePresetSignal
  if(signals.raspberryPi&&tier>LowPower){tier=LowPower;result.reason=Reason::RaspberryPi;}
  if(signals.steamDeck&&tier>Performance){tier=Performance;result.reason=Reason::SteamDeck;}
  if(signals.mobile&&tier>Performance){tier=Performance;result.reason=Reason::Mobile;}
- // An ARM board's GPU has no capacity signal and no name list that keeps up
- // with new boards. RK3588's Mali-G610 is a mid-range phone GPU, the class
- // phones already get Performance for, so every board gets the handheld ceiling.
- // The Pi's own hint above is stricter; Apple and discrete GPUs are not boards.
- const bool armBoard=PerformancePresetIsArmBoard(signals);
  if(armBoard&&tier>Performance){tier=Performance;result.reason=Reason::ArmBoard;}
- // Reduce the recommendation for the actual drawable, independently of the
- // currently selected render scale. Never change window size or display mode.
+ // Lower the tier for the actual drawable. Never change the render scale, the
+ // window size or the display mode: the scene stays at the player's choice.
  // Each resolution class above 1440p costs one tier, so an 8 GiB card is
  // Balanced at 4K and a 16 GiB card Quality; 24 GiB carries Ultra through 4K.
  const bool validSize=signals.drawableWidth>0&&signals.drawableWidth<=32768&&
@@ -309,7 +392,6 @@ PerformancePresetDetection DetectPerformancePreset(const PerformancePresetSignal
  if(tier>ceiling){tier=ceiling;result.reason=Reason::Resolution;}
  if((signals.logicalCpus<4||signals.logicalCpus>4096)&&tier>Performance){tier=Performance;result.reason=Reason::Cpu;}
  result.preset=&Presets[tier];
- result.screenFraction=result.preset->screenFraction;
  // The tier's cap is a default for a manual choice; a detected start presents
  // at the display's own rate instead, so a 240 Hz panel is not held at 120.
  // A power-limited device keeps its tier's cap when that is the lower one: a
@@ -320,34 +402,13 @@ PerformancePresetDetection DetectPerformancePreset(const PerformancePresetSignal
   if(!powerLimited||signals.displayRefreshHz<result.maxFps)result.maxFps=signals.displayRefreshHz;
  }
  result.postAA=(signals.postAAAvailable||signals.modernEffects)?result.preset->postAA:0;
- // A tier change alone leaves Performance rendering 6 million pixels on a
- // 4K iGPU. Bound scene work as well, using existing selectable scale steps.
- // Capacity is only a conservative starting point, never a throughput claim.
- long long budget=PerformancePresetClassPixels(1080);
- if(tier==Minimum)budget=PerformancePresetClassPixels(540);
- else if(tier<=Low)budget=PerformancePresetClassPixels(720);
- // A flagship phone keeps the 1080p class; smaller ones render a 720p scene.
- else if(signals.mobile){if(ram<PerformancePresetMobileFlagshipRamMB)budget=PerformancePresetClassPixels(720);}
- else if(discrete&&ram>=8192&&vram>2048&&!signals.steamDeck)
-  budget=PerformancePresetClassPixels((ram>=15360&&vram>=PerformancePresetVram8GiB)?2160:1440);
- result.scenePixelBudget=static_cast<int>(budget);
- if(validSize){
-  static constexpr int scales[]={100,85,75,50,25,10};
-  for(const int scale:scales){
-   if(scale>result.preset->screenFraction)continue;
-   // Products fit in int64 even at the largest accepted drawable (32768^2).
-   if(pixels*scale*scale<=budget*10000||scale==10){result.screenFraction=scale;break;}
-  }
-  if(result.screenFraction<result.preset->screenFraction)result.reason=Reason::Resolution;
- }
  return result;
 }
 bool ResolveDetectedPerformancePreset(const PerformancePresetDetection& detection,PerformancePreset& output) noexcept{
- if(!detection.preset||detection.screenFraction<10||detection.screenFraction>detection.preset->screenFraction||
-    detection.postAA<0||detection.postAA>detection.preset->postAA||
+ if(!detection.preset||detection.postAA<0||detection.postAA>detection.preset->postAA||
     detection.maxFps<0||detection.maxFps>PerformancePresetMaxDisplayRefreshHz)return false;
  auto resolved=*detection.preset;
- resolved.screenFraction=detection.screenFraction;resolved.postAA=detection.postAA;resolved.maxFps=detection.maxFps;
+ resolved.postAA=detection.postAA;resolved.maxFps=detection.maxFps;
  output=resolved;return true;
 }
 
@@ -389,7 +450,7 @@ template<typename Visit> int VisitFingerprintMachines(Visit&& visit) {
  common[0].gpuClass=RendererGpuClass::Discrete;common[0].videoRamMB=PerformancePresetVram8GiB;common[0].systemRamMB=16384;
  common[0].drawableWidth=2560;common[0].drawableHeight=1440;
  common[1].gpuClass=RendererGpuClass::Integrated;common[1].systemRamMB=16384;common[1].drawableWidth=1920;common[1].drawableHeight=1080;
- common[2].gpuClass=RendererGpuClass::Integrated;common[2].systemRamMB=PerformancePresetMobileFlagshipRamMB+2048;
+ common[2].gpuClass=RendererGpuClass::Integrated;common[2].systemRamMB=12288;
  common[2].drawableWidth=2400;common[2].drawableHeight=1080;
  for(auto& machine:common){machine.logicalCpus=8;machine.modernEffects=machine.postAAAvailable=true;}
  for(int flag=0;flag<7;++flag)for(const auto& machine:common)for(const int hertz:{0,90}){
@@ -423,8 +484,8 @@ std::uint32_t ComputeFingerprint() noexcept {
   const auto found=DetectPerformancePreset(signals);
   hash.Text(found.preset?found.preset->name:"");
   hash.Number(static_cast<int>(found.reason));
-  hash.Number(found.systemRamMB);hash.Number(found.videoRamMB);hash.Number(found.screenFraction);
-  hash.Number(found.postAA);hash.Number(found.scenePixelBudget);hash.Number(found.maxFps);
+  hash.Number(found.systemRamMB);hash.Number(found.videoRamMB);
+  hash.Number(found.postAA);hash.Number(found.maxFps);
  });
  return hash.value;
 }

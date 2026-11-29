@@ -28,7 +28,26 @@ The branch history, oldest first:
 1. **Merge openQ4** through `55bbe166a`, taking the upstream tree unchanged.
    openQ4's history is now part of openD3's, so later syncs are ordinary
    merges of `openq4-upstream/main`. The latest sync merged upstream through
-   `d3056567a` (2026-11-21): HBAO and GTAO beside SSAO (`r_ssaoMethod`) with
+   `85c34e0c5` (2026-11-29): HDR10 and scRGB display output on Vulkan (a
+   preview, `r_hdrOutput`), volumetric light in fog volumes, depth of field
+   (`r_depthOfField`), stereoscopic 3D without a headset (`r_stereo3D`),
+   shadow-map work (sunlight that softens with the caster's distance,
+   cascades that keep their scale while the view turns, the static world
+   cast from a light's prelight volume, layered Vulkan point-shadow cubes,
+   shadow caches kept per render world, fixes from a GL and Vulkan audit),
+   static vertex, index and shadow-volume streams kept resident on Vulkan,
+   the Vulkan render thread overlapping again, mirrors clipped at their
+   plane as Doom 3 does, BC7 normal maps that keep X in alpha, PK4 members
+   inflated with zlib-ng, reused PK4 read handles and level-load caches
+   written off the load thread, the original game's sample-repeat
+   upsampling (`s_retailUpsampling`), a 23rd-order sinc resampler and
+   headphone HRTF off unless chosen, video capture (`recordVideo`),
+   controller aim assist, gyro and an on-screen keyboard, an HTTPS
+   server-list fallback (`net_serverListUrl`), engine-side bans, mutes and
+   an admin log, retained GUIs in saves that survive an edited document,
+   a Low preset without shadows, integrated GPUs detected as Low, a
+   `fatal.log` on Windows, and VR session work. The one before it, through
+   `d3056567a` (2026-11-21), brought HBAO and GTAO beside SSAO (`r_ssaoMethod`) with
    SSAO filtered so it no longer dithers, shadowed volumetric haze, parallax
    occlusion mapping for PBR height maps, one loading-frame pacer for the
    start-up and level loading screens (`LoadingFramePacer`,
@@ -304,6 +323,25 @@ release of Doom 3 (1.3.1 packs):
   the warnings are the known retail ones. Not run: shadow maps, volumetric
   haze and parallax occlusion (no stock Doom 3 content uses them), texture
   reloads from the settings, and Resurrection of Evil.
+- After the `85c34e0c5` sync (2026-11-29), on the staged build at
+  1280x720: configure, compile and stage of every target, and
+  `vk_shader_header_pin` passes on the regenerated headers. On OpenGL,
+  `game/mars_city1` loads (1,969 entities), draws the Traffic Monitoring
+  Station, saves and loads back, and `game/alphalabs1` draws with its HUD
+  (2,106 entities), with and without `r_depthOfField`. Run with the same
+  command line, the pre-sync build logs the same 27 distinct warnings (the
+  merged build's generated-image keys carry upstream's BC7 normal-map
+  suffix). On Vulkan, `game/alphalabs1` and a `game/mp/d3dm1` listen server
+  (887 entities) load and are captured. Started minimized, a Vulkan level
+  loads its 1,975 images after the swapchain fix (before it, none). The
+  dedicated server spawns `game/mp/d3dm1` with `si_map` and `spawnServer`
+  with the same seven warnings as the pre-sync build. Logs have no error.
+  The first launch builds the modern GL shader library at start-up, which
+  took 23 s on a cold driver cache; level loads were faster than the
+  pre-sync build's (`mars_city1` 4.2 s against 6.2 s). Not run: HDR output,
+  volumetric fog, stereo 3D, video capture, controllers, VR, the server
+  list and moderation, upstream's native tests (`build_native_tests`), a
+  remote client, and Resurrection of Evil.
 - The game library's loading checkpoints and indexed script immediates
   (2026-11-21), on OpenGL at the staged build's default window, `ui_retained
   1`, `+map game/alphalabs1` at launch, seven runs before the change and
@@ -688,7 +726,13 @@ Listed roughly by how much they block a player.
     - Not covered: Resurrection of Evil, moving lights compared against
       stencil (they have only been seen rendering, with time running),
       cascaded shadow maps (`r_shadowMapCSM`).
-11. **The master server address is Quake 4's.** `IDNET_HOST`
+11. **A minimized Vulkan window draws nothing.** Since the `85c34e0c5`
+    sync a level loaded with the window minimized loads its images, but no
+    frame is opened until the window is restored, so a screenshot or the
+    PDA objective picture taken meanwhile fails; the pre-sync build drew
+    and captured. Upstream's HDR output asks for a new swapchain at every
+    display-state change and a zero extent cannot have one.
+12. **The master server address is Quake 4's.** `IDNET_HOST`
     (`src/framework/licensee.h`) is `q4master.idsoftware.com`, as upstream
     has it. That server answers: an internet server started from the menu
     on 2026-11-14 sent it a heartbeat and answered its info request. Which
@@ -814,6 +858,61 @@ and `tr_fontTTF.cpp`, where upstream's parallel glyph rasterizer now passes
 openD3's `verticalScale`. Both sides had touched the Vulkan shader sources;
 the SPIR-V headers were regenerated after the rebrand, which renames the
 parallax functions inside `pbr_direct.glsl`.
+
+On the `85c34e0c5` sync (261 upstream commits) the merge was built by a
+script: `git merge -s ours --no-commit openq4-upstream/main`, then for every
+path upstream changed outside the game trees and `content/baseoq4`, a
+three-way merge of openD3's file against the rebranded base and the
+rebranded upstream file. Upstream's side had the Quake 4-only commits
+reversed first, by a three-way merge of each touched file against the
+commit's own before and after: retail Quake 4 render and network demo
+playback (`fc8d7af97`, `1fa16d268`, `e20144d74`; `RetailNetDemo.*` and
+`RenderWorld_demo_retail.cpp` stay out) and Quake 4's volume ranges
+(`e2c580b29`), which would undo openD3's Doom 3 levels. A hand-written
+resolver must match the `=======` marker line exactly: Doom 3's
+`====================` comment banners start the same way.
+
+Upstream folded its two game libraries into one module (CORE-07, game API
+64 with `gameImport_t::mode`). openD3 keeps its own module loader in
+`Common.cpp` (`game` and `game-d3xp`), its Doom 3 `gameImport_t` and its
+`meson.build` game targets; upstream's other `meson.build` changes, zlib-ng
+among them, are taken. The session and retained adapter keep openD3's side
+for upstream's Quake 4 multiplayer additions (the MP-12, MP-14, MP-16 and
+MP-18 votes, the server presets and weapon arenas, the weapon order dialog,
+Player Identity and the multiplayer HUD's settings) and for the server
+browser's modifier names. In `tools/` the conflicts took upstream's side,
+whose single `game_<arch>` naming matches openD3's base module, except
+`content_packs.json` (no `pak3`), `game_source_inventory.py` and
+`generate_savegame_compat_header.py`. Upstream's new tests of its Quake 4
+game library (identity, moderation, autoaction, the wrist HUD, the
+Awakening, the retail demos) stay out; `tools/master/opend3_master.py`,
+which `net_serverListUrl`'s help names, comes in.
+
+Adaptations on that sync: `RENDER_API_VERSION` is 41, upstream's 37-40
+numbered on from openD3's 37. `idNetworkSystem::GetClientAddress` stays
+non-virtual like the other engine-only helpers. The multi-view demo stubs
+behind gate D9 gained upstream's new client-view recording, timedemo and
+thumbnail entry points. The presets' shadow levels replace their old
+columns, so `LowShadowMapPointLights` (`OPEND3`) maps point lights in the
+low level, Enhanced's. Upstream's step 3 of the audio-default migration
+(HRTF off) is step 4 after openD3's volume step. The first-launch offer to
+play in VR is not made under `OPEND3` (`Session_vr.cpp`): Doom 3's game API
+has no VR hooks. `doom3_menu_system.py` declares `r_depthOfField`, which the
+settings catalog now has, and `system.rui` is regenerated; openD3 shows no
+depth-of-field row, so its label is not taken. The language tables take
+upstream's translations of ten engine strings openD3's screens can show
+(`#str_232640`, `#str_232700`, `#str_232701`, `#str_232769`, `#str_232770`,
+`#str_233504`, `#str_233509`-`#str_233512`), and a new start-up message
+uses Doom 3's `#str_04351` for Quake 4's `#str_104351`. The new `zlib-ng`
+wrap's archives were copied from openQ4's `subprojects/packagecache`.
+
+The merged build skipped every level image when a Vulkan level loaded with
+the window minimized: upstream's HDR output asks for a new swapchain when
+the display's HDR state changes, a minimize changes it, and the recreation
+at a zero extent was recorded as a failed one, which
+`R_RendererDeviceAwaitsRestart` reads as a lost device. Upstream has the
+same code. `VK_Device_RecreateSwapchain` now checks the extent before it
+opens the presentation change scope; this belongs upstream too.
 
 `rebrand_upstream.py` has no `--help`: any argument other than `--check`
 runs it for real. Besides the files below, it renames openD3's own

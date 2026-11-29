@@ -532,6 +532,11 @@ void R_ReloadARBPrograms_f( const idCmdArgs &args ) {
 	( void )args;
 }
 
+// GLES compiles its programs as the materials parse; nothing is left for the
+// end of level load.
+void R_PrecacheLevelMaterialPrograms( void ) {
+}
+
 void R_ReportShaderPrograms_f( const idCmdArgs &args ) {
 	( void )args;
 }
@@ -590,6 +595,10 @@ bool RB_ShadowMapBuildArb2ParityState( const viewLight_t *vLight, const viewDef_
 
 bool RB_ShadowMapResourcesKnownGood( bool pointLight ) {
 	( void )pointLight;
+	return false;
+}
+
+bool RB_ShadowMapPointPoolHasRoom( void ) {
 	return false;
 }
 
@@ -734,6 +743,22 @@ bool RB_PrepareModernLightGrid( const drawSurf_t *surf, const viewDef_t *viewDef
 	( void )surf; ( void )viewDef;
 	grid = NULL;
 	return false;
+}
+
+int RB_LightGridClassicAlbedoStages( const drawSurf_t *surf, idImage **bumpImage, idVec4 bumpMatrix[2],
+		idImage **diffuseImage, idVec4 diffuseMatrix[2], float diffuseColor[4], float vertexColorParams[2] ) {
+	( void )surf; ( void )bumpImage; ( void )bumpMatrix; ( void )diffuseImage; ( void )diffuseMatrix;
+	( void )diffuseColor; ( void )vertexColorParams;
+	return 0;
+}
+
+bool RB_ARB2_LightShadowsByStencilPolicy( const viewLight_t *vLight ) {
+	( void )vLight;
+	return false;
+}
+
+void RB_ARB2_StencilShadowPassForLight( const viewDef_t *viewDef, viewLight_t *vLight, const drawSurf_t *shadows ) {
+	( void )viewDef; ( void )vLight; ( void )shadows;
 }
 
 void RB_DetermineLightScale( void ) {

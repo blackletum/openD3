@@ -540,26 +540,203 @@ def validate_unified_module_selection() -> None:
         "openD3_SelectGameModuleBaseName()",
         "unified game-module loader",
     )
+    for token in (
+        "if ( moduleShutdownFinalized )",
+        "moduleShutdownFinalized = true;",
+        "ShutdownConsoleCommands();",
+        "cvarSystem->RemoveFlaggedAutoCompletion( CVAR_GAME );",
+        "animationLib->Shutdown();",
+        "delete animationLib;",
+        "animationLib = NULL;",
+        "delete visemeTable100;",
+        "visemeTable100 = NULL;",
+        "delete visemeTable66;",
+        "visemeTable66 = NULL;",
+        "delete visemeTable33;",
+        "visemeTable33 = NULL;",
+        "if ( moduleIdLibInitialized )",
+        "idLib::ShutDown();",
+        "moduleIdLibInitialized = false;",
+    ):
+        require(late, token, f"{label} late game finalization")
+    for token in ("idEvent::Shutdown();", "program.Shutdown();", "idClass::Shutdown();"):
+        reject(late, token, f"{label} late game finalization")
+    if not (
+        late.index("if ( moduleShutdownFinalized )")
+        < late.index("moduleShutdownFinalized = true;")
+        < late.index("ShutdownConsoleCommands();")
+        < late.index("animationLib->Shutdown();")
+        < late.index("idLib::ShutDown();")
+        < late.index("moduleIdLibInitialized = false;")
+    ):
+        raise AssertionError(f"{label} late finalization releases module resources in an unsafe order")
+
+
+def validate_two_phase_game_api_contract() -> None:
+    game_api_path = GAME_LIBS_ROOT / "src" / "game" / "Game.h"
+    # one game module serves both modes (game_sp and game_mp each carried a copy before the merge)
+    source_path = GAME_LIBS_ROOT / "src" / "game" / "Game_local.cpp"
+    header_path = GAME_LIBS_ROOT / "src" / "game" / "Game_local.h"
+    required = (game_api_path, source_path, header_path)
+    if not all(path.is_file() for path in required):
+        print(
+            "game_type_module_selection: skipped two-phase lifecycle cross-check "
+            f"(incomplete GameLibs checkout at {GAME_LIBS_ROOT})"
+        )
+        return
+
+    game_api = read(game_api_path)
+    require(game_api, "const int GAME_API_VERSION\t\t= 66;", "current game API version")
     require(
         loader,
         "openD3_BuildGameModuleCandidateList( gameModuleCandidates )",
         "unified game-module loader",
     )
-    require(
-        loader,
-        "couldn't find unified game dynamic library",
-        "unified game-module loader diagnostic",
+    validate_game_module_two_phase_lifecycle(read(source_path), read(header_path), "game")
+
+
+def parse_string_array(source: str, declaration: str) -> list[str]:
+    start = source.find(declaration)
+    if start == -1:
+        raise AssertionError(f"Missing array declaration {declaration!r}")
+    open_brace = source.index("{", start)
+    close_brace = source.index("}", open_brace)
+    body = source[open_brace + 1 : close_brace]
+    return re.findall(r'"([^"]*)"', body)
+
+
+def parse_gametype_table(source: str) -> list[tuple[str, bool]]:
+    declaration = "static const mpGameTypeInfo_t mpGameTypeInfoTable[] = {"
+    start = source.find(declaration)
+    if start == -1:
+        raise AssertionError(f"Missing table declaration {declaration!r}")
+    body = source[start + len(declaration) :]
+    end = body.find("\n};")
+    if end == -1:
+        raise AssertionError("Unterminated mpGameTypeInfoTable")
+    body = body[:end]
+
+    rows = re.findall(
+        r"\{\s*GAME_[A-Z0-9_]+,\s*\"([^\"]*)\".*?MP_GAMESTATE_[A-Z0-9_]+,\s*(true|false)\s*\}",
+        body,
+        re.DOTALL,
     )
 
 
-def validate_game_type_default() -> None:
-    sys_cvar = GAME_LIBS_ROOT / "src" / "game" / "gamesys" / "SysCvar.cpp"
-    if not sys_cvar.is_file():
+def parse_engine_route_table(source: str) -> list[tuple[str, bool]]:
+    declaration = "static const openD3GameTypeRoute_t openD3_multiplayerGameTypes[] = {"
+    start = source.find(declaration)
+    if start == -1:
+        raise AssertionError(f"Missing route table declaration {declaration!r}")
+    body = source[start + len(declaration) :]
+    end = body.find("\n};")
+    if end == -1:
+        raise AssertionError("Unterminated engine multiplayer route table")
+    rows = re.findall(r'\{\s*"([^"]+)",\s*(true|false)\s*\}', body[:end])
+    if not rows:
+        raise AssertionError("Could not parse engine multiplayer route table")
+    return [(name, flag == "true") for name, flag in rows]
+
+
+def validate_engine_mirror() -> None:
+    common = read(ROOT / "src" / "framework" / "Common.cpp")
+    engine_routes = parse_engine_route_table(common)
+    if not engine_routes:
+        raise AssertionError("engine multiplayer gametype allowlist is empty")
+    engine_types = [name for name, _selectable in engine_routes]
+    reserved_routes = [name for name, selectable in engine_routes if not selectable]
+    if not reserved_routes:
+        raise AssertionError("engine route table no longer distinguishes reserved multiplayer wire tokens")
+
+    game_types_source = GAME_LIBS_ROOT / "src" / "game" / "mp" / "GameTypes.cpp"
+    if not game_types_source.is_file():
         print(
-            "game_type_module_selection: skipped GameLibs default cross-check "
-            f"(no canonical source at {sys_cvar})"
+            f"game_type_module_selection: skipped table cross-check "
+            f"(no GameLibs checkout at {GAME_LIBS_ROOT})"
         )
-        return
+    else:
+        game_types_text = read(game_types_source)
+        game_types = parse_string_array(game_types_text, "const char *si_gameTypeArgs[] = {")
+        if not game_types:
+            raise AssertionError("GameLibs si_gameTypeArgs is empty")
+        if game_types[0] != "singleplayer":
+            raise AssertionError(
+                f"si_gameTypeArgs[0] is {game_types[0]!r}, expected 'singleplayer'"
+            )
+
+        # All descriptor rows route to game_mp, including append-only reserved
+        # wire tokens, but only implemented/selectable rows may survive module
+        # normalization. Otherwise game_mp registration would silently coerce
+        # a reserved token to si_gameTypeArgs[0] (singleplayer).
+        table_types = parse_gametype_table(game_types_text)
+        expected_routes = [row for row in table_types if row[0] != "singleplayer"]
+        if engine_routes != expected_routes:
+            raise AssertionError(
+                "openD3 multiplayer routes have drifted from mpGameTypeInfoTable:\n"
+                f"  engine:   {engine_routes}\n"
+                f"  gamelibs: {expected_routes}"
+            )
+
+        selectable = [
+            name for name, is_selectable in table_types
+            if is_selectable and name != "singleplayer"
+        ]
+        missing_selectable = [name for name in selectable if name not in engine_types]
+        if missing_selectable:
+            raise AssertionError(
+                "selectable multiplayer gametypes missing from the engine allowlist "
+                f"(they would boot game_sp): {missing_selectable}"
+            )
+        unlisted = [name for name in game_types[1:] if name not in engine_types]
+        if unlisted:
+            raise AssertionError(
+                f"si_gameTypeArgs entries missing from the engine allowlist: {unlisted}"
+            )
+
+        # The main menu runs in the game_sp mode and carries its multiplayer
+        # mode to game_mp in si_gameType. A value outside the mode's list falls
+        # back to its first, singleplayer, so game_sp must list every game_mp
+        # mode. One module serves both modes now: si_gameType is declared once
+        # and both modes validate it against the one si_gameTypeArgs above.
+        sys_cvar = read(GAME_LIBS_ROOT / "src" / "game" / "gamesys" / "SysCvar.cpp")
+        if "const char *si_gameTypeArgs[]" in sys_cvar or game_types_text.count("const char *si_gameTypeArgs[]") != 1:
+            raise AssertionError(
+                "si_gameTypeArgs must be defined once, beside mpGameTypeInfoTable, so the game_sp "
+                "mode's list cannot drift from game_mp's; a menu mode outside it would fall back to singleplayer"
+            )
+        game_type_cvars = re.findall(r"^(?:idCVar|idModeCVar) si_gameType\(.*$", sys_cvar, re.MULTILINE)
+        if len(game_type_cvars) != 1:
+            raise AssertionError(f"si_gameType must be declared once, found {len(game_type_cvars)}")
+        game_type_cvar = game_type_cvars[0]
+        # idModeCVar( name, spValue, spFlags, mpValue, mpFlags, description, valueStrings, completion ):
+        # game_sp kept si_gameType out of the configuration, game_mp archives the last mode played.
+        for token in (
+            'idModeCVar si_gameType(\t\t\t\t"si_gameType",\t\t\t\tsi_gameTypeArgs[ 0 ],\tCVAR_GAME | CVAR_SERVERINFO, '
+            "si_gameTypeArgs[ 0 ], CVAR_GAME | CVAR_SERVERINFO | PC_CVAR_ARCHIVE, ",
+            "si_gameTypeArgs, idCmdSystem::ArgCompletion_String<si_gameTypeArgs> );",
+        ):
+            if token not in game_type_cvar:
+                raise AssertionError(
+                    "si_gameType must validate against si_gameTypeArgs in both modes, archived only by game_mp: "
+                    f"missing {token!r}"
+                )
+
+    # An allowlist, not "anything that is not singleplayer".
+    for token in (
+        "struct openD3GameTypeRoute_t {",
+        "bool selectable;",
+        "static const openD3GameTypeRoute_t openD3_multiplayerGameTypes[] = {",
+        "static const char *openD3_CanonicalMultiplayerGameType( const char *gameType, const bool selectableOnly ) {",
+        "static bool openD3_IsMultiplayerGameType( const char *gameType ) {",
+        "for ( int i = 0; openD3_multiplayerGameTypes[i].name != NULL; i++ ) {",
+        "( !selectableOnly || route.selectable )",
+        "openD3_CanonicalMultiplayerGameType( gameType, false )",
+        "openD3_CanonicalMultiplayerGameType( currentGameType, true )",
+        "static void openD3_NormalizeGameTypeForModule( const char *moduleName ) {",
+        'cvarSystem->SetCVarString( "si_gameType", "singleplayer" );',
+        'cvarSystem->SetCVarString( "si_gameType", "DM" );',
+    ):
+        require(common, token, "engine multiplayer gametype allowlist")
 
     source = read(sys_cvar)
     match = re.search(
@@ -740,6 +917,78 @@ def validate_renderer_module_fail_closed_contract() -> None:
         "if ( soundSystem && sw )",
         "renderer-ABI early-fatal sound-world guard",
     )
+
+    # one game module serves both modes (game_sp and game_mp each carried a copy before the merge)
+    for label, source_path, header_path in (
+        (
+            "game",
+            GAME_LIBS_ROOT / "src" / "game" / "Game_local.cpp",
+            GAME_LIBS_ROOT / "src" / "game" / "Game_local.h",
+        ),
+    ):
+        if not source_path.is_file() or not header_path.is_file():
+            continue
+        module_source = read(source_path)
+        module_header = read(header_path)
+        early_guard = "\tmoduleShutdownStarted = true;"
+        if module_source.count(early_guard) != 1:
+            raise AssertionError(f"{label} early-shutdown mutation anchor is not unique")
+        expect_contract_rejection(
+            lambda candidate, header=module_header, name=label: validate_game_module_two_phase_lifecycle(
+                candidate,
+                header,
+                name,
+            ),
+            module_source.replace(
+                early_guard,
+                early_guard + "\n\tanimationLib->Shutdown();",
+                1,
+            ),
+            f"{label} early shutdown destroys animation state before declarations",
+        )
+        if module_source.count("\t\tidLib::ShutDown();") != 1:
+            raise AssertionError(f"{label} idLib finalization mutation anchor is not unique")
+        expect_contract_rejection(
+            lambda candidate, header=module_header, name=label: validate_game_module_two_phase_lifecycle(
+                candidate,
+                header,
+                name,
+            ),
+            module_source.replace("\t\tidLib::ShutDown();\n", "", 1),
+            f"{label} late shutdown leaves module idLib initialized",
+        )
+
+        for flag, call, subsystem in (
+            ("moduleEventInitStarted", "idEvent::Init();", "event system"),
+            ("moduleClassInitStarted", "idClass::Init();", "class system"),
+            ("moduleProgramInitStarted", "program.Startup( SCRIPT_DEFAULT );", "script program"),
+        ):
+            tracked_init = f"\t{flag} = true;\n\t{call}"
+            late_tracking = f"\t{call}\n\t{flag} = true;"
+            if module_source.count(tracked_init) != 1:
+                raise AssertionError(f"{label} {subsystem} init-tracking mutation anchor is not unique")
+            expect_contract_rejection(
+                lambda candidate, header=module_header, name=label: validate_game_module_two_phase_lifecycle(
+                    candidate,
+                    header,
+                    name,
+                ),
+                module_source.replace(tracked_init, late_tracking, 1),
+                f"{label} records {subsystem} initialization only after the fallible call",
+            )
+
+        partial_aas = "\t\taasList.DeleteContents( true );\n"
+        if module_source.count(partial_aas) != 1:
+            raise AssertionError(f"{label} partial AAS cleanup mutation anchor is not unique")
+        expect_contract_rejection(
+            lambda candidate, header=module_header, name=label: validate_game_module_two_phase_lifecycle(
+                candidate,
+                header,
+                name,
+            ),
+            module_source.replace(partial_aas, "", 1),
+            f"{label} partial initialization leaks allocated AAS instances",
+        )
 
 
 def main() -> int:

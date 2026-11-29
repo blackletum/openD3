@@ -27,8 +27,10 @@ extern idUserInterfaceManagerLocal uiManagerLocal;
 #include <atomic>
 #include <limits>
 #include <thread>
+#include "../framework/VRSystem.h"
 #if defined(USE_SDL3)
 bool Sys_SDL_IsGameWindowFocused(void);
+void Sys_SDL_InterfaceSignals(opend3::ui::InterfaceSignals& signals);
 int Sys_SDL_GamepadGlyphFamily(int faceLabels[4]);
 #endif
 
@@ -68,6 +70,10 @@ idCVar ui_retainedScale("ui_retainedScale", "1", CVAR_GUI | CVAR_FLOAT | CVAR_AR
 	"retained UI density multiplier", .75f, 2.f);
 idCVar ui_retainedTextScale("ui_retainedTextScale", "1", CVAR_GUI | CVAR_FLOAT | CVAR_ARCHIVE,
 	"retained UI text size multiplier, independent of furniture", 1.f, 2.f);
+// The menus' virtual screen stands metres away in a headset (vr_screenDistance):
+// their text reads at this size at least while VR presents (VR-09).
+idCVar ui_retainedVRTextScale("ui_retainedVRTextScale", "1.25", CVAR_GUI | CVAR_FLOAT | CVAR_ARCHIVE,
+	"retained UI text size multiplier while the game presents to a VR headset, at least ui_retainedTextScale", 1.f, 2.f);
 // The unarchived test settings are CVAR_NOCHEAT, as the session's opt-ins are,
 // so joining or hosting a server without cheats does not reset them.
 idCVar ui_retainedDensity("ui_retainedDensity", "0", CVAR_GUI | CVAR_FLOAT | CVAR_NOCHEAT,
@@ -101,9 +107,71 @@ idCVar ui_retainedHalfBlur("ui_retainedHalfBlur", "1", CVAR_GUI | CVAR_BOOL | CV
 	"evaluate broad full-view soft focus at half resolution along each blurred axis");
 idCVar ui_retainedOpaqueBacking("ui_retainedOpaqueBacking", "0", CVAR_GUI | CVAR_BOOL | CVAR_ARCHIVE,
 	"draw the opaque scrim behind retained modals instead of softening the screen beneath");
+// Retained menus read this to show their tooltips (TooltipSpec).
+idCVar ui_tooltips("ui_tooltips", "1", CVAR_GUI | CVAR_BOOL | CVAR_ARCHIVE,
+	"show a short explanation beside the menu control the pointer rests on, or the one keyboard or controller focus rests on");
 // Documents read this to choose between soft focus and its scrim fallback.
 idCVar ui_retainedSoftFocus("ui_retainedSoftFocus", "0", CVAR_GUI | CVAR_BOOL | CVAR_ROM,
 	"whether retained modals soften the screen beneath: no opaque backing and a renderer that can blur it");
+// The interface variant (docs/dev/ui/interface-variants.md). Documents read it
+// through the variant/device/keyboard/mouse view sources; engine code through
+// RetainedUI_InterfaceVariant and RetainedUI_InterfaceDeviceClass.
+const char* ui_interfaceVariantValues[] = { "auto", "desktop", "touch", "vr", NULL };
+idCVar ui_interfaceVariant("ui_interfaceVariant", "auto", CVAR_GUI | CVAR_ARCHIVE,
+	"interface variant: auto follows the device and the pointer used last (vr while a VR session presents); "
+	"desktop, touch or vr force one (vr lays the menus out for VR without starting a headset)",
+	ui_interfaceVariantValues, idCmdSystem::ArgCompletion_String<ui_interfaceVariantValues>);
+idCVar ui_interfaceVariantActive("ui_interfaceVariantActive", "desktop", CVAR_GUI | CVAR_ROM,
+	"the interface variant the retained UI presents: desktop, touch or vr");
+idCVar ui_interfaceDeviceClass("ui_interfaceDeviceClass", "desk", CVAR_GUI | CVAR_ROM,
+	"the device class the interface resolved: desk, couch, handheld, phone, tablet or headset");
+idCVar ui_interfaceTestDevices("ui_interfaceTestDevices", "", CVAR_GUI | CVAR_NOCHEAT,
+	"interface variant test: the keyboard and mouse the documents see instead of the real ones "
+	"('none', 'keyboard', 'mouse' or 'keyboard mouse'), and 'phone' or 'tablet' for that device class; "
+	"empty uses the real devices");
+
+struct InterfaceVariantState {
+	opend3::ui::InterfaceVariantTracker tracker;
+	opend3::ui::InterfaceSignals signals;
+};
+InterfaceVariantState interfaceVariantState;
+
+// Observes the signals (SDL3's devices and pointer, the platform profile, the
+// VR session) and applies the variant, publishing it to the read-only CVars
+// and the console when it changes. Cheap: callers run it every frame.
+void RefreshInterfaceVariant() {
+	opend3::ui::InterfaceSignals signals;
+#if defined(USE_SDL3)
+	Sys_SDL_InterfaceSignals(signals);
+#endif
+	const char* profile = cvarSystem->GetCVarString("com_platformProfile");
+	signals.steamDeck = signals.steamDeck || idStr::Icmp(profile, "steamdeck") == 0;
+	signals.couch = idStr::Icmp(profile, "couch") == 0;
+	signals.vrActive = vrSystem != NULL && vrSystem->IsActive();
+	if (const char* test = ui_interfaceTestDevices.GetString(); test[0]) {
+		const idStr devices(test);
+		signals.keyboard = devices.Find("keyboard", false) >= 0;
+		signals.mouse = devices.Find("mouse", false) >= 0;
+		// A phone or tablet build's device class, for testing on a desktop.
+		if (devices.Find("phone", false) >= 0 || devices.Find("tablet", false) >= 0) {
+			signals.mobileBuild = true;
+			signals.sdlTablet = devices.Find("tablet", false) >= 0;
+			signals.smallestWidthDp = signals.sdlTablet ? 800.f : 400.f;
+		}
+	}
+	opend3::ui::InterfaceVariantRequest request = opend3::ui::InterfaceVariantRequest::Auto;
+	(void)opend3::ui::ParseInterfaceVariantRequest(ui_interfaceVariant.GetString(), request);
+	auto& state = interfaceVariantState;
+	state.signals = signals;
+	if (!state.tracker.Update(signals, request)) return;
+	const char* variant = opend3::ui::InterfaceVariantName(state.tracker.Variant());
+	const char* device = opend3::ui::InterfaceDeviceClassName(state.tracker.DeviceClass());
+	if (idStr::Cmp(ui_interfaceVariantActive.GetString(), variant) != 0) ui_interfaceVariantActive.SetString(variant);
+	if (idStr::Cmp(ui_interfaceDeviceClass.GetString(), device) != 0) ui_interfaceDeviceClass.SetString(device);
+	common->Printf("Interface variant: %s (%s device, %s pointer, keyboard %s, mouse %s, request %s)\n", variant, device,
+		opend3::ui::InterfacePointerName(signals.pointer), signals.keyboard ? "yes" : "no", signals.mouse ? "yes" : "no",
+		ui_interfaceVariant.GetString());
+}
 
 class EngineHost final : public opend3::ui::Host {
 public:
@@ -1820,11 +1888,20 @@ bool RefreshResources() {
 		rootSubmissionPending = false;
 	}
 	resourcesRefreshing = true;
+	// Where a renderer restart's first frame goes: every loaded document is
+	// saved, shut down, loaded again and restored before anything draws.
+	const auto refreshClock = []() { return int(std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count()); };
+	const int refreshStartMsec = refreshClock();
     TouchEditResources();
     for(auto* view:views)view->runtime->AbortPreparedDocument();
-	struct SavedView { retainedUIView_t* view; bool loaded = false, valid = true, reloaded = false; std::string snapshot; };
+	struct SavedView { retainedUIView_t* view; bool loaded = false, valid = true, reloaded = false; std::string snapshot;
+		std::unique_ptr<opend3::ui::Document> document; };
 	std::vector<SavedView> saved;
 	const double savedTime = PresentationTime();
+	// A renderer restart changes no document: each is loaded again from the
+	// parsed model it already has. A language change parses the source again.
+	const bool sameLanguage = languageGeneration == LangDict_GetCodePageGeneration() && loadedLanguageRevision == languageRevision;
 	// Capture every document before any callbacks, shutdown or shared resource
 	// mutation. One failed instance must not prevent healthy peers rebuilding.
 	for (auto* view : views) {
@@ -1834,15 +1911,18 @@ bool RefreshResources() {
 			entry.valid = false;
 			common->Warning("retained UI: cannot preserve %s before renderer/language change: %s",view->path.c_str(),error.c_str());
 		}
+		if (entry.loaded && entry.valid && view->canonical && sameLanguage) entry.document = view->runtime->CopyLoadedDocument();
 		saved.push_back(std::move(entry));
 	}
 	for (const auto& entry : saved) {
 		if (entry.loaded && entry.view->callback) entry.view->callback(entry.view->owner,retainedUIViewEvent_t::BeforeResourceReset);
 	}
+	const int refreshSavedMsec = refreshClock();
 	for (const auto& entry : saved) entry.view->runtime->Shutdown();
 	// All contexts and their RmlUi resource managers are gone before the host
 	// invalidates cached fonts or render targets. Keep Runtime object addresses.
 	host.Reset();
+	const int refreshResetMsec = refreshClock();
 	restartGeneration = renderSystem->GetVideoRestartCount();
 	languageGeneration = LangDict_GetCodePageGeneration();
 	loadedLanguageRevision = languageRevision;
@@ -1850,9 +1930,17 @@ bool RefreshResources() {
 		if (!entry.loaded) continue;
 		auto& view = *entry.view;
 		std::vector<opend3::ui::Diagnostic> diagnostics;
-		entry.reloaded = entry.valid && LoadViewDocument(view,view.source,view.path,view.canonical,diagnostics);
+		if (entry.valid && entry.document) {
+			TouchEdit(view);
+			entry.reloaded = view.runtime->LoadDocument(*entry.document,view.path,diagnostics);
+			if (entry.reloaded) view.failed = false;
+			entry.document.reset();
+		}
+		// from source after a language change, and when the parsed model would not load
+		if (!entry.reloaded) entry.reloaded = entry.valid && LoadViewDocument(view,view.source,view.path,view.canonical,diagnostics);
 		if (!diagnostics.empty()) ReportViewDiagnostics(view.path,diagnostics);
 	}
+	const int refreshLoadedMsec = refreshClock();
 	// Reanchor only after every document has loaded. Slow compilation of a
 	// neighboring view must not consume another view's saved transition time.
 	const double restoredTime = PresentationTime();
@@ -1872,6 +1960,14 @@ bool RefreshResources() {
 		if (view.callback) view.callback(view.owner,restored ? retainedUIViewEvent_t::Restored : retainedUIViewEvent_t::Failed);
 	}
 	resourcesRefreshing = false;
+	{
+		int documents = 0; size_t snapshotBytes = 0;
+		for (const auto& entry : saved) if (entry.loaded) { ++documents; snapshotBytes += entry.snapshot.size(); }
+		const int refreshEndMsec = refreshClock();
+		if (documents > 0) common->Printf("Retained UI resource refresh phases: save=%d shutdown=%d load=%d restore=%d total=%d msec, %d documents, %u KB of snapshots\n",
+			refreshSavedMsec-refreshStartMsec,refreshResetMsec-refreshSavedMsec,refreshLoadedMsec-refreshResetMsec,
+			refreshEndMsec-refreshLoadedMsec,refreshEndMsec-refreshStartMsec,documents,unsigned(snapshotBytes/1024));
+	}
 	return true;
 }
 bool Preview(const idCmdArgs& args) {
@@ -2148,6 +2244,7 @@ bool RetainedUI_DefaultViewport(opend3::ui::Viewport& viewport) {
 	viewport.displayScale = ui_retainedDensity.GetFloat() > 0 ? ui_retainedDensity.GetFloat() : engineWindowState.displayScale;
 	viewport.userScale = ui_retainedScale.GetFloat();
 	viewport.textScale = ui_retainedTextScale.GetFloat();
+	if (vrSystem != NULL && vrSystem->IsActive()) viewport.textScale = (std::max)(viewport.textScale, ui_retainedVRTextScale.GetFloat());
 	// Keep root-menu decisions and the size reset reachable. The requested
 	// CVars remain intact, and larger windows automatically restore that size.
 	viewport.FitToMinimum(640, 480);
@@ -2167,8 +2264,30 @@ bool RetainedUI_DefaultViewport(opend3::ui::Viewport& viewport) {
 		static_cast<float>(engineWindowState.vidWidth-engineWindowState.uiViewportX-viewport.width));
 	viewport.safeBottom = inset(engineWindowState.safeAreaBottom,test[3],
 		static_cast<float>(engineWindowState.vidHeight-engineWindowState.uiViewportY-viewport.height));
+	RefreshInterfaceVariant();
+	viewport.variant = interfaceVariantState.tracker.Variant();
+	viewport.device = interfaceVariantState.tracker.DeviceClass();
+	viewport.keyboard = interfaceVariantState.signals.keyboard;
+	viewport.mouse = interfaceVariantState.signals.mouse;
 	return viewport.width > 0 && viewport.height > 0;
 }
+opend3::ui::InterfaceVariant RetainedUI_InterfaceVariant() {
+	RefreshInterfaceVariant();
+	return interfaceVariantState.tracker.Variant();
+}
+opend3::ui::InterfaceDeviceClass RetainedUI_InterfaceDeviceClass() {
+	RefreshInterfaceVariant();
+	return interfaceVariantState.tracker.DeviceClass();
+}
+bool RetainedUI_InterfaceKeyboard() { RefreshInterfaceVariant(); return interfaceVariantState.signals.keyboard; }
+float RetainedUI_DeviceTextDefault() {
+	switch (RetainedUI_InterfaceDeviceClass()) {
+	case opend3::ui::InterfaceDeviceClass::Phone: return 1.5f;
+	case opend3::ui::InterfaceDeviceClass::Tablet: case opend3::ui::InterfaceDeviceClass::Handheld: return 1.25f;
+	default: return 1.f;
+	}
+}
+bool RetainedUI_InterfaceMouse() { RefreshInterfaceVariant(); return interfaceVariantState.signals.mouse; }
 double RetainedUI_PresentationTime() { return PresentationTime(); }
 void RetainedUI_FrameSubmitted() { rootSubmissionPending = false; ++submittedFrames; }
 void RetainedUI_ClearModelWorlds() { host.ClearModelWorlds(); }
@@ -2561,6 +2680,11 @@ retainedUIPreparedEdit_t* RetainedUI_PrepareHistory(retainedUIView_t*,retainedUI
 bool RetainedUI_PublishEdit(retainedUIView_t*,retainedUIPreparedEdit_t*,opend3::ui::DocumentEditReceipt&) noexcept{return false;}
 void RetainedUI_DestroyPreparedEdit(retainedUIPreparedEdit_t*){}
 bool RetainedUI_DefaultViewport(opend3::ui::Viewport&) { return false; }
+opend3::ui::InterfaceVariant RetainedUI_InterfaceVariant() { return opend3::ui::InterfaceVariant::Desktop; }
+opend3::ui::InterfaceDeviceClass RetainedUI_InterfaceDeviceClass() { return opend3::ui::InterfaceDeviceClass::Desk; }
+bool RetainedUI_InterfaceKeyboard() { return true; }
+float RetainedUI_DeviceTextDefault() { return 1.f; }
+bool RetainedUI_InterfaceMouse() { return true; }
 double RetainedUI_PresentationTime() { return 0; }
 void RetainedUI_FrameSubmitted() {}
 void RetainedUI_ClearModelWorlds() {}

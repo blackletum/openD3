@@ -13,6 +13,7 @@
 #include "Interaction.h"
 #include "DocumentEdit.h"
 #include "Hud.h"
+#include "InterfaceVariant.h"
 
 namespace opend3::ui {
 
@@ -38,6 +39,14 @@ struct Viewport {
 	// canvas fits the safe area, and documents read the insets in dp through
 	// the safe view sources; nothing else moves.
 	float safeLeft = 0, safeTop = 0, safeRight = 0, safeBottom = 0;
+	// The interface variant and device class (InterfaceVariant.h), and the
+	// keyboard and mouse present, which documents read through the variant,
+	// device, keyboard and mouse view sources. The touch and VR variants also
+	// give small controls a reach of at least TouchTargetDp physical dp
+	// (displayScale pixels each) for a press that lands beside them.
+	InterfaceVariant variant = InterfaceVariant::Desktop;
+	InterfaceDeviceClass device = InterfaceDeviceClass::Desk;
+	bool keyboard = true, mouse = true;
 	float SafeWidth() const;
 	float SafeHeight() const;
 	float DpRatio() const;
@@ -299,6 +308,12 @@ public:
 	bool SetHudPresentation(const std::vector<HudPrimitive>& items, const Viewport&, std::string& error);
 	// A document its caller already loaded, shared rather than parsed again.
 	bool LoadDocument(const Document& document, const std::string& sourcePath, std::vector<Diagnostic>& diagnostics);
+	// The canonical document this runtime has loaded, parsed (null when it
+	// has none). A caller that shuts the runtime down only to rebuild its
+	// resources keeps this and loads it again through the overload above: a
+	// menu document is megabytes of source, and parsing it a second time was
+	// most of what a renderer restart waited for.
+	std::unique_ptr<Document> CopyLoadedDocument() const;
 	bool SetState(const StateValues& changes, std::string& error, double monotonicSeconds);
 	StateValues GetState(bool includeHostSources = true) const;
 	// One state's value without copying the rest; false when it is undeclared.
@@ -334,6 +349,10 @@ public:
 	static constexpr size_t MaxSnapshotBytes = 128u * 1024u * 1024u;
 	bool SaveSnapshot(std::string& snapshot, std::string& error, double monotonicSeconds) const;
 	bool RestoreSnapshot(const std::string& snapshot, std::string& error, double monotonicSeconds);
+	// True when a well-formed snapshot names this document's id and path but
+	// other source text: it was saved from an earlier revision of the document,
+	// so RestoreSnapshot refuses it although the instance itself is valid.
+	bool SnapshotNamesOtherRevision(const std::string& snapshot) const;
 	bool PlayTimeline(const std::string& id, double monotonicSeconds);
 	void PauseTimeline(const std::string& id, double monotonicSeconds);
 	void ResumeTimeline(const std::string& id, double monotonicSeconds);

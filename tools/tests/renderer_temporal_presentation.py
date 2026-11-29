@@ -61,12 +61,12 @@ def main() -> int:
 
     require(
         read(RENDERER / "RenderModuleAPI.h"),
-        "#define RENDER_API_VERSION\t\t\t36",
+        "#define RENDER_API_VERSION\t\t\t39",
         "renderer ABI v36",
     )
     require(
         read(GAME_ROOT / "src" / "game" / "Game.h"),
-        "const int GAME_API_VERSION\t\t= 61;",
+        "const int GAME_API_VERSION\t\t= 66;",
         "game ABI v55",
     )
 
@@ -93,6 +93,10 @@ def main() -> int:
         "R_TemporalPresentation_PreviousPositionCache(",
         "R_TemporalPresentation_RecordOwnership(",
         'idCVar r_temporalAASharpness( "r_temporalAASharpness", "0.5"',
+        # REN-04: a temporally upscaled scene samples sharper texture mips
+        'idCVar r_temporalAALodBias( "r_temporalAALodBias", "1"',
+        "R_TemporalPresentation_UpdateLodBias( output.scalePercent,",
+        "TemporalResolutionCore_UpscaleLodBias(",
         'idCVar r_dynamicResolutionCaptureNative( "r_dynamicResolutionCaptureNative", "0"',
         "R_TemporalPresentation_FindSampleScale(",
         "eligibleForFeedback",
@@ -172,7 +176,7 @@ def main() -> int:
 
     for camera_source in (
         GAME_ROOT / "src" / "game" / "Camera.cpp",
-        GAME_ROOT / "src" / "mpgame" / "Camera.cpp",
+        GAME_ROOT / "src" / "game" / "Camera.cpp",
     ):
         camera = read(camera_source)
         require(camera, "view->forceUpdate = prevCut != cut;", "authored camera-cut signal")

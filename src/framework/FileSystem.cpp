@@ -1808,6 +1808,7 @@ public:
 	virtual bool			TakePureImageCacheEviction( void );
 	virtual fsFileOrigin_t	GetFileOrigin( const char *relativePath );
 	bool					IsShippedPack( const pack_t *pak ) const;
+	void					ListLoadedPacks( idStrList &entries ) const;	// FS_ListLoadedPacks
 	virtual idFile *		GetNewFileMemory( void );
 	virtual idFile *		GetNewFilePermanent( void );
 	virtual idFile *		OpenFileReadFlags( const char *relativePath, int searchFlags, pack_t **foundInPak = NULL, bool allowCopyFiles = true, const char* gamedir = NULL );
@@ -2012,7 +2013,8 @@ idCVar	idFileSystemLocal::fs_caseSensitiveOS( "fs_caseSensitiveOS", "1", CVAR_SY
 idCVar	idFileSystemLocal::fs_searchAddons( "fs_searchAddons", "0", CVAR_SYSTEM | CVAR_BOOL, "search all addon pk4s ( disables addon functionality )" );
 idCVar	idFileSystemLocal::fs_validateOfficialPaks( "fs_validateOfficialPaks", "1", CVAR_SYSTEM | CVAR_INIT | CVAR_BOOL, "verify required official Doom 3 media pk4 files on startup" );
 idCVar	idFileSystemLocal::fs_cacheVerifiedPaks( "fs_cacheVerifiedPaks", "1", CVAR_SYSTEM | CVAR_INIT | CVAR_BOOL, "skip re-hashing an openD3 runtime pack whose size, times, file id and zip directory are unchanged since it passed its checksum check; 0 hashes every pack at every startup" );
-idCVar	idFileSystemLocal::fs_cacheLooseDirectories( "fs_cacheLooseDirectories", "1", CVAR_SYSTEM | CVAR_BOOL, "during a level load, remember which loose search-path directories do not exist, so a lookup skips them instead of failing an open in each (case-insensitive filesystems only)" );
+idCVar	idFileSystemLocal::fs_cacheLooseDirectories( "fs_cacheLooseDirectories", "1", CVAR_SYSTEM | CVAR_BOOL, "during a level load, remember which loose search-path directories do not exist, so a lookup skips them instead of failing an open in each" );
+static idCVar fs_reusePackHandles( "fs_reusePackHandles", "1", CVAR_SYSTEM | CVAR_BOOL, "reuse idle read handles of a pk4 instead of opening the pack file again for every member read" );
 
 idFileSystemLocal	fileSystemLocal;
 idFileSystem *		fileSystem = &fileSystemLocal;
@@ -2176,8 +2178,13 @@ search root, and remembered. A lookup under a directory known to be missing
 skips the open. Every directory the engine creates goes through CreateOSPath,
 which forgets all negative answers, so files written during the load are
 always found; only a directory created by another process mid-load is not
-seen until the next level load. A case-sensitive filesystem resolves case
-through directory listings, so the memo stays off there.
+seen until the next level load.
+
+A case-sensitive filesystem (fs_caseSensitiveOS 1) finds a loose file in any
+letter case, so there a directory counts as missing only when no letter case
+of it exists: ResolveCaseInsensitiveOSPath answers that, once per directory.
+Without the memo every probe repeated that walk, a stat per path segment and
+a directory listing where the spelling differed.
 ===========
 */
 static bool FS_IsOSDirectory( const char *osPath ) {
@@ -2208,7 +2215,7 @@ void idFileSystemLocal::SetLooseDirectoryCacheActive( bool active ) {
 	looseDirectoryExists.clear();
 	looseDirectoryChecks = 0;
 	looseDirectorySkips = 0;
-	looseDirectoryCacheActive = active && fs_cacheLooseDirectories.GetBool() && !fs_caseSensitiveOS.GetBool();
+	looseDirectoryCacheActive = active && fs_cacheLooseDirectories.GetBool();
 }
 
 bool idFileSystemLocal::LooseDirectoryMissingLocked( const std::string &key, const std::string &osPath ) {
@@ -2216,7 +2223,11 @@ bool idFileSystemLocal::LooseDirectoryMissingLocked( const std::string &key, con
 	if ( found != looseDirectoryExists.end() ) {
 		return !found->second;
 	}
-	const bool exists = FS_IsOSDirectory( osPath.c_str() );
+	bool exists = FS_IsOSDirectory( osPath.c_str() );
+	if ( !exists && fs_caseSensitiveOS.GetBool() ) {
+		idStr resolved;
+		exists = ResolveCaseInsensitiveOSPath( osPath.c_str(), resolved, false );
+	}
 	looseDirectoryChecks++;
 	looseDirectoryExists.emplace( key, exists );
 	return !exists;
@@ -2596,12 +2607,32 @@ void idFileSystemLocal::CreateOSPath( const char *OSPath ) {
 	}
 
 	idStr path( OSPath );
+
+	// Usually the file's directory already exists. One stat of it then answers
+	// for every component, instead of a mkdir per component for every file
+	// written (a dozen for a generated cache). The check is made each time, so
+	// a directory removed while the engine runs is still recreated.
+	char *lastSeparator = NULL;
 	for( ofs = &path[ 1 ]; *ofs ; ofs++ ) {
-		if ( *ofs == PATHSEPERATOR_CHAR ) {	
-			// create the directory
-			*ofs = 0;
-			Sys_Mkdir( path );
-			*ofs = PATHSEPERATOR_CHAR;
+		if ( *ofs == PATHSEPERATOR_CHAR ) {
+			lastSeparator = ofs;
+		}
+	}
+	bool directoryExists = true;
+	if ( lastSeparator != NULL ) {
+		*lastSeparator = 0;
+		directoryExists = FS_IsOSDirectory( path );
+		*lastSeparator = PATHSEPERATOR_CHAR;
+	}
+
+	if ( !directoryExists ) {
+		for( ofs = &path[ 1 ]; *ofs ; ofs++ ) {
+			if ( *ofs == PATHSEPERATOR_CHAR ) {
+				// create the directory
+				*ofs = 0;
+				Sys_Mkdir( path );
+				*ofs = PATHSEPERATOR_CHAR;
+			}
 		}
 	}
 
@@ -5855,6 +5886,9 @@ void idFileSystemLocal::FreePack( pack_t *pack ) const {
 	}
 
 	if ( pack->handle ) {
+		// idle member-read handles of this pack, and any a reader still holds,
+		// must not be handed to the next pack opened at the same path
+		unzReleaseIdleHandles( pack->pakFilename );
 		unzClose( pack->handle );
 	}
 
@@ -6470,6 +6504,29 @@ pack failure found by filesystem startup; from here on, a filesystem restart
 reports one at once.
 ================
 */
+void idFileSystemLocal::ListLoadedPacks( idStrList &entries ) const {
+	entries.Clear();
+	for ( const searchpath_t *search = searchPaths; search != NULL; search = search->next ) {
+		if ( search->pack == NULL ) {
+			continue;
+		}
+		idStr path = search->pack->pakFilename;
+		path.BackSlashesToSlashes();
+		idStr file;
+		path.ExtractFileName( file );
+		idStr directory;
+		path.ExtractFilePath( directory );
+		directory.StripTrailing( '/' );
+		idStr gameDir;
+		directory.ExtractFileName( gameDir );
+		entries.Append( va( "%s/%s:%08x", gameDir.c_str(), file.c_str(), static_cast<unsigned int>( search->pack->checksum ) ) );
+	}
+}
+
+void FS_ListLoadedPacks( idStrList &entries ) {
+	fileSystemLocal.ListLoadedPacks( entries );
+}
+
 void FS_RaiseDeferredContentPackFailure( void ) {
 	fs_openD3PackProblemsMayRaise = true;
 	if ( fs_openD3PackProblems.Num() == 0 ) {
@@ -7935,7 +7992,8 @@ idFile_InZip * idFileSystemLocal::ReadFileFromZip( pack_t *pak, fileInPack_t *pa
 	FILE *			fp;
 	idFile_InZip *file = new idFile_InZip();
 
-	// open a new file on the pakfile
+	// open a new file on the pakfile (or take an idle handle of the same pack)
+	unzSetHandleReuse( fs_reusePackHandles.GetBool() );
 	file->z = unzReOpen( pak->pakFilename, pak->handle );
 	if ( file->z == NULL ) {
 		common->FatalError( "Couldn't reopen %s", pak->pakFilename.c_str() );
@@ -9102,6 +9160,38 @@ static void FS_AppendGameModuleSearchPath( idStr &searchPaths, const idStr &root
 	searchPaths += candidatePath;
 }
 
+// One game module, game_<arch>, replaced the split game-sp_<arch> and
+// game-mp_<arch> modules (CORE-07). A mod built for the split still ships them
+// and no game_<arch>, so the lookup falls back to baseod3's module and the mod
+// runs on openD3's game code. Say so once per mod, rather than only in a
+// developer print, so its author knows the game code needs rebuilding.
+static void FS_WarnRetiredModGameModules( idFileSystemLocal *fileSystemLocal, const idStr *roots, int numRoots, const char *gameDir, const char *dllName ) {
+	static idStr warnedGameDir;
+	// dllName is the platform file name: game_x64.dll, game_x64.so,
+	// libgame_arm64.so, game_universal2.dylib
+	const idStr current = dllName;
+	const int stem = current.Find( "game_" );
+	if ( stem < 0 || warnedGameDir.Icmp( gameDir ) == 0 ) {
+		return;
+	}
+	static const char *const retiredStems[] = { "game-sp_", "game-mp_" };
+	for ( int p = 0; p < (int)( sizeof( retiredStems ) / sizeof( retiredStems[0] ) ); p++ ) {
+		const idStr retiredName = current.Left( stem ) + retiredStems[p] + current.Right( current.Length() - stem - 5 );
+		for ( int i = 0; i < numRoots; i++ ) {
+			idStr retiredPath;
+			idFile *retired = FS_OpenGameModuleFromExeDir( fileSystemLocal, roots[i], gameDir, retiredName, retiredPath );
+			if ( retired ) {
+				fileSystemLocal->CloseFile( retired );
+				warnedGameDir = gameDir;
+				common->Warning( "Mod '%s' ships '%s', a game module from before one module served both modes. "
+					"openD3 loads '%s' only, and this mod has none, so it runs on %s's game code; "
+					"rebuild the mod's game code as '%s'.", gameDir, retiredName.c_str(), dllName, OPEND3_GAMEDIR, dllName );
+				return;
+			}
+		}
+	}
+}
+
 /*
 =================
 idFileSystemLocal::FindDLL
@@ -9179,6 +9269,7 @@ void idFileSystemLocal::FindDLL( const char *name, char _dllPath[ MAX_OSPATH ], 
 	}
 
 	if ( !dllFile && idStr::Icmp( moduleGameDir, OPEND3_GAMEDIR ) != 0 ) {
+		FS_WarnRetiredModGameModules( this, moduleSearchRoots, numModuleSearchRoots, moduleGameDir, dllName );
 		for ( int i = 0; !dllFile && i < numModuleSearchRoots; i++ ) {
 			FS_AppendGameModuleSearchPath( attemptedModulePaths, moduleSearchRoots[i], OPEND3_GAMEDIR, dllName );
 			dllFile = FS_OpenGameModuleFromExeDir( this, moduleSearchRoots[i], OPEND3_GAMEDIR, dllName, dllPath );

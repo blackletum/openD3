@@ -181,7 +181,7 @@ def main() -> None:
         "validate_linux_dedicated_runtime_dependencies(root, dedicated_runtime_specs)",
         "staged Linux dedicated dependency validation",
     )
-    require(validator, "staged_binary_arch(binary_path, GAME_MODULE_STEM)", "staged unified module dependency validation")
+    require(validator, "staged_binary_arch(binary_path, GAME_MODULE_STEM)", "staged game module dependency validation")
     for dependency in (
         "libc.so.6",
         "libstdc++.so.6",
@@ -197,9 +197,19 @@ def main() -> None:
         "LINUX_DEDICATED_FORBIDDEN_NEEDED_PREFIXES",
         "legacy fail-open Linux dedicated dependency blacklist",
     )
-    # TODO-RELEASE-LANES keeps inherited ARM64/release evidence manual-only;
-    # the active contract requires the native Linux x64 path.
-    require(commit, "python tools/tests/linux_dedicated_server_smoke.py", "commit validation native x64 smoke wiring")
+    require(
+        release_verifier,
+        "staged_validator.validate_linux_dedicated_runtime_dependencies(",
+        "extracted Linux release dedicated dependency validation",
+    )
+    require(
+        release_verifier,
+        "[(dedicated[0], arch), (game_modules[0], arch)]",
+        "extracted Linux release dedicated and MP module dependency validation",
+    )
+
+    require_count(commit, "python tools/tests/linux_dedicated_server_smoke.py", 2, "commit validation native x64/ARM64 smoke wiring")
+    require(commit, "commit-linux-arm64-dedicated-smoke", "commit validation ARM64 smoke artifact")
     require(commit, "commit-linux-x64-dedicated-smoke", "commit validation x64 smoke artifact")
     require(commit, "python tools/tests/linux_dedicated_server_smoke_contract.py", "commit validation static contract")
     require(commit, "tools/tests/linux_dedicated_server_smoke.py", "commit validation smoke syntax check")

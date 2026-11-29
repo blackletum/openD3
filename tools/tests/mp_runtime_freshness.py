@@ -31,7 +31,7 @@ def main() -> None:
         executable = "openD3-client_x64.exe" if os.name == "nt" else "openD3-client_x64"
         for parent in (runtime, build):
             (parent / "baseod3").mkdir()
-            for name in (executable, "custom-client", "baseod3/game-mp.test"):
+            for name in (executable, "custom-client", "baseod3/game_x64.test"):
                 path = parent / name
                 path.write_bytes(b"independent test fixture")
                 os.utime(path, (1000, 1000))
@@ -52,9 +52,9 @@ def main() -> None:
             # Keep the existing timestamp tolerance and module checks intact.
             os.utime(runtime / executable, (1009, 1009))
             smoke.verify_runtime_is_current(runtime)
-            os.utime(build / "baseod3/game-mp.test", (1010, 1010))
-            expect_stale(runtime, None, "game-mp.test")
-            os.utime(runtime / "baseod3/game-mp.test", (1010, 1010))
+            os.utime(build / "baseod3/game_x64.test", (1010, 1010))
+            expect_stale(runtime, None, "game_x64.test")
+            os.utime(runtime / "baseod3/game_x64.test", (1010, 1010))
             smoke.verify_runtime_is_current(runtime)
 
             # A newer local build must not reject a different worktree's
@@ -70,7 +70,33 @@ def main() -> None:
             smoke.verify_runtime_is_current(foreign_stage)
             os.utime(foreign_build / executable, (950, 950))
             expect_stale(foreign_stage, None, executable)
-    print("PASS: default/custom multiplayer executables, timestamp tolerance, stale modules, worktree ownership and explicit override")
+
+            # A stage from before the unified game module is refused even when
+            # no builddir sits beside it to compare timestamps against.
+            legacy = root / "legacy" / ".install"
+            (legacy / "baseod3").mkdir(parents=True)
+            (legacy / executable).write_bytes(b"pre-unified build")
+            (legacy / "baseod3/pak0.pk4").write_bytes(b"content only")
+            expect_pre_unified(legacy, "no game module")
+            for name in ("game-sp_x64.test", "game-mp_x64.test"):
+                (legacy / "baseod3" / name).write_bytes(b"split module")
+            expect_pre_unified(legacy, "game-mp_x64.test, game-sp_x64.test")
+            with patch.dict(os.environ, {"OPEND3_ALLOW_STALE_RUNTIME": "1"}):
+                smoke.verify_runtime_is_current(legacy)
+            (legacy / "baseod3/game_x64.test").write_bytes(b"unified module")
+            smoke.verify_runtime_is_current(legacy)
+    print("PASS: default/custom multiplayer executables, timestamp tolerance, stale modules, worktree ownership, "
+          "pre-unified game modules and explicit override")
+
+
+def expect_pre_unified(runtime: Path, detail: str) -> None:
+    try:
+        smoke.verify_runtime_is_current(runtime)
+    except SystemExit as error:
+        message = str(error)
+        assert detail in message and "predates the unified game_<arch> module" in message, message
+    else:
+        raise AssertionError(f"pre-unified stage {runtime} was accepted")
 
 
 if __name__ == "__main__":

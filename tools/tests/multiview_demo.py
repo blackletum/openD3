@@ -187,7 +187,7 @@ def validate_container() -> None:
     for needle in (
         "game->GetMVDSchemaVersion( schemaMajor, schemaMinor );",
         "header.gameSchemaVersion = MVD_PackSchemaVersion( schemaMajor, schemaMinor );",
-        "header.requiredFeatures = MVD_SUPPORTED_REQUIRED_FEATURES;",
+        "header.requiredFeatures = asClient ? MVD_CLIENT_VIEW_REQUIRED_FEATURES : MVD_SERVER_VIEW_REQUIRED_FEATURES;",
     ):
         require(start_recording, needle, "MVD 1.2 recording header")
 
@@ -434,7 +434,7 @@ def validate_container() -> None:
     for needle in (
         "initializationRecords < MVD_MAX_INITIALIZATION_RECORDS",
         "MVD_ValidateSnapshotPayload( record.payload, record.version, lastError )",
-        "MVD_ValidateReliablePayload( record.payload, record.version, lastError )",
+        "MVD_ValidateReliablePayload( record.payload, record.version, lastError, retailSource )",
         "sequence != lastSnapshotSequence + 1",
         "reportedSnapshots != info.snapshotCount",
         "reportedReliables != info.reliableCount",
@@ -475,7 +475,9 @@ def validate_engine_wiring() -> None:
         "single semantic instance reliable capture",
     )
     require(client, "return active || idAsyncNetwork::multiViewDemo.IsPlaying();", "pseudo-client activity")
-    require(client, "MAX_ASYNC_CLIENTS : clientNum", "pseudo-client number")
+    require(client, "idAsyncNetwork::multiViewDemo.GetPlaybackLocalClient() : clientNum", "pseudo-client number")
+    require(read(ROOT / "src/framework/async/MultiViewDemo.cpp"), "return clientView ? viewClient : MAX_ASYNC_CLIENTS;",
+            "pseudo-client number for a server recording")
     require_order(
         session,
         "idAsyncNetwork::multiViewDemo.SessionStop();",
@@ -485,7 +487,7 @@ def validate_engine_wiring() -> None:
 
 
 def validate_game_wiring() -> None:
-    game_network = GAME_LIBS_ROOT / "src/mpgame/Game_network.cpp"
+    game_network = GAME_LIBS_ROOT / "src/game/Game_network.cpp"
     if not game_network.is_file():
         print(
             f"multiview_demo: skipped companion game checks "
@@ -538,10 +540,10 @@ def validate_game_wiring() -> None:
         "invalid entity header",
         "invalid baseline instance",
     ):
-        require(source, needle, "mpgame/Game_network.cpp")
+        require(source, needle, "game/Game_network.cpp")
 
     game_implementation = "\n".join(
-        read(path) for path in sorted((GAME_LIBS_ROOT / "src/mpgame").glob("*.cpp"))
+        read(path) for path in sorted((GAME_LIBS_ROOT / "src/game").glob("*.cpp"))
     )
     sp_implementation = "\n".join(
         read(path) for path in sorted((GAME_LIBS_ROOT / "src/game").glob("*.cpp"))
@@ -554,8 +556,8 @@ def validate_game_wiring() -> None:
         require(game_implementation, needle, "multiplayer MVD compatibility implementation")
         require(sp_implementation, needle, "single-player MVD compatibility stub")
 
-    multiplayer = read(GAME_LIBS_ROOT / "src/mpgame/MultiplayerGame.cpp")
-    game_state = read(GAME_LIBS_ROOT / "src/mpgame/mp/GameState.cpp")
+    multiplayer = read(GAME_LIBS_ROOT / "src/game/MultiplayerGame.cpp")
+    game_state = read(GAME_LIBS_ROOT / "src/game/mp/GameState.cpp")
     require(multiplayer, "invalid multiplayer start-state client", "MP start-state bounds")
     require(multiplayer, "invalid start-state size", "MP start-state length bound")
     require(game_state, "invalid state size", "MP game-state bounds")

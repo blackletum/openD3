@@ -75,7 +75,8 @@ def validate_engine_file_identity_contract() -> None:
 
 
 def validate_game_cache_contract() -> None:
-    game = read(GAME_LIBS_ROOT, "src/game/anim/Anim.cpp")
+    sp = read(GAME_LIBS_ROOT, "src/game/anim/Anim.cpp")
+    mp = read(GAME_LIBS_ROOT, "src/game/anim/Anim.cpp")
 
 
     for token in (

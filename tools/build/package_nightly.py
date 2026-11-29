@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import io
 import json
+import lzma
 import os
 import plistlib
 import re
@@ -34,7 +37,7 @@ from linux_metadata import (
 )
 from generate_release_docs import GeneratedDocSite, generate_release_docs_site
 from gamelibs_stage_path import MANIFEST_NAME as GAMELIBS_STAGE_MANIFEST_NAME, stage_root as gamelibs_stage_root
-from game_layer import PACKAGED_LAYER_GAME_DIRS, RETIRED_LAYER_GAME_DIRS, LayerError, read_layer_mod_json
+from game_layer import GAME_MODULE_STEM, PACKAGED_LAYER_GAME_DIRS, RETIRED_LAYER_GAME_DIRS, LayerError, read_layer_mod_json
 from opend3_pak import (
     OPEND3_BULK_PACK_NAMES,
     OPEND3_CONTENT_PACKS_BY_NAME,
@@ -388,6 +391,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--extra-archive-format",
+        action="append",
+        choices=("tar.gz", "tar.xz"),
+        default=[],
+        help=(
+            "Also write the full package in this tar format, from the same tar stream "
+            "(Linux: tar.gz beside the default tar.xz). The update archive keeps the main format."
+        ),
+    )
+    parser.add_argument(
         "--package-suffix",
         default="",
         help=(
@@ -630,19 +643,25 @@ def get_required_renderer_module_binaries(platform: str, arch: str) -> tuple[str
 
 
 def get_required_game_module_binaries(platform: str, arch: str) -> tuple[str, ...]:
+    # One game module serves both logical modules (game_sp and game_mp).
     module_ext = PLATFORM_GAME_MODULE_EXT[platform]
-    return (f"game_{arch}{module_ext}",)
+    return (f"{GAME_MODULE_STEM}_{arch}{module_ext}",)
 
 
-def get_required_windows_root_symbols(arch: str) -> tuple[str, str]:
+def get_required_windows_root_symbols(arch: str) -> tuple[str, ...]:
+    # Every shipped openD3 image beside the game modules: crash dumps from the
+    # renderer modules and the updater need their PDBs as much as the engine's.
     return (
         f"{PRODUCT_NAME}-client_{arch}.pdb",
         f"{PRODUCT_NAME}-ded_{arch}.pdb",
+        f"{PRODUCT_NAME}-updater_{arch}.pdb",
+        f"renderer-gl_{arch}.pdb",
+        f"renderer-vk_{arch}.pdb",
     )
 
 
 def get_required_windows_game_symbols(arch: str) -> tuple[str, ...]:
-    return (f"game_{arch}.pdb",)
+    return (f"{GAME_MODULE_STEM}_{arch}.pdb",)
 
 
 def write_text_file(path: Path, lines: list[str]) -> None:
@@ -1191,9 +1210,8 @@ def resolve_macos_signing_config(args: argparse.Namespace) -> MacOSSigningConfig
     )
 
 
-def macos_embedded_game_module_paths(package_root: Path, arch: str) -> tuple[Path, ...]:
-    framework_root = package_root / "openD3.app" / MACOS_APP_FRAMEWORKS_DIR
-    return (framework_root / f"game_{arch}.dylib",)
+def macos_embedded_game_module_path(package_root: Path, arch: str) -> Path:
+    return package_root / "openD3.app" / MACOS_APP_FRAMEWORKS_DIR / f"{GAME_MODULE_STEM}_{arch}.dylib"
 
 
 def macos_embedded_renderer_module_path(package_root: Path, arch: str) -> Path:
@@ -1229,9 +1247,8 @@ def macos_embedded_game_layers(package_root: Path) -> list[str]:
 def macos_embedded_game_layer_module_paths(package_root: Path, arch: str) -> list[Path]:
     framework_root = package_root / "openD3.app" / MACOS_APP_FRAMEWORKS_DIR
     return [
-        framework_root / name / f"game-{kind}_{arch}.dylib"
+        framework_root / name / f"{GAME_MODULE_STEM}_{arch}.dylib"
         for name in macos_embedded_game_layers(package_root)
-        for kind in ("sp", "mp")
     ]
 
 
@@ -1243,7 +1260,7 @@ def macos_embedded_library_paths(package_root: Path, arch: str) -> list[Path]:
     """
 
     return [
-        *macos_embedded_game_module_paths(package_root, arch),
+        macos_embedded_game_module_path(package_root, arch),
         *macos_embedded_game_layer_module_paths(package_root, arch),
         macos_embedded_renderer_module_path(package_root, arch),
         macos_embedded_moltenvk_path(package_root),
@@ -1260,7 +1277,7 @@ def macos_signable_targets(package_root: Path, arch: str) -> list[Path]:
 
 
 def macos_loadable_module_install_names(package_root: Path, arch: str) -> dict[Path, str]:
-    game_module = macos_embedded_game_module_paths(package_root, arch)[0]
+    game_module = macos_embedded_game_module_path(package_root, arch)
     renderer_module = macos_embedded_renderer_module_path(package_root, arch)
     # Meson's Darwin install depfixer may replace linker-authored IDs with the
     # absolute staging destination for every installed dylib. Normalize every
@@ -1269,8 +1286,8 @@ def macos_loadable_module_install_names(package_root: Path, arch: str) -> dict[P
     # OpenAL Soft is likewise prepared outside Meson, but it is included here
     # because its @rpath identity is part of the package contract.
     return {
-        game_module: f"@loader_path/game_{arch}.dylib",
-        # a layer's modules take the same self-relative identity as baseod3's
+        game_module: f"@loader_path/{GAME_MODULE_STEM}_{arch}.dylib",
+        # a layer's module (q4xbase) takes the same self-relative identity as baseod3's
         **{
             module: f"@loader_path/{module.name}"
             for module in macos_embedded_game_layer_module_paths(package_root, arch)
@@ -1647,7 +1664,7 @@ def macos_symbol_archive_stem(version_tag: str, arch: str, package_suffix: str) 
 
 
 def macos_symbol_targets(package_root: Path, arch: str) -> list[tuple[Path, Path, Path]]:
-    game_module = macos_embedded_game_module_paths(package_root, arch)[0]
+    game_module = macos_embedded_game_module_path(package_root, arch)
     return [
         (
             Path("openD3.app") / "Contents" / "MacOS" / "openD3",
@@ -1665,11 +1682,11 @@ def macos_symbol_targets(package_root: Path, arch: str) -> list[tuple[Path, Path
             Path("dSYMs") / f"{PRODUCT_NAME}-ded_{arch}.dSYM",
         ),
         (
-            Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / f"game_{arch}.dylib",
+            Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / game_module.name,
             game_module,
-            Path("dSYMs") / f"game_{arch}.dylib.dSYM",
+            Path("dSYMs") / f"{game_module.name}.dSYM",
         ),
-        # a layer's modules keep their game directory, so the dSYMs cannot collide
+        # a layer's module keeps its game directory, so the dSYMs cannot collide
         *(
             (
                 Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / module.parent.name / module.name,
@@ -1867,15 +1884,14 @@ def validate_macos_symbol_manifest_bytes(
         "openD3.app/Contents/MacOS/openD3": "dSYMs/openD3.app.dSYM",
         f"{PRODUCT_NAME}-client_{arch}": f"dSYMs/{PRODUCT_NAME}-client_{arch}.dSYM",
         f"{PRODUCT_NAME}-ded_{arch}": f"dSYMs/{PRODUCT_NAME}-ded_{arch}.dSYM",
-        f"openD3.app/Contents/Frameworks/game_{arch}.dylib": f"dSYMs/game_{arch}.dylib.dSYM",
+        f"openD3.app/Contents/Frameworks/{GAME_MODULE_STEM}_{arch}.dylib": f"dSYMs/{GAME_MODULE_STEM}_{arch}.dylib.dSYM",
         # Mirrors macos_symbol_targets(); libMoltenVK.dylib is intentionally
         # absent because it is third-party and has no dSYM.
         f"openD3.app/Contents/Frameworks/renderer-vk_{arch}.dylib": f"dSYMs/renderer-vk_{arch}.dylib.dSYM",
     }
     for layer in game_layers:
-        for kind in ("sp", "mp"):
-            module = f"{layer}/game-{kind}_{arch}.dylib"
-            expected_binaries[f"openD3.app/Contents/Frameworks/{module}"] = f"dSYMs/{module}.dSYM"
+        module = f"{layer}/{GAME_MODULE_STEM}_{arch}.dylib"
+        expected_binaries[f"openD3.app/Contents/Frameworks/{module}"] = f"dSYMs/{module}.dSYM"
     if "binaries:" not in [line.strip() for line in lines]:
         raise RuntimeError(f"{label} is missing required token: binaries:")
 
@@ -1986,26 +2002,17 @@ def create_macos_symbol_tarball(symbol_root: Path, archive_path: Path) -> None:
         raise RuntimeError(f"macOS symbol archive paths could not be resolved safely: {exc}") from exc
     prepare_archive_output_path(archive_path, "macOS symbol archive output")
 
-    with tarfile.open(archive_path, "w:xz") as archive:
-        for path in sorted(symbol_root.rglob("*")):
-            if path.is_symlink():
-                raise RuntimeError(f"macOS symbol archive input contains a symlink: {path}")
-            if path.is_dir():
-                continue
-            if not path.is_file():
-                raise RuntimeError(f"macOS symbol archive input contains a non-regular file: {path}")
-
-            relative_path = path.relative_to(symbol_root)
-            arcname = (Path(symbol_root.name) / relative_path).as_posix()
-            info = archive.gettarinfo(path, arcname=arcname)
-            info.uid = 0
-            info.gid = 0
-            info.uname = ""
-            info.gname = ""
-            info.mtime = DETERMINISTIC_TAR_MTIME
-            info.mode = 0o644
-            with path.open("rb") as handle:
-                archive.addfile(info, handle)
+    entries: list[tuple[Path, str, int]] = []
+    for path in sorted(symbol_root.rglob("*")):
+        if path.is_symlink():
+            raise RuntimeError(f"macOS symbol archive input contains a symlink: {path}")
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise RuntimeError(f"macOS symbol archive input contains a non-regular file: {path}")
+        relative_path = path.relative_to(symbol_root)
+        entries.append((path, (Path(symbol_root.name) / relative_path).as_posix(), 0o644))
+    write_tar_archives(entries, {"tar.xz": archive_path})
 
 
 def validate_macos_symbol_archive_contents(
@@ -2031,14 +2038,14 @@ def validate_macos_symbol_archive_contents(
         f"{package_prefix}dSYMs/openD3.app.dSYM/Contents/Resources/DWARF/openD3",
         f"{package_prefix}dSYMs/{PRODUCT_NAME}-client_{arch}.dSYM/Contents/Resources/DWARF/{PRODUCT_NAME}-client_{arch}",
         f"{package_prefix}dSYMs/{PRODUCT_NAME}-ded_{arch}.dSYM/Contents/Resources/DWARF/{PRODUCT_NAME}-ded_{arch}",
-        f"{package_prefix}dSYMs/game_{arch}.dylib.dSYM/Contents/Resources/DWARF/game_{arch}.dylib",
+        f"{package_prefix}dSYMs/{GAME_MODULE_STEM}_{arch}.dylib.dSYM/Contents/Resources/DWARF/{GAME_MODULE_STEM}_{arch}.dylib",
         f"{package_prefix}dSYMs/renderer-vk_{arch}.dylib.dSYM/Contents/Resources/DWARF/renderer-vk_{arch}.dylib",
     }
     forbidden_runtime_entries = {
         f"{package_prefix}openD3.app/Contents/MacOS/openD3",
         f"{package_prefix}{PRODUCT_NAME}-client_{arch}",
         f"{package_prefix}{PRODUCT_NAME}-ded_{arch}",
-        f"{package_prefix}openD3.app/Contents/Frameworks/game_{arch}.dylib",
+        f"{package_prefix}openD3.app/Contents/Frameworks/{GAME_MODULE_STEM}_{arch}.dylib",
         f"{package_prefix}openD3.app/Contents/Frameworks/renderer-vk_{arch}.dylib",
         # libMoltenVK has no dSYM, so it must never appear in the symbol archive
         # at all -- if it does, someone copied runtime payload in by mistake.
@@ -2047,10 +2054,9 @@ def validate_macos_symbol_archive_contents(
         f"{package_prefix}openD3.app/Contents/Frameworks/{MACOS_OPENAL_SOFT_DYLIB_NAME}",
     }
     for layer in game_layers:
-        for kind in ("sp", "mp"):
-            module = f"game-{kind}_{arch}.dylib"
-            expected_entries.add(f"{package_prefix}dSYMs/{layer}/{module}.dSYM/Contents/Resources/DWARF/{module}")
-            forbidden_runtime_entries.add(f"{package_prefix}openD3.app/Contents/Frameworks/{layer}/{module}")
+        module = f"{GAME_MODULE_STEM}_{arch}.dylib"
+        expected_entries.add(f"{package_prefix}dSYMs/{layer}/{module}.dSYM/Contents/Resources/DWARF/{module}")
+        forbidden_runtime_entries.add(f"{package_prefix}openD3.app/Contents/Frameworks/{layer}/{module}")
 
     entry_names: set[str] = set()
     casefold_entry_names: dict[str, str] = {}
@@ -2547,6 +2553,122 @@ def create_macos_dmg(package_root: Path, archive_path: Path) -> None:
     )
 
 
+# xz settings for every tar.xz the packager writes. A fixed block size makes the
+# output the same whatever the thread count, and lets `xz -T0` use every core:
+# the content packs are already compressed, and single-threaded lzma spent most
+# of a Linux packaging job (7 to 10 minutes) on them for a 1.5% saving.
+XZ_PRESET = 6
+XZ_BLOCK_SIZE = "24MiB"
+GZIP_LEVEL = 6
+TAR_STREAM_BUFFER_BYTES = 1024 * 1024
+
+
+class _TarStreamTee(io.RawIOBase):
+    """One tar stream written to several compressors at once."""
+
+    def __init__(self, sinks: list) -> None:
+        super().__init__()
+        self._sinks = sinks
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data) -> int:
+        view = memoryview(data)
+        for sink in self._sinks:
+            sink.write(view)
+        return len(view)
+
+
+def _open_tar_compressors(outputs: dict[str, Path]) -> list[tuple[str, object, object]]:
+    """A (kind, writer, file) per requested format: xz -T0 when available, else Python's codecs."""
+    opened: list[tuple[str, object, object]] = []
+    try:
+        for archive_format, path in outputs.items():
+            handle = path.open("wb")
+            if archive_format == "tar.xz":
+                xz = shutil.which("xz")
+                if xz:
+                    process = subprocess.Popen(
+                        [xz, "-T0", f"-{XZ_PRESET}", f"--block-size={XZ_BLOCK_SIZE}", "-c"],
+                        stdin=subprocess.PIPE,
+                        stdout=handle,
+                    )
+                    opened.append(("xz", process, handle))
+                else:
+                    opened.append(("codec", lzma.LZMAFile(handle, "wb", preset=XZ_PRESET), handle))
+            elif archive_format == "tar.gz":
+                # No file name and a zero timestamp in the gzip header keep it reproducible.
+                opened.append(
+                    ("codec", gzip.GzipFile(filename="", mode="wb", compresslevel=GZIP_LEVEL, fileobj=handle, mtime=0),
+                     handle)
+                )
+            else:
+                handle.close()
+                raise RuntimeError(f"unsupported tar archive format: {archive_format}")
+    except BaseException:
+        _abort_tar_compressors(opened)
+        raise
+    return opened
+
+
+def _abort_tar_compressors(opened: list[tuple[str, object, object]]) -> None:
+    for kind, writer, handle in opened:
+        try:
+            if kind == "xz":
+                writer.kill()
+                writer.wait()
+            else:
+                writer.close()
+        except (OSError, ValueError):
+            pass
+        handle.close()
+
+
+def _close_tar_compressors(opened: list[tuple[str, object, object]], outputs: dict[str, Path]) -> None:
+    failures = []
+    for (kind, writer, handle), path in zip(opened, outputs.values()):
+        if kind == "xz":
+            writer.stdin.close()
+            if writer.wait() != 0:
+                failures.append(f"xz exited with {writer.returncode} writing {path}")
+        else:
+            writer.close()
+        handle.close()
+    if failures:
+        raise RuntimeError("; ".join(failures))
+
+
+def write_tar_archives(entries: list[tuple[Path, str, int]], outputs: dict[str, Path]) -> None:
+    """Write (source, archive name, mode) entries as one tar stream into every output format.
+
+    Headers are normalized (root owner, fixed mtime) so each archive is
+    reproducible from the same package tree.
+    """
+    opened = _open_tar_compressors(outputs)
+    try:
+        tee = io.BufferedWriter(_TarStreamTee([item[1].stdin if item[0] == "xz" else item[1] for item in opened]),
+                                buffer_size=TAR_STREAM_BUFFER_BYTES)
+        with tarfile.open(fileobj=tee, mode="w|", bufsize=TAR_STREAM_BUFFER_BYTES) as archive:
+            for path, arcname, mode in entries:
+                info = archive.gettarinfo(path, arcname=arcname)
+                info.uid = 0
+                info.gid = 0
+                info.uname = ""
+                info.gname = ""
+                info.mtime = DETERMINISTIC_TAR_MTIME
+                info.mode = mode
+                with path.open("rb") as handle:
+                    archive.addfile(info, handle)
+        tee.flush()
+    except BaseException:
+        _abort_tar_compressors(opened)
+        for path in outputs.values():
+            path.unlink(missing_ok=True)
+        raise
+    _close_tar_compressors(opened, outputs)
+
+
 def create_release_archive(
     package_root: Path,
     archive_path: Path,
@@ -2555,12 +2677,23 @@ def create_release_archive(
     *,
     excluded_relative_paths: frozenset[str] = frozenset(),
     rootless: bool = False,
+    extra_archives: dict[str, Path] | None = None,
 ) -> None:
     """Archive package_root under its own folder name, or at the archive root when rootless.
 
     An update archive is rootless so it extracts straight into an existing
     openD3 folder, replacing files, and leaves out the bulk content packs.
+    extra_archives writes the same tar in other tar formats in the same pass
+    (a Linux package's .tar.gz beside its .tar.xz).
     """
+    extra_archives = dict(extra_archives or {})
+    if extra_archives and archive_format not in ("tar.gz", "tar.xz"):
+        raise RuntimeError(f"extra archive formats need a tar package, not {archive_format}")
+    for extra_format, extra_path in extra_archives.items():
+        if extra_format == archive_format or extra_format not in ("tar.gz", "tar.xz"):
+            raise RuntimeError(f"unsupported extra archive format: {extra_format}")
+        validate_archive_output_outside_input_tree(package_root, extra_path, "release archive output")
+        prepare_archive_output_path(extra_path, "release archive output")
     validate_archive_output_outside_input_tree(package_root, archive_path, "release archive output")
     prepare_archive_output_path(archive_path, "release archive output")
 
@@ -2598,26 +2731,17 @@ def create_release_archive(
                     shutil.copyfileobj(source, target, length=1024 * 1024)
         return
 
-    mode = {"tar.gz": "w:gz", "tar.xz": "w:xz"}[archive_format]
-    with tarfile.open(archive_path, mode) as archive:
-        for path in sorted(package_root.rglob("*")):
-            if not path.is_file():
-                continue
-            relative_path = path.relative_to(package_root)
-            if relative_path.as_posix() in excluded_relative_paths:
-                continue
-            arcname = relative_path.as_posix() if rootless else (Path(package_root.name) / relative_path).as_posix()
-            info = archive.gettarinfo(path, arcname=arcname)
-            info.uid = 0
-            info.gid = 0
-            info.uname = ""
-            info.gname = ""
-            info.mtime = DETERMINISTIC_TAR_MTIME
-            info.mode = 0o644
-            if relative_path.as_posix() in executable_archive_paths:
-                info.mode = 0o755
-            with path.open("rb") as handle:
-                archive.addfile(info, handle)
+    entries: list[tuple[Path, str, int]] = []
+    for path in sorted(package_root.rglob("*")):
+        if not path.is_file():
+            continue
+        relative_path = path.relative_to(package_root)
+        if relative_path.as_posix() in excluded_relative_paths:
+            continue
+        arcname = relative_path.as_posix() if rootless else (Path(package_root.name) / relative_path).as_posix()
+        mode = 0o755 if relative_path.as_posix() in executable_archive_paths else 0o644
+        entries.append((path, arcname, mode))
+    write_tar_archives(entries, {archive_format: archive_path, **extra_archives})
 
 
 UPDATE_ARCHIVE_SUFFIX = "-update"
@@ -2701,16 +2825,15 @@ def get_package_executable_archive_paths(
         executable_paths.add(Path(MACOS_SUPPORT_INFO_SCRIPT_NAME))
         executable_paths.update(
             {
-                Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / f"game_{arch}.dylib",
+                Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / f"{GAME_MODULE_STEM}_{arch}.dylib",
                 Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / f"renderer-vk_{arch}.dylib",
                 Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / MACOS_MOLTENVK_DYLIB_NAME,
                 Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / MACOS_OPENAL_SOFT_DYLIB_NAME,
             }
         )
         executable_paths.update(
-            Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / layer / f"game-{kind}_{arch}.dylib"
+            Path("openD3.app") / MACOS_APP_FRAMEWORKS_DIR / layer / f"{GAME_MODULE_STEM}_{arch}.dylib"
             for layer in game_layers
-            for kind in ("sp", "mp")
         )
 
     return executable_paths
@@ -2846,7 +2969,7 @@ def validate_macos_archive_contents(
         f"{app_bundle_prefix}{relative_path}"
         for relative_path in MACOS_EXPECTED_APP_BUNDLE_FILES
     }
-    embedded_game_module_entry = f"{app_bundle_prefix}Contents/Frameworks/game_{arch}.dylib"
+    embedded_game_module_entry = f"{app_bundle_prefix}Contents/Frameworks/{GAME_MODULE_STEM}_{arch}.dylib"
     embedded_renderer_module_entry = f"{app_bundle_prefix}Contents/Frameworks/renderer-vk_{arch}.dylib"
     embedded_moltenvk_entry = f"{app_bundle_prefix}Contents/Frameworks/{MACOS_MOLTENVK_DYLIB_NAME}"
     embedded_openal_soft_entry = f"{app_bundle_prefix}Contents/Frameworks/{MACOS_OPENAL_SOFT_DYLIB_NAME}"
@@ -2858,11 +2981,10 @@ def validate_macos_archive_contents(
             embedded_openal_soft_entry,
         }
     )
-    # a game-library layer (q4xbase): modules in Frameworks/<layer>, mod.json in Resources/<layer>
+    # a game-library layer (q4xbase): its module in Frameworks/<layer>, mod.json in Resources/<layer>
     embedded_layer_module_entries = {
-        f"{app_bundle_prefix}Contents/Frameworks/{layer}/game-{kind}_{arch}.dylib"
+        f"{app_bundle_prefix}Contents/Frameworks/{layer}/{GAME_MODULE_STEM}_{arch}.dylib"
         for layer in game_layers
-        for kind in ("sp", "mp")
     }
     embedded_layer_manifest_entries = {
         f"{app_bundle_prefix}Contents/Resources/{layer}/mod.json" for layer in game_layers
@@ -3097,19 +3219,26 @@ def validate_macos_archive_contents(
         embedded_game_module_entry,
         *embedded_layer_module_entries,
     }
-    game_module_prefixes = (
-        f"{package_prefix}{GAME_DIR_NAME}/game_",
-        f"{app_bundle_prefix}Contents/Frameworks/game_",
-        f"{app_bundle_prefix}Contents/Resources/{GAME_DIR_NAME}/game_",
-        *(
-            prefix
-            for layer in (*PACKAGED_LAYER_GAME_DIRS, *RETIRED_LAYER_GAME_DIRS)
-            for prefix in (
-                f"{package_prefix}{layer}/game-",
-                f"{app_bundle_prefix}Contents/Frameworks/{layer}/game-",
-                f"{app_bundle_prefix}Contents/Resources/{layer}/game-",
-            )
-        ),
+    # Both the current game_<arch> name and any game-* name count, so the
+    # retired split game-sp/game-mp modules of an older build cannot ride along.
+    game_module_names = (f"{GAME_MODULE_STEM}_", f"{GAME_MODULE_STEM}-")
+    game_module_prefixes = tuple(
+        f"{directory}{name}"
+        for directory in (
+            f"{package_prefix}{GAME_DIR_NAME}/",
+            f"{app_bundle_prefix}Contents/Frameworks/",
+            f"{app_bundle_prefix}Contents/Resources/{GAME_DIR_NAME}/",
+            *(
+                prefix
+                for layer in (*PACKAGED_LAYER_GAME_DIRS, *RETIRED_LAYER_GAME_DIRS)
+                for prefix in (
+                    f"{package_prefix}{layer}/",
+                    f"{app_bundle_prefix}Contents/Frameworks/{layer}/",
+                    f"{app_bundle_prefix}Contents/Resources/{layer}/",
+                )
+            ),
+        )
+        for name in game_module_names
     )
     unexpected_game_modules = sorted(
         name
@@ -3614,7 +3743,7 @@ def require_non_empty_package_file(path: Path, label: str) -> None:
 def validate_macos_app_bundle(package_root: Path, app_root: Path, arch: str, version: str) -> None:
     client_binary = package_root / f"{PRODUCT_NAME}-client_{arch}"
     require_packaged_executable(client_binary, "macOS client binary")
-    embedded_game_module = macos_embedded_game_module_paths(package_root, arch)[0]
+    embedded_game_module = macos_embedded_game_module_path(package_root, arch)
 
     expected_bundle_dirs = {Path(relative_path) for relative_path in MACOS_EXPECTED_APP_BUNDLE_DIRS}
     embedded_renderer_module = macos_embedded_renderer_module_path(package_root, arch)
@@ -3635,8 +3764,7 @@ def validate_macos_app_bundle(package_root: Path, app_root: Path, arch: str, ver
         expected_bundle_dirs.update({MACOS_APP_FRAMEWORKS_DIR / name, MACOS_APP_RESOURCES_DIR / name})
         expected_bundle_files.update(
             {
-                MACOS_APP_FRAMEWORKS_DIR / name / f"game-sp_{arch}.dylib",
-                MACOS_APP_FRAMEWORKS_DIR / name / f"game-mp_{arch}.dylib",
+                MACOS_APP_FRAMEWORKS_DIR / name / f"{GAME_MODULE_STEM}_{arch}.dylib",
                 MACOS_APP_RESOURCES_DIR / name / "mod.json",
             }
         )
@@ -3710,16 +3838,15 @@ def validate_macos_app_bundle(package_root: Path, app_root: Path, arch: str, ver
         MACOS_APP_SPLASH_DIR / "doom3_splash.bmp",
     ):
         require_non_empty_package_file(app_root / relative_path, f"macOS embedded runtime file {relative_path}")
-    require_packaged_executable(embedded_game_module, "macOS embedded unified game module")
+    require_packaged_executable(embedded_game_module, "macOS embedded game module")
     require_packaged_executable(embedded_renderer_module, "macOS embedded Vulkan renderer module")
     require_packaged_executable(embedded_moltenvk, "macOS embedded MoltenVK runtime")
     require_packaged_executable(embedded_openal_soft, "macOS embedded OpenAL Soft runtime")
     for name in game_layers:
-        for kind in ("sp", "mp"):
-            require_packaged_executable(
-                app_root / MACOS_APP_FRAMEWORKS_DIR / name / f"game-{kind}_{arch}.dylib",
-                f"macOS embedded {name} {kind.upper()} game module",
-            )
+        require_packaged_executable(
+            app_root / MACOS_APP_FRAMEWORKS_DIR / name / f"{GAME_MODULE_STEM}_{arch}.dylib",
+            f"macOS embedded {name} game module",
+        )
         validate_packaged_layer_mod_manifest(app_root / MACOS_APP_RESOURCES_DIR / name, version)
     if not app_pkginfo.is_file() or app_pkginfo.read_bytes() != MACOS_PKGINFO_BYTES:
         raise RuntimeError(f"macOS app bundle is missing a valid PkgInfo file: {app_pkginfo}")
@@ -3829,13 +3956,13 @@ def create_macos_app_bundle(
         raise RuntimeError(
             f"macOS staged game directory is missing before self-contained app creation: {staged_game_dir}"
         )
-    staged_game_module = staged_game_dir / f"game_{arch}.dylib"
+    staged_game_module = staged_game_dir / f"{GAME_MODULE_STEM}_{arch}.dylib"
     for path, label in (
         (staged_game_dir / "mod.json", "macOS staged game metadata"),
         *((staged_game_dir / pak_name, f"macOS staged {pak_name}") for pak_name in OPEND3_PACK_NAMES),
     ):
         require_non_empty_package_file(path, label)
-    require_packaged_executable(staged_game_module, "macOS staged unified game module")
+    require_packaged_executable(staged_game_module, "macOS staged game module")
 
     embedded_game_dir = app_root / MACOS_APP_GAME_DATA_DIR
     shutil.move(str(staged_game_dir), str(embedded_game_dir))
@@ -3844,7 +3971,7 @@ def create_macos_app_bundle(
         str(app_frameworks / staged_game_module.name),
     )
 
-    # A game-library layer (q4xbase) embeds the same way. Its modules join the signed
+    # A game-library layer (q4xbase) embeds the same way. Its module joins the signed
     # code as Contents/Frameworks/<layer>/, where the engine looks for <moduleRoot>/<fs_game>/,
     # and its mod.json joins the game data as Contents/Resources/<layer>/. Only code may sit
     # under Frameworks; codesign treats anything there as nested code.
@@ -3853,13 +3980,12 @@ def create_macos_app_bundle(
         layer_resources = app_resources / staged_layer_dir.name
         layer_frameworks.mkdir(parents=True, exist_ok=True)
         layer_resources.mkdir(parents=True, exist_ok=True)
-        for kind in ("sp", "mp"):
-            staged_layer_module = staged_layer_dir / f"game-{kind}_{arch}.dylib"
-            require_packaged_executable(
-                staged_layer_module, f"macOS staged {staged_layer_dir.name} {kind.upper()} game module"
-            )
-            copy_regular_file(staged_layer_module, layer_frameworks / staged_layer_module.name)
-            ensure_posix_executable(layer_frameworks / staged_layer_module.name)
+        staged_layer_module = staged_layer_dir / f"{GAME_MODULE_STEM}_{arch}.dylib"
+        require_packaged_executable(
+            staged_layer_module, f"macOS staged {staged_layer_dir.name} game module"
+        )
+        copy_regular_file(staged_layer_module, layer_frameworks / staged_layer_module.name)
+        ensure_posix_executable(layer_frameworks / staged_layer_module.name)
         copy_regular_file(staged_layer_dir / "mod.json", layer_resources / "mod.json")
         validate_packaged_layer_mod_manifest(layer_resources, version)
 
@@ -3991,6 +4117,13 @@ def main(argv: list[str]) -> int:
     archive_suffix = ARCHIVE_SUFFIX[archive_format]
     if archive_format == "dmg" and args.platform != "macos":
         print("error: archive format 'dmg' is only supported for macOS packages", file=sys.stderr)
+        return 1
+    extra_archive_formats = list(dict.fromkeys(args.extra_archive_format))
+    if extra_archive_formats and (archive_format not in ("tar.gz", "tar.xz") or archive_format in extra_archive_formats):
+        print(
+            f"error: --extra-archive-format needs a tar package in another format (package format: {archive_format})",
+            file=sys.stderr,
+        )
         return 1
 
     raw_source_root = Path(args.source_root)
@@ -4240,12 +4373,16 @@ def main(argv: list[str]) -> int:
             return 1
 
     update_archive_path: Path | None = None
+    extra_archive_paths = {
+        extra_format: output_dir / f"{package_stem}{ARCHIVE_SUFFIX[extra_format]}" for extra_format in extra_archive_formats
+    }
     try:
         create_release_archive(
             package_root,
             archive_path,
             archive_format,
             archive_executable_paths,
+            extra_archives=extra_archive_paths,
         )
         if args.platform in ("windows", "linux") and archive_format in ("zip", "tar.gz", "tar.xz"):
             update_archive_path = output_dir / f"{package_stem}{UPDATE_ARCHIVE_SUFFIX}{archive_suffix}"
@@ -4293,6 +4430,8 @@ def main(argv: list[str]) -> int:
     print(f"Packaged openD3 release {version} for {args.platform}")
     print(f"Package directory: {package_root}")
     print(f"Release archive: {archive_path}")
+    for extra_path in extra_archive_paths.values():
+        print(f"Release archive: {extra_path}")
     if update_archive_path is not None:
         print(f"Update archive (no {', '.join(OPEND3_BULK_PACK_NAMES)}): {update_archive_path}")
     if windows_symbol_archive_path is not None:

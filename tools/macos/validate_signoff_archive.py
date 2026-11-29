@@ -86,8 +86,7 @@ REQUIRED_REPORT_TOKENS = (
     "openD3-client_",
     "openD3-ded_",
     "Dedicated server:",
-    "game-sp_",
-    "game-mp_",
+    "baseod3/game_",
 )
 
 

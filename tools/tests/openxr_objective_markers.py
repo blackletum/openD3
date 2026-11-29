@@ -175,7 +175,7 @@ def main() -> int:
                    'working_tree': subprocess.check_output(['git', 'status', '--short'], cwd=ROOT, text=True),
                    'runtime': {str(path.relative_to(args.runtime)): capture.digest(path)
                                for path in [args.runtime / ('openD3-client_x64.exe' if os.name == 'nt' else 'openD3-client_x64'),
-                                            *sorted((args.runtime / 'baseod3').glob('game-mp_*'))] if path.is_file()},
+                                            *sorted((args.runtime / 'baseod3').glob('game_*'))] if path.is_file()},
                    'results': results}
         (args.output / 'report.json').write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
         print(mode, 'PASS' if result['passed'] else 'FAIL', len(frames), 'stereo HUD frames;',

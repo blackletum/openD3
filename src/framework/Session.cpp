@@ -40,6 +40,7 @@ If you have questions concerning this license or the applicable additional terms
 #if defined( OPEND3 )
 #include "SessionPresetCheck.h"
 #endif
+#include "SessionVR.h"
 #include "../sys/NetworkEndpoint.h"
 #if defined( __has_include )
 #if __has_include( "opend3_savegame_compat_generated.h" )
@@ -57,12 +58,14 @@ If you have questions concerning this license or the applicable additional terms
 #include "../ui/SettingsService.h"
 #include "../ui/UserInterfaceManaged.h"
 #include "../ui/UserInterfaceRetained.h"
+#include "../sound/SoundCapture.h"
 #include <functional>
 #include <memory>
 #include <chrono>
 #include "DurableFile.h"
 #include "LoadingPresentation.h"
 #include "SaveGameTransaction.h"
+#include "VideoCapture.h"
 #include <filesystem>
 #if defined( USE_SDL3 )
 #include <SDL3/SDL_filesystem.h>
@@ -1132,7 +1135,7 @@ static bool Session_ValidateSaveGamePayload( idFile *file, const idStr &savePath
 		}
 		const bool legacyCompatible = false;
 #else
-		const bool legacyCompatible = allowLegacyPayload && marker == BUILD_NUMBER &&
+		const bool legacyCompatible = allowLegacyPayload && BUILD_NUMBER > 0 && marker == BUILD_NUMBER &&
 			idStr::Icmp( Session_GetSaveGameWireABI(), SESSION_LEGACY_SAVEGAME_WIRE_ABI ) == 0;
 #endif
 		if ( !legacyCompatible ) {
@@ -1188,7 +1191,19 @@ static bool Session_ValidateSaveGamePayload( idFile *file, const idStr &savePath
 
 	if ( valid ) {
 		const openD3SaveGameRelease_t *release = openD3_FindSaveGameRelease( payloadBuild, payloadSourceStamp.c_str(), payloadSourceFileCount );
-		const int layoutBuild = openD3_SaveGameLayoutBuild( payloadVersion, payloadBuild, payloadSourceStamp.c_str(), payloadSourceFileCount );
+		int layoutBuild = openD3_SaveGameLayoutBuild( payloadVersion, payloadBuild, payloadSourceStamp.c_str(), payloadSourceFileCount );
+		// A source tree without git history (GitHub's "Download ZIP") builds
+		// as build 0, older than every save layout, so the floor below refused
+		// every save such a build wrote, its own included. A payload with this
+		// executable's own build and exact source stamp was written by this
+		// executable: read it as the current layout.
+		const bool unnumberedOwnPayload = BUILD_NUMBER <= 0 && payloadBuild == BUILD_NUMBER &&
+			OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT >= 0 &&
+			payloadSourceFileCount == OPEND3_SAVEGAME_COMPAT_SOURCE_FILE_COUNT &&
+			payloadSourceStamp.Icmp( OPEND3_SAVEGAME_COMPAT_SOURCE_HASH ) == 0;
+		if ( unnumberedOwnPayload ) {
+			layoutBuild = OPEND3_SAVEGAME_CURRENT_LAYOUT;
+		}
 		const int minimumBuild = payloadVersion == OPEND3_SAVEGAME_V2_VERSION ?
 			OPEND3_SAVEGAME_V2_FIRST_RELEASE_BUILD : SESSION_OPEND3_SAVEGAME_MINIMUM_SUPPORTED_BUILD;
 		// Version 5 loads on every build in the portable family; earlier
@@ -1205,6 +1220,10 @@ static bool Session_ValidateSaveGamePayload( idFile *file, const idStr &savePath
 			if ( payloadOut != NULL ) {
 				payloadOut->otherPlatform = true;
 			}
+			valid = false;
+		} else if ( layoutBuild < minimumBuild && payloadBuild <= 0 ) {
+			common->Warning( "Savegame '%s' was written by another openD3 built without git history (build 0), whose save layout is unknown",
+				savePath.c_str() );
 			valid = false;
 		} else if ( layoutBuild < minimumBuild ) {
 			common->Warning( "Savegame '%s' was written by an older openD3 (build %d, below build %d, the oldest this build can restore)",
@@ -4630,6 +4649,11 @@ void idSessionLocal::Clear() {
 	retainedGameParent = NULL;
 	retainedGameParentHandle = NULL;
 	guiRetainedControls = NULL;
+	guiOnScreenKeyboard = NULL;
+	oskOwner = NULL;
+	oskLayer = 0;
+	oskShift = false;
+	oskEnding = false;
 	retainedControlsParent = NULL;
 	retainedControlsParentHandle = NULL;
 	retainedControlsCapture = -1;
@@ -4853,6 +4877,7 @@ void idSessionLocal::Shutdown() {
 	if ( aviCaptureMode ) {
 		EndAVICapture();
 	}
+	VideoCapture_Shutdown();
 
 	Stop();
 	if ( IsRenderDemoRecording() ) {
@@ -5452,6 +5477,8 @@ static void Session_openD3GuiFocus_f( const idCmdArgs &args ) {
 	common->Printf( "GUI_FOCUS %s\n", report.c_str() );
 }
 
+void Session_OnScreenKeyboard_f( const idCmdArgs &args );	// Session_menu.cpp
+
 static void Session_RetainedGui_f( const idCmdArgs &args ) {
 #ifndef ID_DEDICATED
 	// While a retained home screen covers the legacy menu, or the multiplayer
@@ -5699,6 +5726,11 @@ Session_TimeDemo_f
 */
 static void Session_TimeDemo_f( const idCmdArgs &args ) {
 	if ( args.Argc() >= 2 ) {
+		// openD3 MP-22: a multi-view demo, or a recording of one player's view, times as well
+		if ( idStr( args.Argv( 1 ) ).CheckExtension( ".mvd" ) ) {
+			idAsyncNetwork::multiViewDemo.StartTimeDemo( args.Argv( 1 ), false );
+			return;
+		}
 		sessLocal.TimeRenderDemo( va( "demos/%s", args.Argv(1) ), ( args.Argc() > 2 ) );
 	}
 }
@@ -5709,6 +5741,10 @@ Session_TimeDemoQuit_f
 ================
 */
 static void Session_TimeDemoQuit_f( const idCmdArgs &args ) {
+	if ( args.Argc() >= 2 && idStr( args.Argv( 1 ) ).CheckExtension( ".mvd" ) ) {
+		idAsyncNetwork::multiViewDemo.StartTimeDemo( args.Argv( 1 ), true );
+		return;
+	}
 	sessLocal.TimeRenderDemo( va( "demos/%s", args.Argv(1) ) );
 	if ( sessLocal.timeDemo == TD_YES ) {
 		// this allows hardware vendors to automate some testing
@@ -6278,10 +6314,15 @@ idSessionLocal::BeginAVICapture
 void idSessionLocal::BeginAVICapture( const char *demoName ) {
 	idStr name = demoName;
 	name.ExtractFileBase( aviDemoShortName );
+	// a video at the game's rate over com_aviDemoTics, through the ordinary
+	// video capture (com_video*): the session steps exactly that many tics,
+	// and a render demo exactly that interval, per recorded frame
+	if ( !VideoCapture_Start( aviDemoShortName.c_str(), com_aviDemoTics.GetInteger() ) ) {
+		return;
+	}
 	aviCaptureMode = true;
 	aviDemoFrameCount = 0;
 	aviTicStart = 0;
-	sw->AVIOpen( va( "demos/%s/", aviDemoShortName.c_str() ), aviDemoShortName.c_str() );
 }
 
 /*
@@ -6294,19 +6335,7 @@ void idSessionLocal::EndAVICapture() {
 		return;
 	}
 
-	sw->AVIClose();
-
-	// write a .roqParam file so the demo can be converted to a roq file
-	idFile *f = fileSystem->OpenFileWrite( va( "demos/%s/%s.roqParam", 
-		aviDemoShortName.c_str(), aviDemoShortName.c_str() ) );
-	f->Printf( "INPUT_DIR demos/%s\n", aviDemoShortName.c_str() );
-	f->Printf( "FILENAME demos/%s/%s.RoQ\n", aviDemoShortName.c_str(), aviDemoShortName.c_str() );
-	f->Printf( "\nINPUT\n" );
-	f->Printf( "%s_*.tga [00000-%05i]\n", aviDemoShortName.c_str(), (int)( aviDemoFrameCount-1 ) );
-	f->Printf( "END_INPUT\n" );
-	delete f;
-
-	common->Printf( "captured %i frames for %s.\n", ( int )aviDemoFrameCount, aviDemoShortName.c_str() );
+	VideoCapture_Stop();
 
 	aviCaptureMode = false;
 }
@@ -6355,6 +6384,10 @@ Start AVI recording the current game session
 void idSessionLocal::AVIGame( const char *demoName ) {
 	if ( aviCaptureMode ) {
 		EndAVICapture();
+		return;
+	}
+	if ( VideoCapture_Active() ) {
+		common->Printf( "Already recording video (stopVideo ends it).\n" );
 		return;
 	}
 
@@ -8388,8 +8421,8 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 	// cause prints to force screen updates as a pacifier,
 	// and draw the loading gui instead of game draws
 	opend3::NativeInputBeforeSessionChange();
-	startupLoadingHandoff = false;
 	insideExecuteMapChange = true;
+	startupLoadingHandoff = false;
 	LoadingPresentation_Begin( "map" );
 
 	// if this works out we will probably want all the sizes in a def file although this solution will 
@@ -10243,8 +10276,12 @@ bool idSessionLocal::ProcessEvent( const sysEvent_t *event ) {
 	// hitting escape anywhere brings up the menu
 	// openD3: except with the console down, where Escape first puts away the
 	// console (idConsoleLocal::KeyDownEvent); a second press brings up the menu
+	// The controller's Menu button does the same whatever it is bound to, so a
+	// pad can always reach the menu. The View button does not (PAD-06): in play
+	// it follows its binding, the scoreboard or the objectives while held, as
+	// the shipped layout and section 13.5 have it; inside a menu it goes back.
 	if ( !guiActive && !guiTest && !RetainedUI_IsOpen() && event->evType == SE_KEY && event->evValue2 == 1 &&
-		( ( event->evValue == K_ESCAPE && !console->Active() ) || event->evValue == K_JOY7 || event->evValue == K_JOY8 ) ) {
+		( ( event->evValue == K_ESCAPE && !console->Active() ) || event->evValue == K_JOY7 ) ) {
 		console->Close();
 		if (!NativeInput_SessionCurrent()) return true;
 		if ( IsDemoPlaybackActive() ) {
@@ -10900,7 +10937,10 @@ void idSessionLocal::Draw() {
 			// multiplayer menu it stands over the game, drawn below.
 			DrawRetainedPageHome( presentationTime );
 #endif
-		} else if ( guiActive == guiSystem || guiActive->State().GetBool( "gameDraw" ) ) {
+		} else if ( guiActive == guiSystem || guiActive->State().GetBool( "gameDraw" ) ||
+				// In a headset every menu during play keeps the world around it:
+				// the menu is a panel in the off hand, not a screen in a void (VR-09).
+				( guiActive != guiTakeNotes && mapSpawned && vrSystem != NULL && vrSystem->IsActive() ) ) {
 			if ( mapSpawned && !com_skipGameDraw.GetBool() && GetLocalClientNum() >= 0 ) {
 				bool gameDraw = game->Draw( GetLocalClientNum() );
 				if ( !gameDraw ) {
@@ -11095,6 +11135,9 @@ void idSessionLocal::Draw() {
 		guiLoadingHold->Redraw( presentationTime );
 	}
 
+	// the on-screen keyboard stands over whichever screen holds the field it types into
+	DrawOnScreenKeyboard( presentationTime );
+
 	// draw the wipe material on top of this if it hasn't completed yet
 	RetainedUI_Draw();
 	DrawWipeModel();
@@ -11143,6 +11186,11 @@ void idSessionLocal::UpdateScreen( bool outOfSequence ) {
 
 	renderSystem->SetLoadingScreenSwapIntervalBypass( insideExecuteMapChange );
 
+	// a video recording reads back the frames of the ordinary frame loop
+	if ( !outOfSequence ) {
+		VideoCapture_BeforePresent();
+	}
+
 	UI_SettingsRenderFrame settingsFrame;
 	const double presentStart = LoadingPresentation_Now();
 	// a running VR session paces this update on the headset and hands the
@@ -11166,6 +11214,11 @@ void idSessionLocal::UpdateScreen( bool outOfSequence ) {
 	vrSystem->EndFrame();
 
 	insideUpdateScreen = false;
+
+	// the frames video capture asked for, once the GPU has read them back
+	if ( !outOfSequence ) {
+		VideoCapture_AfterPresent();
+	}
 }
 
 /*
@@ -11236,31 +11289,9 @@ void idSessionLocal::Frame() {
 		Sys_GrabMouseCursor( true );
 	}
 
-	// save the screenshot and audio from the last draw if needed
-	if ( aviCaptureMode ) {
-		idStr	name;
-
-		name = va("demos/%s/%s_%05i.tga", aviDemoShortName.c_str(), aviDemoShortName.c_str(), aviTicStart );
-
-		const float demoFrameRate = static_cast<float>( common->GetUserCmdHz() ) / static_cast<float>( com_aviDemoTics.GetInteger() );
-		float ratio = 30.0f / demoFrameRate;
-		aviDemoFrameCount += ratio;
-		if ( aviTicStart + 1 != ( int )aviDemoFrameCount ) {
-			// skipped frames so write them out
-			int c = aviDemoFrameCount - aviTicStart;
-			while ( c-- ) {
-				//renderSystem->TakeScreenshot( com_aviDemoWidth.GetInteger(), com_aviDemoHeight.GetInteger(), name, com_aviDemoSamples.GetInteger(), NULL );
-				name = va("demos/%s/%s_%05i.tga", aviDemoShortName.c_str(), aviDemoShortName.c_str(), ++aviTicStart );
-			}
-		}
-		aviTicStart = aviDemoFrameCount;
-
-		// remove any printed lines at the top before taking the screenshot
-		console->ClearNotifyLines();
-
-		// this will call Draw, possibly multiple times if com_aviDemoSamples is > 1
-	//	renderSystem->TakeScreenshot( com_aviDemoWidth.GetInteger(), com_aviDemoHeight.GetInteger(), name, com_aviDemoSamples.GetInteger(), NULL );
-	}
+	// Video capture records the frame UpdateScreen presents (VideoCapture.cpp);
+	// a fixed-rate recording runs this many tics a frame, aviDemo/aviGame its own
+	const int captureTics = aviCaptureMode ? com_aviDemoTics.GetInteger() : VideoCapture_FixedTicsPerFrame();
 
 	// at startup, we may be backwards
 	if ( latchedTicNumber > com_ticNumber ) {
@@ -11282,16 +11313,16 @@ void idSessionLocal::Frame() {
 	// fixedTic lets us run a forced number of usercmd each frame without timing
 	if ( com_fixedTic.GetInteger() ) {
 		minTic = previousLatchedTicNumber;
-	} else if ( aviCaptureMode ) {
+	} else if ( captureTics > 0 ) {
 		// Fixed-rate capture should only advance once the next capture-sized block of
 		// async tics is ready; otherwise repeated-state presentation frames can
 		// incorrectly rerun capture work faster than the requested cadence.
-		minTic = lastGameTic + com_aviDemoTics.GetInteger();
+		minTic = lastGameTic + captureTics;
 	}
 
 	int requestedWaitMsec = 0;
 	int actualWaitMsec = 0;
-	const bool shouldWaitForGameTic = aviCaptureMode;
+	const bool shouldWaitForGameTic = captureTics > 0;
 	const int latchedTicBeforeWait = previousLatchedTicNumber;
 
 	if ( shouldWaitForGameTic && minTic > latchedTicBeforeWait ) {
@@ -11396,8 +11427,8 @@ void idSessionLocal::Frame() {
 		// this may cause commands run in a previous frame to
 		// be run again if we are going at above the real time rate
 		lastGameTic = latchedTicNumber - com_fixedTic.GetInteger();
-	} else if (	aviCaptureMode ) {
-		lastGameTic = latchedTicNumber - com_aviDemoTics.GetInteger();
+	} else if ( captureTics > 0 ) {
+		lastGameTic = latchedTicNumber - captureTics;
 	}
 
 	// force only one game frame update this frame.  the game code requests this after skipping cinematics
@@ -11599,24 +11630,38 @@ Declare them here instead, with the same defaults game_mp uses so its later
 static registration matches. That registration keeps the current value and only
 adopts the reset value and range, so whatever the player picked in the menu is
 what the match starts with.
+
+Common::Init declares them before it executes the configs, so a saved value
+lands on this declaration; a config's seta that came first would have made a
+bare console cvar the retained menu cannot read. Session::Init still calls it
+for any path that skipped that step.
 ===============
 */
-static void Session_DeclareMultiplayerMenuGameCVars( void ) {
+void Session_DeclareMultiplayerMenuGameCVars( void ) {
 	struct menuGameCVar_t {
 		const char *name;
 		const char *value;
+		int flags;
 	};
 	static const menuGameCVar_t menuGameCVars[] = {
-		{ "bot_minPlayers",	"0" },
-		{ "bot_skill",		"3" }
+		{ "bot_minPlayers",	"0",	CVAR_INTEGER },
+		{ "bot_skill",		"3",	CVAR_INTEGER }
 	};
 
 	for ( int i = 0; i < (int)( sizeof( menuGameCVars ) / sizeof( menuGameCVars[0] ) ); i++ ) {
-		if ( cvarSystem->Find( menuGameCVars[i].name ) != NULL ) {
+		const int flags = CVAR_GAME | CVAR_ARCHIVE | menuGameCVars[i].flags;
+		const idCVar *existing = cvarSystem->Find( menuGameCVars[i].name );
+		if ( existing == NULL ) {
+			cvarSystem->SetCVarString( menuGameCVars[i].name, menuGameCVars[i].value, flags );
 			continue;
 		}
-		cvarSystem->SetCVarString( menuGameCVars[i].name, menuGameCVars[i].value,
-			CVAR_GAME | CVAR_INTEGER | CVAR_ARCHIVE );
+		// A launch option's +set made a console cvar first. Give it this
+		// declaration's kind and archive flag and keep its value; without the
+		// kind the retained menu cannot read it.
+		if ( ( existing->GetFlags() & flags ) != flags ) {
+			const idStr value = existing->GetString();
+			cvarSystem->SetCVarString( menuGameCVars[i].name, value.c_str(), flags );
+		}
 	}
 }
 #endif
@@ -11634,6 +11679,8 @@ void idSessionLocal::Init() {
 	common->Printf( "-------- Initializing Session --------\n" );
 
 	cmdSystem->AddCommand( "writePrecache", Sess_WritePrecache_f, CMD_FL_SYSTEM|CMD_FL_CHEAT, "writes precache commands" );
+
+	VideoCapture_Init();
 
 #ifndef	ID_DEDICATED
 	cmdSystem->AddCommand( "opend3_startSingleplayer", Session_openD3StartSingleplayer_f, CMD_FL_SYSTEM, "internal helper to start singleplayer after game-module switches" );
@@ -11676,6 +11723,9 @@ void idSessionLocal::Init() {
 #endif
 
 	cmdSystem->AddCommand( "disconnect", Session_Disconnect_f, CMD_FL_SYSTEM, "disconnects from a game" );
+	cmdSystem->AddCommand( "vr_offer", Session_VROffer_f, CMD_FL_SYSTEM,
+		"the one-time question at the title when a VR runtime is installed: status, yes, no, open, or reset to ask again" );
+	cmdSystem->AddCommand( "vr_setup", Session_VRSetup_f, CMD_FL_SYSTEM, "opens VR SETUP (play space, height, turning, weapon hand) over the retained title or pause" );
 
 #ifdef ID_DEMO_BUILD
 	cmdSystem->AddCommand( "endOfDemo", Session_EndOfDemo_f, CMD_FL_SYSTEM, "ends the demo version of the game" );
@@ -11685,6 +11735,7 @@ void idSessionLocal::Init() {
 	cmdSystem->AddCommand( "testGUI", Session_TestGUI_f, CMD_FL_SYSTEM, "tests a gui" );
 #ifndef ID_DEDICATED
 	cmdSystem->AddCommand( "opend3_retainedGui", Session_RetainedGui_f, CMD_FL_SYSTEM, "inspect a normal retained GUI or submit semantic diagnostics without device input" );
+	cmdSystem->AddCommand( "opend3_onScreenKeyboard", Session_OnScreenKeyboard_f, CMD_FL_SYSTEM, "report the on-screen keyboard or press its keys without device input" );
 	cmdSystem->AddCommand( "opend3_summaryChat", Session_SummaryChat_f, CMD_FL_SYSTEM, "type, move the caret in, stop or send the match summary card's chat entry without device input" );
 	cmdSystem->AddCommand( "opend3_system", Session_SystemSettings_f, CMD_FL_SYSTEM, "open, return or inspect the opt-in normal SYSTEM child without device input" );
 	cmdSystem->AddCommand( "ui_retainedStatus", Session_RetainedStatus_f, CMD_FL_SYSTEM, "report the ui_retained gate and the live retained screens" );
@@ -11893,7 +11944,8 @@ void idSessionLocal::UpdateSoundWorldFocus() {
 
 	idSoundWorld *targetSoundWorld = requestedSoundWorld;
 
-	if ( targetSoundWorld != NULL && Session_ShouldSilenceAudioWhenUnfocused() ) {
+	// openD3 MP-22: a demo export records its sound track whatever has focus
+	if ( targetSoundWorld != NULL && !VideoCapture_Active() && !Sound_CaptureActive() && Session_ShouldSilenceAudioWhenUnfocused() ) {
 		targetSoundWorld = NULL;
 	}
 

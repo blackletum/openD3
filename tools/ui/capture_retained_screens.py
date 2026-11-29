@@ -54,6 +54,10 @@ def prompt_style(style: int) -> list[str]:
     return [f'set in_promptStyle {style}', f'testPromptDevice {"controller" if style else "desktop"}']
 
 
+# The video capture CVars the GAME OPTIONS page's VIDEO CAPTURE rows set, read back.
+VIDEO_SETTINGS = ['com_videoFormat', 'com_videoQuality', 'com_videoFPS', 'com_videoHeight', 'com_videoAudio', 'com_videoTiming']
+
+
 def menu_step(direction: str) -> list[str]:
     """Steps that press one semantic menu direction (no device input) and
     report where the focus went."""
@@ -1164,10 +1168,45 @@ SCENARIOS = {
         'opend3_retainedGui focus audio_device', 'opend3_retainedGui menu accept 1', 'opend3_retainedGui menu accept 0',
         'waitMsec 600', 'opend3_retainedGui report', 'screenshot "screenshots/audio-devices.tga"',
         'opend3_retainedGui menu back 1', 'opend3_retainedGui menu back 0', 'waitMsec 400',
-        'opend3_retainedGui focus audio_subtitle_size', 'waitMsec 400', 'opend3_retainedGui report',
-        'screenshot "screenshots/audio-subtitles.tga"',
+        'opend3_retainedGui focus audio_retail', 'waitMsec 400', 'opend3_retainedGui report',
+        'screenshot "screenshots/audio-effects.tga"',
         'opend3_retainedGui event onBack', 'waitMsec 1500', 'ui_retainedStatus', 'opend3_guiGet p_settings_audio::visible',
         'screenshot "screenshots/audio-back.tga"',
+    ]),
+    # Settings rows that are on or off are check boxes, and the dialogue
+    # subtitles stand on GAME OPTIONS' ACCESSIBILITY tab: Dialogue Subtitles
+    # toggles there; a press on the page's background, the pointer placed
+    # without a device, lets go of the focus (report's focus=), and Down
+    # resumes on the row it left; Invert Mouse on CONTROLS' MOUSE tab is a
+    # check box over m_pitch's sign; AUDIO has no subtitle rows left.
+    'settings-checkboxes': (None, [
+        'waitMsec 4000', 'opend3_guiAction main_b_settings', 'waitMsec 1500', 'opend3_guiAction set_b_gameoptions',
+        'waitMsec 1500', 'opend3_retainedGui event tab_accessibility', 'waitMsec 600',
+        'opend3_retainedGui focus game_subtitles', 'waitMsec 400', 'opend3_retainedGui report',
+        'screenshot "screenshots/checkboxes-accessibility.tga"',
+        'ui_subtitles', *menu_step('accept'), 'ui_subtitles', *menu_step('accept'), 'ui_subtitles',
+        'opend3_retainedGui pointer 160 330', 'waitMsec 300', 'opend3_retainedGui report', 'opend3_retainedGui click',
+        'waitMsec 400', 'opend3_retainedGui report', 'screenshot "screenshots/checkboxes-deselected.tga"',
+        *menu_step('down'), 'opend3_retainedGui report',
+        'opend3_retainedGui event onBack', 'waitMsec 1500', 'opend3_guiAction set_b_controls', 'waitMsec 1500',
+        'opend3_retainedGui event tab_mouse', 'waitMsec 600', 'opend3_retainedGui focus controls_invertmouse', 'waitMsec 400',
+        'screenshot "screenshots/checkboxes-mouse.tga"',
+        'm_pitch', *menu_step('accept'), 'm_pitch', 'screenshot "screenshots/checkboxes-mouse-inverted.tga"',
+        *menu_step('accept'), 'm_pitch',
+        'opend3_retainedGui event onBack', 'waitMsec 1500', 'opend3_guiAction set_b_audio', 'waitMsec 1500',
+        'opend3_retainedGui report', 'screenshot "screenshots/checkboxes-audio.tga"',
+    ]),
+    # SYSTEM's V-Sync and Expand Across Displays are check boxes: Accept on
+    # V-Sync drafts the other setting (opend3_system report's draft).
+    'settings-checkboxes-system': (None, [
+        'waitMsec 14000', 'opend3_retainedGui focus nav_settings', *menu_step('accept'), 'waitMsec 1200',
+        'opend3_retainedGui focus display', 'opend3_retainedGui menu accept 1', 'opend3_retainedGui menu accept 0',
+        'waitMsec 1500', 'opend3_retainedGui event tab_screen', 'waitMsec 600',
+        'opend3_retainedGui focus settings_vsync', 'waitMsec 400', 'opend3_retainedGui widget settings_vsync',
+        'opend3_guiGet draftVSync', 'screenshot "screenshots/checkboxes-system.tga"',
+        *menu_step('accept'), 'waitMsec 400', 'opend3_retainedGui widget settings_vsync', 'opend3_guiGet draftVSync',
+        'screenshot "screenshots/checkboxes-system-vsync.tga"',
+        'opend3_retainedGui pointer 600 120', 'waitMsec 300', 'opend3_retainedGui click', 'waitMsec 400', 'opend3_retainedGui report',
     ]),
     # The retained GAME OPTIONS page (UI-01): the GAME OPTIONS button opens it
     # on GENERAL's first row; the HUD tab's custom crosshair turns on and steps
@@ -1208,6 +1247,71 @@ SCENARIOS = {
         'screenshot "screenshots/game-mp-game.tga"', 'opend3_retainedGui event onBack', 'waitMsec 1500', 'opend3_retainedGui report',
         'opend3_guiGet desktop::active', 'opend3_guiGet desktop::curr', 'screenshot "screenshots/game-mp-game-back.tga"',
     ]),
+    # The video capture rows (recordVideo): GENERAL's VIDEO CAPTURE section
+    # steps each of its CVars from the page, a GIF leaves Record Sound nothing
+    # to do, and CONTROLS > OTHER ends with Record Video (toggleVideo).
+    'game-video': (None, [
+        'waitMsec 9000', *VIDEO_SETTINGS, 'opend3_guiAction main_b_settings', 'waitMsec 1500', 'opend3_guiAction set_b_gameoptions',
+        'waitMsec 1500', 'opend3_retainedGui focus game_videoformat', 'waitMsec 400', 'opend3_retainedGui report',
+        'screenshot "screenshots/game-video.tga"',
+        *menu_step('accept'), *menu_step('down'), *menu_step('accept'),
+        'opend3_retainedGui focus game_videoquality', *menu_step('right'),
+        'opend3_retainedGui focus game_videofps', *menu_step('accept'), *menu_step('up'), *menu_step('accept'),
+        'opend3_retainedGui focus game_videoheight', *menu_step('accept'), *menu_step('down'), *menu_step('accept'),
+        'opend3_retainedGui focus game_videoaudio', *menu_step('accept'),
+        'opend3_retainedGui focus game_videotiming', *menu_step('accept'), *menu_step('down'), *menu_step('accept'),
+        'waitMsec 400', *VIDEO_SETTINGS, 'screenshot "screenshots/game-video-set.tga"',
+        'set com_videoFormat gif', 'waitMsec 400', 'opend3_retainedGui focus game_videoaudio', 'opend3_retainedGui report',
+        'screenshot "screenshots/game-video-gif.tga"',
+        'opend3_retainedGui event onBack', 'waitMsec 1500', 'bind F10 toggleVideo', 'opend3_guiAction set_b_controls', 'waitMsec 1500',
+        'opend3_retainedGui event tab_other', 'waitMsec 500', 'opend3_retainedGui focus controls_bind_51',
+        'waitMsec 400', 'opend3_retainedGui report', 'screenshot "screenshots/controls-record-video.tga"',
+    ]),
+    # In a level: the in-game menu's GAME OPTIONS route opens the page, its
+    # rows choose an AVI (which needs no FFmpeg) at 30 frames a second, and
+    # the Record Video command (toggleVideo) records with them.
+    'game-video-map': ('game/airdefense1', [
+        'opend3_assertMenuActivation 10000', 'waitMsec 1500', 'GuiEvent fromMp_toGameoptions', 'waitMsec 2000',
+        'opend3_retainedGui report', 'opend3_retainedGui focus game_videoformat', *menu_step('accept'),
+        *[step for _ in range(4) for step in menu_step('down')], *menu_step('accept'),
+        'opend3_retainedGui focus game_videofps', *menu_step('accept'), *menu_step('up'), *menu_step('accept'),
+        'waitMsec 400', *VIDEO_SETTINGS, 'screenshot "screenshots/game-video-map.tga"',
+        'opend3_retainedGui event onBack', 'waitMsec 1500', 'toggleVideo videomenu', 'waitMsec 3000', 'toggleVideo', 'waitMsec 3000',
+    ]),
+    # The classic pages (ui_retained 0): Game Options ends with VIDEO CAPTURE,
+    # reached by its section, its rows following their CVars, and Controls >
+    # Other ends with Record Video.
+    'game-video-stock': (None, [
+        'waitMsec 9000', 'opend3_guiAction main_b_settings', 'waitMsec 1500', 'opend3_guiAction set_b_gameoptions', 'waitMsec 1500',
+        'opend3_guiSet gui::game_section_choice 8', 'opend3_guiSet gui::gui_set_game_scroll 92', 'waitMsec 1000',
+        'opend3_guiGet set_game_video::visible', 'opend3_guiGet set_game_videotiming::visible', 'opend3_guiGet set_game_content::rect',
+        'screenshot "screenshots/stock-video.tga"',
+        'set com_videoFormat webm', 'set com_videoQuality 65', 'set com_videoFPS 30', 'set com_videoHeight 1080',
+        'set com_videoAudio 0', 'set com_videoTiming realtime', 'waitMsec 800', 'screenshot "screenshots/stock-video-set.tga"',
+        'bind F10 toggleVideo', 'opend3_guiAction set_b_controls', 'waitMsec 1500', 'opend3_guiAction set_b_controls_4', 'waitMsec 800',
+        'waitMsec 400', 'opend3_guiGet set_ctrls_other_video::visible', 'screenshot "screenshots/stock-record-video.tga"',
+    ]),
+    # Stereoscopic 3D (r_stereo3D): VIRTUAL REALITY's second column ends with
+    # its section; its depth rows are dimmed while it is off, and choosing Side
+    # by Side lays the menu itself out in both halves of the window.
+    'game-stereo': (None, [
+        'waitMsec 9000', 'opend3_guiAction main_b_settings', 'waitMsec 1500', 'opend3_guiAction set_b_gameoptions',
+        'waitMsec 1500', 'opend3_retainedGui event tab_vr', 'waitMsec 500', 'opend3_retainedGui focus game_stereo3d',
+        'waitMsec 400', 'opend3_retainedGui report', 'screenshot "screenshots/game-stereo.tga"',
+        *menu_step('accept'), *menu_step('down'), *menu_step('accept'),
+        'waitMsec 800', 'r_stereo3D', 'opend3_retainedGui focus game_stereoswap', *menu_step('accept'),
+        'waitMsec 800', 'r_stereoSwapEyes', 'screenshot "screenshots/game-stereo-set.tga"',
+    ]),
+    # The classic page: Game Options ends with STEREOSCOPIC 3D, reached by its
+    # section, its rows following their CVars.
+    'game-stereo-stock': (None, [
+        'waitMsec 9000', 'opend3_guiAction main_b_settings', 'waitMsec 1500', 'opend3_guiAction set_b_gameoptions', 'waitMsec 1500',
+        'opend3_guiSet gui::game_section_choice 9', 'opend3_guiSet gui::gui_set_game_scroll 97', 'waitMsec 1000',
+        'opend3_guiGet set_game_stereo::visible', 'opend3_guiGet set_game_stereoswap::visible', 'opend3_guiGet set_game_content::rect',
+        'screenshot "screenshots/stock-stereo.tga"',
+        'set r_stereo3D 4', 'set r_stereoSeparation 3', 'set r_stereoConvergence 160', 'set r_stereoSwapEyes 1', 'waitMsec 800',
+        'screenshot "screenshots/stock-stereo-set.tga"',
+    ]),
     # The settings tree (UI-01): every tab of every settings sub-page, as the
     # settings tree audit of 20 November 2026 laid them out, each reached by
     # its tab event from the SETTINGS page and left with Back.
@@ -1226,15 +1330,18 @@ SCENARIOS = {
         'ui_retainedStatus',
     ]),
     # The DISPLAY rows the audit added (Frame Rate Cap, Anisotropic Filtering,
-    # Shadow Maps, Motion Blur) edit the draft, and APPLY CHANGES sets their
+    # Shadows' shadow-map levels, Motion Blur) edit the draft, and APPLY CHANGES sets their
     # CVars: each is stepped, applied and read back.
     'settings-tree-apply': (None, [
         'waitMsec 15000', 'com_maxfps', 'image_anisotropy', 'r_useShadowMap', 'r_motionBlur',
         'opend3_guiAction main_b_settings', 'waitMsec 2000', 'opend3_guiAction set_b_system', 'waitMsec 2000',
-        *[command for tab, row, step in (('screen', 'settings_framecap', 'right'), ('image', 'settings_anisotropy', 'left'),
-                                         ('effects', 'settings_shadowmaps', 'accept'), ('effects', 'settings_motionblur', 'accept'))
+        *[command for tab, row, steps in (('screen', 'settings_framecap', ('right',)), ('image', 'settings_anisotropy', ('left',)),
+                                          # Shadows' list, opened and moved one level down it.
+                                          ('effects', 'settings_shadows', ('accept', 'down', 'accept')),
+                                          ('effects', 'settings_motionblur', ('accept',)))
           for command in (f'opend3_retainedGui event tab_{tab}', 'waitMsec 500', f'opend3_retainedGui focus {row}',
-                          *menu_step(step), 'waitMsec 400', 'opend3_retainedGui event apply', 'waitMsec 2500')],
+                          *[part for step in steps for part in menu_step(step)], 'waitMsec 400', 'opend3_retainedGui event apply',
+                          'waitMsec 2500')],
         'screenshot "screenshots/tree-apply.tga"', 'com_maxfps', 'image_anisotropy', 'r_useShadowMap', 'r_motionBlur',
     ]),
     # The retained CONTROLS page (UI-01): the CONTROLS button opens the page on Move
@@ -1316,6 +1423,27 @@ SCENARIOS = {
     # Opted into, DISPLAY on the SETTINGS page goes one level deeper to the
     # SYSTEM page, captured mid-change and presented; its Back climbs out onto
     # DISPLAY mid-change and at rest.
+    # Menu tooltips (retained_tooltips, WID-012) on GAME OPTIONS: focus a
+    # program set shows none; a keyed step shows the focused row's after
+    # 500 ms, under it; a key hides it; the pointer's row shows its own after
+    # 300 ms beside the pointer; a click hides it; on ACCESSIBILITY the second
+    # column's; and with ui_tooltips 0 none. Each `inspect tooltip` reports the
+    # card's display and bounds.
+    'settings-tooltips': (None, [
+        'waitMsec 9500', 'opend3_retainedGui focus nav_settings', *menu_step('accept'), 'waitMsec 1200',
+        'opend3_retainedGui focus game', *menu_step('accept'), 'waitMsec 1500',
+        'opend3_retainedGui focus game_autoreload', 'waitMsec 900', 'opend3_retainedGui inspect tooltip',
+        *menu_step('down'), 'waitMsec 400', 'opend3_retainedGui inspect tooltip', 'opend3_retainedGui inspect tooltip-text',
+        'screenshot "screenshots/tooltip-focus.tga"',
+        'opend3_retainedGui menu right 1', 'opend3_retainedGui menu right 0', 'waitMsec 900', 'opend3_retainedGui inspect tooltip',
+        'opend3_retainedGui pointer 150 170', 'waitMsec 600', 'opend3_retainedGui report', 'opend3_retainedGui inspect tooltip',
+        'screenshot "screenshots/tooltip-pointer.tga"',
+        'opend3_retainedGui click', 'waitMsec 600', 'opend3_retainedGui inspect tooltip',
+        'opend3_retainedGui event tab_accessibility', 'waitMsec 600', 'opend3_retainedGui pointer 470 110', 'waitMsec 600',
+        'opend3_retainedGui report', 'opend3_retainedGui inspect tooltip', 'screenshot "screenshots/tooltip-accessibility.tga"',
+        'set ui_tooltips 0', 'opend3_retainedGui pointer 470 135', 'waitMsec 900', 'opend3_retainedGui report',
+        'opend3_retainedGui inspect tooltip', 'set ui_tooltips 1',
+    ]),
     'settings-system': (None, [
         'waitMsec 14000', 'opend3_retainedGui focus nav_settings', *menu_step('accept'), 'waitMsec 1200',
         'opend3_retainedGui focus display', 'opend3_retainedGui menu accept 1', 'opend3_retainedGui menu accept 0',
@@ -1368,15 +1496,34 @@ SCENARIOS = {
         'opend3_retainedGui event onBack', 'waitMsec 1500', 'ui_retainedStatus', 'opend3_retainedGui report',
         'screenshot "screenshots/controls-pause-back.tga"',
     ]),
+    # DISPLAY's Shadows is one list over the presets' shadow ladder, and a row
+    # moved off its preset is marked: moved a level down its list, the row shows its
+    # reset mark and Performance Preset reads Custom; the mark returns it; a
+    # level two up is then applied and its settings read back.
+    'settings-shadows': (None, [
+        'waitMsec 15000', 'com_performancePreset', 'r_shadows', 'r_useShadowMap', 'r_shadowMapSize',
+        'opend3_guiAction main_b_settings', 'waitMsec 2000', 'opend3_guiAction set_b_system', 'waitMsec 2000',
+        'opend3_retainedGui event tab_effects', 'waitMsec 500', 'opend3_retainedGui focus settings_shadows',
+        *menu_step('accept'), 'waitMsec 400', 'screenshot "screenshots/shadows-list.tga"',
+        *menu_step('down'), *menu_step('accept'), 'screenshot "screenshots/shadows-changed.tga"',
+        'opend3_retainedGui event tab_graphics', 'waitMsec 500', 'screenshot "screenshots/shadows-preset-custom.tga"',
+        'opend3_retainedGui event tab_effects', 'waitMsec 500', 'opend3_retainedGui focus settings_shadows',
+        *menu_step('down'), 'screenshot "screenshots/shadows-mark-focused.tga"',
+        *menu_step('accept'), 'screenshot "screenshots/shadows-reset.tga"',
+        'opend3_retainedGui focus settings_shadows', *menu_step('accept'), *menu_step('down'), *menu_step('down'), *menu_step('accept'),
+        'opend3_retainedGui event apply', 'waitMsec 2500', 'screenshot "screenshots/shadows-applied.tga"',
+        'com_performancePreset', 'r_shadows', 'r_useShadowMap', 'r_shadowMapSize', 'r_shadowMapPointSize', 'r_shadowMapPointLights',
+        'r_shadowMapAtlasSize', 'r_shadowMapCSM', 'r_shadowMapMaxUpdatesPerView',
+    ]),
     # The settings tree over the paused game: GAME OPTIONS' ACCESSIBILITY tab,
-    # then DISPLAY's Shadow Maps applied in the level, and play resumed.
+    # then DISPLAY's Shadows stepped up a level in the level, and play resumed.
     'settings-tree-pause': ('game/airdefense1', [
         'opend3_assertMenuActivation 10000', 'waitMsec 1200', 'r_useShadowMap', 'opend3_retainedGui focus nav_settings',
         *menu_step('accept'), 'waitMsec 1200', 'opend3_retainedGui focus game', *menu_step('accept'), 'waitMsec 1500',
         'opend3_retainedGui event tab_accessibility', 'waitMsec 500', 'screenshot "screenshots/tree-pause-accessibility.tga"',
         'opend3_retainedGui event onBack', 'waitMsec 1500', 'opend3_retainedGui focus display', *menu_step('accept'),
-        'waitMsec 1500', 'opend3_retainedGui event tab_effects', 'waitMsec 500', 'opend3_retainedGui focus settings_shadowmaps',
-        *menu_step('accept'), 'opend3_retainedGui event apply', 'waitMsec 2500', 'r_useShadowMap',
+        'waitMsec 1500', 'opend3_retainedGui event tab_effects', 'waitMsec 500', 'opend3_retainedGui focus settings_shadows',
+        *menu_step('accept'), *menu_step('down'), *menu_step('accept'), 'opend3_retainedGui event apply', 'waitMsec 2500', 'r_useShadowMap',
         'screenshot "screenshots/tree-pause-effects.tga"', 'opend3_retainedGui event onBack', 'waitMsec 1500',
         'opend3_retainedGui event onBack', 'waitMsec 1500', 'opend3_retainedGui focus nav_resume', *menu_step('accept'),
         'waitMsec 1500', 'ui_retainedStatus', 'screenshot "screenshots/tree-pause-resumed.tga"',
@@ -1747,7 +1894,8 @@ SCENARIO_FILES = {'arenafail': {
         'opend3_retainedGui menu accept 0', 'waitMsec 900', 'ui_arenaProgress', 'opend3_retainedGui report',
         'screenshot "screenshots/arenafail-browser.tga"'],
 }}
-SCENARIO_CVARS = {'mpcard-prompts': {'ui_retainedMultiplayer': '1'}, 'mpcard-triggers': {'ui_retainedMultiplayer': '1'},
+SCENARIO_CVARS = {'game-video-stock': {'ui_retained': '0'},
+                  'mpcard-prompts': {'ui_retainedMultiplayer': '1'}, 'mpcard-triggers': {'ui_retainedMultiplayer': '1'},
                   'settings-controller': {'ui_retained': '0'},
                   'mpadmin': {'bot_minPlayers': '3'}, 'mpadminremote': {'net_ip': '127.0.0.1', 'ui_autoJoin': '1', 'ui_spectate': 'Play'},
                   # An Arena match is a local multiplayer game, where the menu probe is a cheat.

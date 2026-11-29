@@ -284,6 +284,98 @@ function Test-WindowsStaticCRTReconfigureNeeded {
     return [string]$configuredValue -ne $requiredValue
 }
 
+function Test-ObsoleteBSEBuildOptionPresent {
+    param([string]$BuildDir)
+
+    if ([string]::IsNullOrWhiteSpace($BuildDir) -or -not (Test-Path $BuildDir)) {
+        return $false
+    }
+
+    return $null -ne (Get-MesonBuildOptionValue -BuildDir $BuildDir -OptionName "build_libbse")
+}
+
+function Format-MesonOptionValue {
+    param([object]$Value)
+
+    if ($Value -is [bool]) {
+        return $Value.ToString().ToLowerInvariant()
+    }
+
+    return [string]$Value
+}
+
+function Get-SetupArgsForExistingBuildDir {
+    param(
+        [string]$BuildDir,
+        [string]$RepoRoot
+    )
+
+    $setupArgs = @(
+        "setup",
+        $BuildDir,
+        $RepoRoot,
+        "--backend",
+        "ninja"
+    )
+
+    $buildtype = Get-MesonBuildOptionValue -BuildDir $BuildDir -OptionName "buildtype"
+    if (-not [string]::IsNullOrWhiteSpace([string]$buildtype)) {
+        $setupArgs += "--buildtype=$(Format-MesonOptionValue -Value $buildtype)"
+    }
+
+    $wrapMode = Get-MesonBuildOptionValue -BuildDir $BuildDir -OptionName "wrap_mode"
+    if (-not [string]::IsNullOrWhiteSpace([string]$wrapMode)) {
+        $setupArgs += "--wrap-mode=$(Format-MesonOptionValue -Value $wrapMode)"
+    }
+
+    $optionNames = @(
+        "platform_backend",
+        "linux_x11",
+        "macos_graphics_bridge",
+        "macos_openal_provider",
+        "version_track",
+        "version_iteration",
+        "version_base_override",
+        "openal_root_override",
+        "use_pch",
+        "build_engine",
+        "build_games",
+        "enforce_msvc_2026"
+    )
+
+    foreach ($optionName in $optionNames) {
+        $value = Get-MesonBuildOptionValue -BuildDir $BuildDir -OptionName $optionName
+        if ($null -eq $value) {
+            continue
+        }
+
+        $formattedValue = Format-MesonOptionValue -Value $value
+        if ([string]::IsNullOrWhiteSpace($formattedValue)) {
+            continue
+        }
+
+        $setupArgs += "-D$optionName=$formattedValue"
+    }
+
+    return @(Ensure-WindowsStaticCRTSetupArgs -MesonArgs $setupArgs)
+}
+
+function Recreate-MesonBuildDirectory {
+    param(
+        [string]$BuildDir,
+        [string[]]$SetupArgs,
+        [string]$VsDevCmdPath,
+        [pscustomobject]$MesonCommand
+    )
+
+    if (Test-Path $BuildDir) {
+        Remove-Item -LiteralPath $BuildDir -Recurse -Force
+    }
+
+    Invoke-Meson -MesonArgs $SetupArgs -VsDevCmdPath $VsDevCmdPath -MesonCommand $MesonCommand -VsTargetArch $vsTargetArch -VsHostArch $vsHostArch
+    return [int]$LASTEXITCODE
+}
+
 function Test-GameSourcesRefreshNeeded {
     param([string]$BuildDir, [string]$RepoRoot)
     if (-not (Test-MesonBuildDirectory $BuildDir)) { return $false }
@@ -329,7 +421,12 @@ function Remove-NonRuntimeInstallArtifacts {
         "*.map",
         "*.so",
         "*.dylib",
-        "game_x86.dll"
+        "game_x86.dll",
+        # one game_<arch> module replaced the split game-sp/game-mp modules
+        "game-sp_*.dll",
+        "game-sp_*.pdb",
+        "game-mp_*.dll",
+        "game-mp_*.pdb"
     )
 
     # baseod3 and every staged mod game directory that

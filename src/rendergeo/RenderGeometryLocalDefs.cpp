@@ -106,12 +106,16 @@ idRenderLightLocal::idRenderLightLocal() {
 	shadowMapStencilFallbackSticky = false;
 	shadowMapStencilFallbackFrame = 0;
 	shadowMapStencilFallbackCleanViews = 0;
+	shadowMapPrelightCaster = NULL;
+	shadowMapPrelightCasterSource = NULL;
+	shadowMapPrelightCasterSourceIndexes = 0;
 	world					= NULL;
 	index					= 0;
 	areaNum					= 0;
 	lastModifiedFrameNum	= 0;
 	referencedFrameNum	= -1;
 	archived				= false;
+	interactionTableDetached	= false;
 	lightShader				= NULL;
 	falloffImage			= NULL;
 	globalLightOrigin		= vec3_zero;

@@ -106,7 +106,7 @@ def main() -> int:
     paths = {
         "engine": runtime / f"openD3-client_x64{SUFFIX}",
         "dedicated": runtime / f"openD3-ded_x64{SUFFIX}",
-        "game_mp": runtime / "baseod3" / ("game-mp_x64" + (".dll" if os.name == "nt" else ".so")),
+        "game_mp": runtime / "baseod3" / ("game_x64" + (".dll" if os.name == "nt" else ".so")),
         "pak0": runtime / "baseod3/pak0.pk4", "pak1": runtime / "baseod3/pak1.pk4",
     }
     if any(not path.is_file() for path in paths.values()) or not (assets / "q4base").is_dir():

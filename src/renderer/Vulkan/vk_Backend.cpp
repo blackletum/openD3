@@ -122,6 +122,7 @@ static const classicSubviewDomainView_t *VK_ClassicSubview_Preflight(
 
 // vk_GuiExecutor.cpp
 void VK_GuiExecutor_SetClearColor( const float color[ 4 ] );
+void VK_GuiExecutor_FrontEndFrame( int frameCount );
 void VK_GuiExecutor_Draw2DView( const viewDef_t *viewDef );
 void VK_GuiExecutor_Draw3DView( const viewDef_t *viewDef );
 void VK_GuiExecutor_PrepareSpecialEffects( const drawSpecialEffectsCommand_t *cmd );
@@ -178,6 +179,11 @@ capture instead of repeating the first. Only views drawn to the window move:
 a view drawn into a render texture (a game-owned post target sized to the
 whole capture) stays at the texture's origin, and the view that composites
 the texture to the window moves instead, as RB_TileOffsetX does on OpenGL.
+The main scene view, and the portal-sky and subview contributors drawn into
+its viewport, are moved back when they begin: they render into a scene target
+sized to the whole capture and only its composite takes the offset
+(VK_TiledCapture_Rect, vk_GuiExecutor.cpp), since their scene and
+post-process copies cannot read the part of the view off the window.
 Scissors cut at the attachment edge (vkCmdSetScissorClamped). Ordinary frames
 have a zero offset and are untouched.
 ====================
@@ -430,7 +436,10 @@ static bool VK_PrepareRenderDevice( void ) {
 				// fullscreen/mode application changed the drawable size; a
 				// failure here belongs to the window, not to the adapter
 				vkStartupDeviceStage = "resized swapchain creation";
-				if ( !VK_Device_RecreateSwapchain() ) {
+				// A window minimized at this moment has no extent: the device
+				// keeps the swapchain it has and the frame loop builds the new
+				// one when a size shows up, so that is not a failed start.
+				if ( !VK_Device_RecreateSwapchain() && !vkCtx.surfaceExtentZero ) {
 					return false;
 				}
 			}
@@ -560,7 +569,8 @@ bool GLimp_SetScreenParms( glimpParms_t parms ) {
 		R_DisplayPresentationFailed( RDP_SCREEN_FAILED );
 		return false;
 	}
-	if ( !VK_Device_RecreateSwapchain() ) {
+	// as at start-up: a window minimized during the change keeps its swapchain
+	if ( !VK_Device_RecreateSwapchain() && !vkCtx.surfaceExtentZero ) {
 		return false;
 	}
 	glConfig.vidWidth = (int)vkCtx.swapchainExtent.width;
@@ -720,6 +730,12 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 	if ( !glConfig.isInitialized ) {
 		return;
 	}
+	// The command counts and back-end time the OpenGL loop reports
+	// (tr_backend.cpp): com_speeds, the renderer metrics and
+	// r_debugRenderToTexture read them on either renderer.
+	const int backEndStartMsec = Sys_Milliseconds();
+	int c_draw3d = 0, c_draw2d = 0, c_setBuffers = 0, c_swapBuffers = 0, c_copyRenders = 0,
+		c_specialEffects = 0, c_renderTargetOps = 0;
 	// a VR frame moves onto its targets with RC_VR_TARGET (vk_VRPresentation.cpp)
 	RB_VR_BeginBackEnd();
 
@@ -808,19 +824,16 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 			case RC_SET_BUFFER: {
 				const setBufferCommand_t *cmd = (const setBufferCommand_t *)cmds;
 				backEnd.frameCount = cmd->frameCount;
+				c_setBuffers++;
+				VK_GuiExecutor_FrontEndFrame( cmd->frameCount );
 				VK_PostProcess_ResetLinearCapture();
-				// clear-color policy mirrors the GL RB_SetBuffer; black
-				// otherwise (the swapchain load op always clears)
-				float c[ 3 ];
-				if ( sscanf( r_clear.GetString(), "%f %f %f", &c[ 0 ], &c[ 1 ], &c[ 2 ] ) == 3 ) {
-					vkClearColor[ 0 ] = c[ 0 ];
-					vkClearColor[ 1 ] = c[ 1 ];
-					vkClearColor[ 2 ] = c[ 2 ];
-				} else if ( r_clear.GetInteger() == 1 ) {
-					vkClearColor[ 0 ] = 0.4f;
-					vkClearColor[ 1 ] = 0.0f;
-					vkClearColor[ 2 ] = 0.25f;
-				} else {
+				// The clear color is the one RB_SetBuffer uses on OpenGL
+				// (RB_FrameClearColor, shared), including the colors the
+				// debug tools pick by themselves: white under r_showOverDraw
+				// and purple under r_lockSurfaces and r_singleArea. Where
+				// OpenGL keeps the old frame (r_clear 0), the frame starts
+				// black: the swapchain load op always clears.
+				if ( !RB_FrameClearColor( vkClearColor ) ) {
 					vkClearColor[ 0 ] = vkClearColor[ 1 ] = vkClearColor[ 2 ] = 0.0f;
 				}
 				vkClearColor[ 3 ] = 1.0f;
@@ -841,19 +854,27 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 						? sharedSubview : NULL;
 					if ( cmd->viewDef->viewEntitys == NULL ) {
 						// 2D view (GUI/console/cinematics)
+						c_draw2d++;
 						VK_GuiExecutor_Draw2DView( cmd->viewDef );
 					} else if ( sharedSubview != NULL
 							&& R_ClassicSubviewDomain_IsDirect( *sharedSubview ) ) {
+						c_draw3d++;
 						VK_DrawSharedDirectSubview( *sharedSubview );
 					} else {
-						// world view: depth prepass + ambient walks (Phase E)
-						VK_GuiExecutor_Draw3DView( cmd->viewDef );
+						c_draw3d++;
+						// r_skipRender bypasses every view that has models and
+						// leaves 2D rendering visible, as RB_DrawView does
+						if ( !r_skipRender.GetBool() ) {
+							// world view: depth prepass + ambient walks (Phase E)
+							VK_GuiExecutor_Draw3DView( cmd->viewDef );
+						}
 					}
 				}
 				break;
 			}
 			case RC_SET_RENDERTEXTURE: {
 				const setRenderTargetCommand_t *cmd = (const setRenderTargetCommand_t *)cmds;
+				c_renderTargetOps++;
 				if ( cmd->renderTexture != NULL ) {
 					if ( cmd->renderTexture->MakeCurrent() ) {
 						backEnd.renderTexture = cmd->renderTexture;
@@ -867,17 +888,20 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 			}
 			case RC_DRAW_SPECIAL_EFFECTS: {
 				const drawSpecialEffectsCommand_t *cmd = (const drawSpecialEffectsCommand_t *)cmds;
+				c_specialEffects++;
 				VK_GuiExecutor_PrepareSpecialEffects( cmd );
 				break;
 			}
 			case RC_CLEAR_RENDERTARGET: {
 				const renderClearBufferCommand_t *cmd = (const renderClearBufferCommand_t *)cmds;
+				c_renderTargetOps++;
 				VK_Exec_ClearRenderTarget( cmd->clearColor, cmd->clearDepth,
 						cmd->clearDepthValue, cmd->clearColorValue.ToFloatPtr() );
 				break;
 			}
 			case RC_RESOLVE_MSAA: {
 				const resolveRenderTargetCommand_t *cmd = (const resolveRenderTargetCommand_t *)cmds;
+				c_renderTargetOps++;
 				const bool specialEffectsAwaitResolve =
 						VK_GuiExecutor_SpecialEffectsAwaitResolve(
 								cmd->msaaRenderTexture );
@@ -893,6 +917,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 			case RC_RESOLVE_TEMPORAL_PRESENTATION: {
 				resolveTemporalPresentationCommand_t executionCommand =
 					*reinterpret_cast<const resolveTemporalPresentationCommand_t *>( cmds );
+				c_renderTargetOps++;
 				// Save previews can enter their capture scope after the front end
 				// queued this command. Never let that late flush read or advance
 				// gameplay history.
@@ -905,6 +930,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 				break;
 			}
 			case RC_PRESENT_SCALED_SCENE:
+				c_renderTargetOps++;
 				(void)VK_GuiExecutor_PresentScaledScene(
 					*reinterpret_cast<const presentScaledSceneCommand_t *>( cmds ) );
 				break;
@@ -921,10 +947,12 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 						((const setPostProcessSMAAQualityCommand_t *)cmds)->quality;
 				break;
 			case RC_VR_TARGET:
+				c_renderTargetOps++;
 				RB_VR_SetTarget( cmds );
 				break;
 			case RC_COPY_RENDER: {
 				const copyRenderCommand_t *cmd = (const copyRenderCommand_t *)cmds;
+				c_copyRenders++;
 				const bool sharedCaptureMatches = pendingSharedSubview != NULL
 					&& pendingSharedSubview->backendOutcome[
 						CLASSIC_SUBVIEW_DOMAIN_BACKEND_VULKAN]
@@ -979,6 +1007,7 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 			}
 			case RC_SWAP_BUFFERS: {
 				const bool timingEnabled = r_rendererMetrics.GetInteger() > 0;
+				c_swapBuffers++;
 				const int presentBegin = timingEnabled ? Sys_Milliseconds() : 0;
 				const unsigned long long postBegin = timingEnabled ? R_RendererMetrics_CpuClock() : 0;
 				// RB_SwapBuffers runs the back-buffer passes (CRT, then
@@ -1021,6 +1050,15 @@ void RB_ExecuteBackEndCommands( const emptyCommand_t *cmds ) {
 	}
 	R_ClassicSpecialFrameDomain_FinalizeBackendFrame(
 		CLASSIC_SPECIAL_FRAME_BACKEND_VULKAN );
+
+	backEnd.pc.msec = Sys_Milliseconds() - backEndStartMsec;
+	R_RendererMetrics_RecordBackendCommands( c_draw3d, c_draw2d, c_setBuffers, c_swapBuffers,
+		c_copyRenders, c_specialEffects, c_renderTargetOps );
+	if ( r_debugRenderToTexture.GetInteger() == 1 ) {
+		common->Printf( "3d: %i, 2d: %i, SetBuf: %i, SwpBuf: %i, CpyRenders: %i, CpyFrameBuf: %i\n",
+			c_draw3d, c_draw2d, c_setBuffers, c_swapBuffers, c_copyRenders, backEnd.c_copyFrameBuffer );
+		backEnd.c_copyFrameBuffer = 0;
+	}
 }
 
 
@@ -1469,7 +1507,7 @@ static bool VK_SoftParticleBlendSupported( int drawStateBits ) {
 }
 
 bool VK_SoftParticleStageSupported( const drawSurf_t *surf, const shaderStage_t *pStage ) {
-	if ( !r_softParticles.GetBool() || surf == NULL || pStage == NULL || surf->geo == NULL ) {
+	if ( !R_SoftParticlesEnabled() || surf == NULL || pStage == NULL || surf->geo == NULL ) {
 		return false;
 	}
 	if ( ( surf->dsFlags & DSF_BSE_EFFECT ) == 0 || ( surf->geo->surfaceFlags & STF_SOFT_PARTICLE_CANDIDATE ) == 0 ) {
@@ -1519,7 +1557,7 @@ static bool VK_SoftParticleStageVisible( const shaderStage_t *pStage, const floa
 }
 
 bool RB_DrawSurfHasSoftParticleStage( const drawSurf_t *surf ) {
-	if ( !r_softParticles.GetBool() || surf == NULL || surf->material == NULL || surf->geo == NULL ) {
+	if ( !R_SoftParticlesEnabled() || surf == NULL || surf->material == NULL || surf->geo == NULL ) {
 		return false;
 	}
 	const idMaterial *shader = surf->material;
@@ -1702,6 +1740,29 @@ void R_ReloadGLSLPrograms_f( const idCmdArgs &args ) {
 }
 
 void R_LoadARBProgramsForStartup( void ) {
+}
+
+// Every parsed material's authored programs compile now, behind the loading
+// screen, instead of stalling the first frame that draws them: glslang's
+// process setup plus the pair's compile cost hundreds of milliseconds there.
+void R_PrecacheLevelMaterialPrograms( void ) {
+	R_RenderThread_Sync( "material program precache" );
+	const int start = Sys_Milliseconds();
+	int materials = 0, programs = 0;
+	const int numMaterials = declManager->GetNumDecls( DECL_MATERIAL );
+	for ( int i = 0; i < numMaterials; i++ ) {
+		const idDecl *decl = declManager->DeclByIndex( DECL_MATERIAL, i, false );
+		if ( decl == NULL || decl->GetState() != DS_PARSED ) {
+			continue;
+		}
+		const int ready = VK_MaterialPrograms_Precache( static_cast<const idMaterial *>( decl ) );
+		if ( ready > 0 ) {
+			materials++;
+			programs += ready;
+		}
+	}
+	common->Printf( "Vulkan: %d authored program stages of %d materials ready in %d msec\n",
+			programs, materials, Sys_Milliseconds() - start );
 }
 
 // Vulkan keeps a stage's pipelines in its native caches, already shared by
@@ -1893,6 +1954,8 @@ void R_ModernGLExecutor_PrintGfxInfo( void ) {
 	VK_PBR_PrintGfxInfo();
 	VK_PBRProbes_PrintGfxInfo();
 	VK_HDRScene_PrintInfo();
+	VK_Device_PrintHDROutputInfo();
+	VK_HDROutput_PrintInfo();
 }
 
 bool R_ModernGLExecutor_LinearScreenshot( const char *fileName ) {
@@ -1992,6 +2055,7 @@ void R_RendererUpload_RecordLegacyUpload( int bytes ) {
 
 // vk_ShadowMap.cpp narrow accessor (the shadow module state stays file-static there)
 bool VK_ShadowMap_ResourcesKnownGood( bool pointLight );
+bool VK_ShadowMap_PointPoolHasRoom( void );
 
 // Phase F3 hook for the front-end stencil-volume elision gate
 // (R_ShadowMapLightWillUseShadowMaps, tr_light.cpp). Vulkan reports the same
@@ -2000,6 +2064,10 @@ bool VK_ShadowMap_ResourcesKnownGood( bool pointLight );
 // than to a dropped receiver.
 bool RB_ShadowMapResourcesKnownGood( bool pointLight ) {
 	return VK_ShadowMap_ResourcesKnownGood( pointLight );
+}
+
+bool RB_ShadowMapPointPoolHasRoom( void ) {
+	return VK_ShadowMap_PointPoolHasRoom();
 }
 
 // shadow-map / post-process resource teardown hooks

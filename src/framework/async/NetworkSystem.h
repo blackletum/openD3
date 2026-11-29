@@ -210,7 +210,10 @@ public:
 	// RAVEN BEGIN
 // ddynerman: added some utility functions
 	// uses a static buffer, copy it before calling in game again
-	const char* GetClientAddress(int clientNum) { return 0; }
+	// openD3 MP-18: a connected remote client's endpoint as Sys_NetAdrToString
+	// prints it; "" for a free slot, the listen server's own player and an
+	// inactive server. A bot reads "bot". Non-virtual, like the helpers above.
+	const char* GetClientAddress(int clientNum);
 	void			AddFriend(int clientNum) { }
 	void			RemoveFriend(int clientNum) { }
 	// for MP games

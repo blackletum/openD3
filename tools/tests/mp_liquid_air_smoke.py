@@ -31,7 +31,7 @@ def main() -> int:
     if output.exists() or not exe.is_file() or not (args.basepath / 'q4base').is_dir():
         parser.error('use a new output directory, staged client and installed retail assets')
     output.mkdir(parents=True)
-    paths = [exe, *sorted((runtime / 'baseod3').glob('game-mp*')), *sorted(runtime.glob('renderer-*')),
+    paths = [exe, *sorted((runtime / 'baseod3').glob('game_*')), *sorted(runtime.glob('renderer-*')),
              runtime / 'baseod3/pak0.pk4', runtime / 'baseod3/pak1.pk4', runtime / 'baseod3/mod.json']
     paths = [p for p in paths if p.is_file() and p.suffix not in ('.pdb', '.lib', '.exp')]
     def identity():

@@ -53,6 +53,7 @@ GLES module through the same branches rather than duplicating them.
 #define OPEND3_GL_SWIZZLED_LEGACY_FORMATS 1
 #endif
 #include "../GLPixelTransferScope.h"
+#include "FramebufferSamples.h"
 
 // RGBA16F images (the backend-owned temporal history) read back clamped to
 // [0,1], which glGetTexImage does when asked for unsigned bytes.
@@ -152,6 +153,13 @@ bool idImage::ReadLevelBytes( int level, idList<byte> &bytes, bool decodeRGBA8 )
 
 #ifndef GL_SRGB8_ALPHA8
 #define GL_SRGB8_ALPHA8 0x8C43
+#endif
+
+// Desktop GL 1.4 texture-object state; OpenGL ES has none, and the GLES
+// headers do not declare it. The sampler LOD-bias path checks for ES at
+// runtime, so on GLES the call is never made and only the name is needed.
+#ifndef GL_TEXTURE_LOD_BIAS
+#define GL_TEXTURE_LOD_BIAS 0x8501
 #endif
 
 #ifndef GL_COMPRESSED_RGBA_BPTC_UNORM
@@ -495,10 +503,14 @@ void idImage::SetTexParameters() {
 			glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1 );
 		}
 	}
-	//if ( glConfig.textureLODBiasAvailable && ( usage != TD_FONT ) ) {
-	//	// use a blurring LOD bias in combination with high anisotropy to fix our aliasing grate textures...
-	//	glTexParameterf(target, GL_TEXTURE_LOD_BIAS_EXT, r_lodBias.GetFloat() );
-	//}
+	// A temporally upscaled scene selects its mips for the smaller scene
+	// target; a negative bias gives the resolve the detail back (REN-04).
+	// GL 1.4 texture-object state: OpenGL ES has no such parameter.
+	if ( glConfig.textureLODBiasAvailable && glConfig.backendCaps.profile != RENDERER_CONTEXT_PROFILE_ES ) {
+		const bool biased = filter == TF_DEFAULT && hasMipChain && defaultFilter.usesMipmaps;
+		glTexParameterf( target, GL_TEXTURE_LOD_BIAS, biased
+			? static_cast<float>( SamplerLodBiasStep() ) / TEMPORAL_LOD_BIAS_STEPS_PER_MIP : 0.0f );
+	}
 
 	// Border clamp is optional on ES 3.0. When absent, use the authored
 	// texture edge instead of leaving the driver's default repeat mode active.
@@ -557,6 +569,13 @@ void idImage::RefreshSamplerState() {
 	}
 	R_BindTextureForDirectAccess( R_GLTextureTarget( opts.textureType ), texnum );
 	SetTexParameters();
+}
+
+// Declared in FramebufferSamples.h: the one test for multisample textures, so
+// a target that would ask for them can stay single-sample instead.
+bool R_GLMultisampleTexturesAvailable( void ) {
+	return glTexImage2DMultisample != NULL && ( glConfig.backendCaps.glVersion >= 3.2f ||
+		GLCapabilityProbe_HasExtension( "GL_ARB_texture_multisample" ) );
 }
 
 /*
@@ -780,8 +799,7 @@ void idImage::AllocImage() {
 	int uploadTarget;
 	bool wantsMSAA = ( opts.textureType == TT_2D && opts.numMSAASamples > 0 );
 	if ( wantsMSAA ) {
-		if ( glTexImage2DMultisample == NULL || !( glConfig.backendCaps.glVersion >= 3.2f ||
-			GLCapabilityProbe_HasExtension( "GL_ARB_texture_multisample" ) ) ) {
+		if ( !R_GLMultisampleTexturesAvailable() ) {
 			R_ImagePolicyObserveError( "Requested GL image capability is unsupported" );
 			common->Warning( "MSAA textures not supported, disabling for %s", GetName() );
 			opts.numMSAASamples = 0;

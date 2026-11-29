@@ -569,12 +569,12 @@ def run_opend3(output: Path, install: Path, runtime: Path, cases: list[dict]) ->
         "r_customWidth": "960", "r_customHeight": "540", "r_windowWidth": "960", "r_windowHeight": "540",
         "com_maxfps": "60", "r_swapInterval": "0", "in_mouse": "0", "in_joystick": "0", "in_tty": "0",
         "sys_consoleWindow": "0", "s_noSound": "0", "s_muteUnfocused": "0", "s_deviceName": "",
-        "s_volume_dB": "0", "s_volume": "1", "s_speakerFraction": ".65", "s_quadraticFalloff": "0",
+        "s_volume": "1", "s_speakerFraction": ".65", "s_quadraticFalloff": "0",
         "s_sourceRadiusScale": ".5", "s_useOcclusion": "0", "s_useEAXReverb": "0", "s_airAbsorption": "0",
         "s_numberOfSpeakers": "0",
         # A fresh profile runs the one-time audio migration, which turns room
         # reverb back on for some presets; mark it applied so the mix stays dry.
-        "s_audioDefaultsMigrated": "2", "logFile": "2", "logFileName": "logs/opend3.log", "developer": "0",
+        "s_audioDefaultsMigrated": "3", "logFile": "2", "logFileName": "logs/opend3.log", "developer": "0",
         "com_skipLoadingContinue": "1", "g_autoExecAfterMapLoad": "cmp_probe.cfg",
         "g_autoExecAfterMapLoadDelayMs": "3000",
     }
@@ -650,7 +650,7 @@ def main() -> None:
                  "tools/tests/sound_distance_retail_compare.py"):
         report["source_sha256"][name] = sha(ROOT / name)
     executable = runtime / "openD3-client_x64.exe"
-    for path in (executable, runtime / "baseod3/game-sp_x64.dll", runtime / "OpenAL32.dll",
+    for path in (executable, runtime / "baseod3/game_x64.dll", runtime / "OpenAL32.dll",
                  runtime / "baseod3/pak0.pk4"):
         if path.is_file():
             report["runtime_sha256"][path.relative_to(runtime).as_posix()] = sha(path)

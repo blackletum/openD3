@@ -345,13 +345,17 @@ fi
         fi
     done
 
-    printf '\nGame module files in the app Frameworks directory (plus legacy adjacent locations):\n'
+    printf '\nGame module files in the app Frameworks directory (plus legacy adjacent locations and retired split game-sp/game-mp modules):\n'
     found_module=0
     for module_path in \
         "${APP_FRAMEWORK_ROOT}"/game_*.dylib \
         "${PACKAGE_ROOT}/baseod3"/game_*.dylib \
         "${PACKAGE_ROOT}/baseod3"/game_*.dll \
-        "${PACKAGE_ROOT}/baseod3"/game_*.so
+        "${PACKAGE_ROOT}/baseod3"/game_*.so \
+        "${APP_FRAMEWORK_ROOT}"/game-sp_* \
+        "${APP_FRAMEWORK_ROOT}"/game-mp_* \
+        "${PACKAGE_ROOT}/baseod3"/game-sp_* \
+        "${PACKAGE_ROOT}/baseod3"/game-mp_*
     do
         if [ -L "${module_path}" ]; then
             found_module=1

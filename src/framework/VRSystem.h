@@ -87,6 +87,14 @@ typedef struct vrFrameState_s {
 	bool					roomScale;		// the body walks after the head (vr_roomScale)
 	bool					twoHanded;		// the off hand holds the gun's foregrip (vr_twoHanded)
 	int						body;			// vrBody_t: the player's own body in the eyes (vr_body)
+
+	// A menu during play takes the weapon hand as its pointer (VR-09): each eye
+	// draws a beam from that hand to where it meets the menu, in tracking space
+	// as aim, in place of the gun's laser and dot.
+	bool					menuPointer;	// a menu is up and the weapon hand points at its panel or screen
+	bool					menuPointerHit;	// the beam ends on the menu, at menuPointerEnd
+	idVec3					menuPointerEnd;	// tracking space, units
+	bool					menuUp;			// a session menu is up: the HUD stands down, as the menu shares its image
 } vrFrameState_t;
 
 // What the usercmd generator applies for one tic while VR drives input.
@@ -221,6 +229,57 @@ ID_INLINE void VR_BuildEyeView( const vrFrameState_t &frame, int eye, const idVe
 	const float halfY = Max( idMath::Fabs( eyeView.tanUp ), idMath::Fabs( eyeView.tanDown ) );
 	view.fov_x = RAD2DEG( 2.0f * idMath::ATan( halfX ) );
 	view.fov_y = RAD2DEG( 2.0f * idMath::ATan( halfY ) );
+}
+
+/*
+===============================================================================
+
+	Desktop stereoscopic 3D (r_stereo3D), both game modules.
+
+	Without a headset the renderer can still present a stereo pair to the
+	window: side by side, top and bottom, anaglyph or row interlaced. It then
+	opens every frame as a stereo frame (SetVRRenderTarget accepts eyes 0
+	and 1), and the game renders its first-person 3D pass once per eye, as it
+	does for a headset, with each eye built from the flat view below.
+
+	The eyes keep the view's axes and stand separation units apart along its
+	left axis. Each frustum is shifted towards the other eye so that both see
+	the same rectangle at convergence units ahead: that plane shows on the
+	screen's surface, nearer things in front of it and farther ones behind.
+
+===============================================================================
+*/
+
+const float STEREO_MIN_CONVERGENCE = 8.0f;
+
+ID_INLINE void Stereo_BuildEyeView( int eye, float separation, float convergence, renderView_t &view ) {
+	separation = idMath::ClampFloat( 0.0f, 32.0f, separation );
+	convergence = Max( convergence, STEREO_MIN_CONVERGENCE );
+	float left, right, up, down;
+	if ( view.asymmetricFov ) {
+		left = view.fovTanLeft;
+		right = view.fovTanRight;
+		up = view.fovTanUp;
+		down = view.fovTanDown;
+	} else {
+		right = idMath::Tan( DEG2RAD( view.fov_x * 0.5f ) );
+		up = idMath::Tan( DEG2RAD( view.fov_y * 0.5f ) );
+		left = -right;
+		down = -up;
+	}
+	// the left eye (0) stands on the view's left, so its frustum turns right
+	const float half = 0.5f * separation;
+	const float side = eye == 0 ? 1.0f : -1.0f;
+	// never so far that the frustum stops enclosing its own axis
+	const float shift = side * Min( half / convergence, 0.9f * Min( -left, right ) );
+	view.vieworg += view.viewaxis[1] * ( side * half );
+	view.asymmetricFov = true;
+	view.fovTanLeft = left + shift;
+	view.fovTanRight = right + shift;
+	view.fovTanUp = up;
+	view.fovTanDown = down;
+	const float halfX = Max( idMath::Fabs( view.fovTanLeft ), idMath::Fabs( view.fovTanRight ) );
+	view.fov_x = RAD2DEG( 2.0f * idMath::ATan( halfX ) );
 }
 
 // The view weapon held in the weapon hand at true scale. barrel is the
@@ -360,6 +419,67 @@ ID_INLINE void VR_DrawAimBeam( const renderView_t &view, const vrAimMarker_t &ma
 		renderSystem->DrawStretchTri( a0, b1, b0, vec2_origin, vec2_origin, vec2_origin, material );
 		renderSystem->DrawStretchTri( a0, a1, b1, vec2_origin, vec2_origin, vec2_origin, material );
 	}
+}
+
+// The menu pointer's beam (VR-09): a thin light ray from the hand to where it
+// meets the menu, brightest at the menu, with a glowing tip there; a ray that
+// meets nothing shows a short faint stub, so the hand still reads as a
+// pointer. Called between an eye's 3D pass and its fade, with "_white".
+ID_INLINE void VR_DrawPointerBeam( const renderView_t &view, const idVec3 &hand, const idVec3 &forward, const idVec3 &end, bool hit,
+	const idMaterial *material ) {
+	if ( material == NULL || !view.asymmetricFov ) {
+		return;
+	}
+	const float clearOfHand = 1.0f;				// units out of the controller
+	const float radius = 0.06f;					// units, about 1.5 mm
+	const float minimumHalfWidth = 0.0007f;		// tangent: about a pixel
+	const int segments = 8;
+	idVec3 direction = hit ? end - hand : forward;
+	float length = direction.Normalize();
+	if ( !hit ) {
+		length = 18.0f;							// about half a metre
+	}
+	if ( length <= clearOfHand ) {
+		return;
+	}
+	const bool previousUIViewportMode = renderSystem->GetUseUIViewportFor2D();
+	renderSystem->SetUseUIViewportFor2D( false );
+	for ( int i = 0; i < segments; i++ ) {
+		const float nearDistance = clearOfHand + ( length - clearOfHand ) * static_cast<float>( i ) / static_cast<float>( segments );
+		const float farDistance = clearOfHand + ( length - clearOfHand ) * static_cast<float>( i + 1 ) / static_cast<float>( segments );
+		const float along = ( static_cast<float>( i ) + 0.5f ) / static_cast<float>( segments );
+		// fades in out of the hand; on the menu it brightens towards the tip,
+		// pointing at nothing it fades away again
+		const float alpha = hit ? 0.25f + 0.55f * along : 0.35f * ( 1.0f - along );
+		const vrEyeTangent_t a = VR_EyeTangent( view, hand + direction * nearDistance );
+		const vrEyeTangent_t b = VR_EyeTangent( view, hand + direction * farDistance );
+		if ( !a.inFront || !b.inFront ) {
+			continue;
+		}
+		idVec2 step( b.x - a.x, b.y - a.y );
+		if ( step.Normalize() <= 0.0f ) {
+			continue;
+		}
+		const idVec2 across( -step.y, step.x );
+		const float halfA = Max( radius / a.depth, minimumHalfWidth );
+		const float halfB = Max( radius / b.depth, minimumHalfWidth );
+		const idVec2 a0 = VR_EyeCanvasPoint( view, a.x + across.x * halfA, a.y + across.y * halfA );
+		const idVec2 a1 = VR_EyeCanvasPoint( view, a.x - across.x * halfA, a.y - across.y * halfA );
+		const idVec2 b0 = VR_EyeCanvasPoint( view, b.x + across.x * halfB, b.y + across.y * halfB );
+		const idVec2 b1 = VR_EyeCanvasPoint( view, b.x - across.x * halfB, b.y - across.y * halfB );
+		renderSystem->SetColor4( 0.8f, 0.92f, 1.0f, alpha );
+		renderSystem->DrawStretchTri( a0, b1, b0, vec2_origin, vec2_origin, vec2_origin, material );
+		renderSystem->DrawStretchTri( a0, a1, b1, vec2_origin, vec2_origin, vec2_origin, material );
+	}
+	if ( hit ) {
+		const vrEyeTangent_t tip = VR_EyeTangent( view, end );
+		if ( tip.inFront ) {
+			renderSystem->SetColor4( 0.8f, 0.92f, 1.0f, 0.35f );
+			VR_DrawEyeDisc( view, tip.x, tip.y, 0.0060f, material );
+		}
+	}
+	renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );
+	renderSystem->SetUseUIViewportFor2D( previousUIViewportMode );
 }
 
 // Called between an eye's 3D pass and its fade, with the "_white" material.

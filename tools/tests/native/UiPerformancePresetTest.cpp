@@ -46,24 +46,27 @@ static void AssignmentCapture(){
  Check(!flags[0]&&!flags[1],"invalid reuse detaches old storage");
 }
 static void Profiles(){
- const std::vector<std::string> keys={"com_machineSpec","r_rendererBenchmarkPreset","r_screenFraction","r_multiSamples","r_postAA","com_maxfps","image_anisotropy","image_usePrecompressedTextures","image_downSize","image_downSizeLimit","image_downSizeSpecular","image_downSizeBump","image_downSizeSpecularLimit","image_downSizeBumpLimit","image_ignoreHighQuality","image_writeGeneratedImages","s_maxSoundsPerShader","r_useShadowMap","r_shadowMapSize","r_shadowMapMaxUpdatesPerView","r_bloom","r_ssao","r_hdrToneMap","r_motionBlur","r_crt","r_useLightGrid","r_rendererUploadMegs","r_rendererUploadFrameBuffers","s_numberOfSpeakers","s_useEAXReverb","s_maxEmitterChannels","r_shadowMapPointSize","r_shadowMapFilterTaps","r_shadowMapPointFilterTaps","r_shadowMapFilterMode","r_shadowMapPointFilterMode","r_shadowMapAtlasSize","r_ssaoSamples","r_bloomMipCount","r_motionBlurSamples","r_shadowMapPointLights","r_hdrSceneTarget","r_shadows","r_skipBump","r_skipSpecular","r_skipSky","image_picmip","r_shadowMapCSM","r_shadowMapCascadeCount","r_shadowMapProjectedCSM","r_shadowMapCascadeStabilize","r_motionBlurObjectVectors","r_shadowMapHashedAlpha","r_shadowMapTranslucentReceivers","com_performancePreset"};
+ const std::vector<std::string> keys={"com_machineSpec","r_rendererBenchmarkPreset","r_multiSamples","r_postAA","com_maxfps","image_anisotropy","image_usePrecompressedTextures","image_downSize","image_downSizeLimit","image_downSizeSpecular","image_downSizeBump","image_downSizeSpecularLimit","image_downSizeBumpLimit","image_ignoreHighQuality","image_writeGeneratedImages","s_maxSoundsPerShader","r_useShadowMap","r_shadowMapSize","r_shadowMapMaxUpdatesPerView","r_bloom","r_ssao","r_hdrToneMap","r_motionBlur","r_crt","r_useLightGrid","r_rendererUploadMegs","r_rendererUploadFrameBuffers","s_numberOfSpeakers","s_useEAXReverb","s_maxEmitterChannels","r_shadowMapPointSize","r_shadowMapFilterTaps","r_shadowMapPointFilterTaps","r_shadowMapFilterMode","r_shadowMapPointFilterMode","r_shadowMapAtlasSize","r_ssaoSamples","r_bloomMipCount","r_motionBlurSamples","r_shadowMapPointLights","r_hdrSceneTarget","r_shadows","r_skipBump","r_skipSpecular","r_skipSky","image_picmip","r_shadowMapCSM","r_shadowMapCascadeCount","r_shadowMapProjectedCSM","r_shadowMapCascadeStabilize","r_motionBlurObjectVectors","r_shadowMapHashedAlpha","r_shadowMapTranslucentReceivers","r_depthOfField","com_performancePreset"};
  // Independent golden setter values for the revised quality progression.
  // Maximum asks for 8 samples, the most the Vulkan renderer draws (FPS-05).
  const std::vector<std::vector<int>> numbers={
- {0,50,0,0,30,1,1,1,512,1,1,64,256,1,1,1,0,512,1,0,0,0,0,0,0,8,3,0,1,24,512,1,1,0,0,2048,4,1,4,1,0,0,0,0,0,0,0,4,1,1,1,1,1},
- {0,75,0,0,30,1,1,1,1024,1,1,64,256,1,1,1,0,512,1,0,0,0,0,0,0,8,3,0,1,32,512,1,1,0,0,2048,4,1,4,1,0,0,0,0,0,0,0,4,1,1,1,1,1},
- {0,75,0,0,60,2,1,1,1024,1,1,64,256,1,1,1,0,512,1,0,0,0,0,0,1,8,3,0,1,32,512,1,1,0,0,2048,4,1,4,1,0,1,0,0,0,0,0,4,1,1,1,1,1},
- {1,85,0,1,60,2,1,0,0,0,0,64,0,0,1,0,0,1024,2,0,0,0,0,0,1,16,4,0,1,40,512,5,5,0,0,2048,8,3,8,1,0,1,0,0,0,0,0,4,1,1,1,1,1},
- {2,100,2,1,120,4,1,0,0,0,0,64,0,0,1,0,0,1024,0,0,0,0,0,0,1,16,4,0,1,48,512,5,5,0,0,2048,8,3,8,1,0,1,0,0,0,0,0,4,1,1,1,1,1},
- {2,100,0,2,144,16,1,0,0,0,0,64,0,0,1,0,1,1024,0,1,1,1,0,0,1,16,4,0,1,48,512,5,5,0,0,4096,12,5,8,0,1,1,0,0,0,0,0,4,1,1,1,1,1},
- {3,100,2,2,144,16,1,0,0,0,0,64,0,0,1,0,1,2048,0,1,1,1,0,0,1,32,4,0,1,48,512,9,9,2,0,4096,20,5,8,1,1,1,0,0,0,0,1,4,0,1,1,1,1},
- {3,100,4,3,240,16,1,0,0,0,0,64,0,0,1,0,1,4096,0,1,1,1,0,0,1,32,4,0,1,48,512,13,9,2,0,8192,32,5,8,1,1,1,0,0,0,0,1,4,0,1,1,1,1},
- {3,100,8,3,240,16,1,0,0,0,0,64,0,0,1,0,1,4096,0,1,1,1,1,0,1,32,4,0,1,48,2048,13,13,2,1,16384,32,5,16,1,1,1,0,0,0,0,1,4,1,1,1,1,1}};
+ {0,0,0,30,1,1,1,512,1,1,64,256,1,1,1,0,512,1,0,0,0,0,0,0,8,3,0,1,24,512,1,1,0,0,2048,4,1,4,1,0,0,0,0,0,0,0,4,1,1,1,1,1,0},
+ {0,0,0,30,1,1,1,1024,1,1,64,256,1,1,1,0,512,1,0,0,0,0,0,0,8,3,0,1,32,512,1,1,0,0,2048,4,1,4,1,0,0,0,0,0,0,0,4,1,1,1,1,1,0},
+ {0,0,0,60,2,1,1,1024,1,1,64,256,1,1,1,0,512,1,0,0,0,0,0,0,8,3,0,1,32,512,1,1,0,0,2048,4,1,4,1,0,0,0,0,0,0,0,4,1,1,1,1,1,0},
+ {1,0,1,60,2,1,0,0,0,0,64,0,0,1,0,0,1024,2,0,0,0,0,0,1,16,4,0,1,40,512,5,5,0,0,2048,8,3,8,1,0,1,0,0,0,0,0,4,1,1,1,1,1,0},
+ {2,2,1,120,4,1,0,0,0,0,64,0,0,1,0,0,1024,0,0,0,0,0,0,1,16,4,0,1,48,512,5,5,0,0,2048,8,3,8,1,0,1,0,0,0,0,0,4,1,1,1,1,1,0},
+ {2,0,2,144,16,1,0,0,0,0,64,0,0,1,0,1,1024,0,1,1,1,0,0,1,16,4,0,1,48,512,5,5,0,0,4096,12,5,8,0,1,1,0,0,0,0,0,4,1,1,1,1,1,1},
+ {3,2,2,144,16,1,0,0,0,0,64,0,0,1,0,1,2048,0,1,1,1,0,0,1,32,4,0,1,48,512,9,9,2,0,4096,20,5,8,1,1,1,0,0,0,0,1,4,0,1,1,1,1,1},
+ {3,4,3,240,16,1,0,0,0,0,64,0,0,1,0,1,4096,0,1,1,1,0,0,1,32,4,0,1,48,512,13,9,2,0,8192,32,5,8,1,1,1,0,0,0,0,1,4,0,1,1,1,1,1},
+ {3,8,3,240,16,1,0,0,0,0,64,0,0,1,0,1,4096,0,1,1,1,1,0,1,32,4,0,1,48,1024,13,13,2,1,16384,32,5,16,1,1,1,0,0,0,0,1,4,1,1,1,1,1,1}};
  const char* names[]={"minimum","lowpower","low","performance","balanced","enhanced","quality","ultra","maximum"};
  const char* renderer[]={"low","low","low","baseline","baseline","modern","modern","high-end","high-end"};
  Check(PerformancePresetCount==9&&numbers.size()==9,"nine profiles");
  std::set<std::string> targets;for(const auto* key:PerformancePresetTargets())targets.insert(key);
  Check(targets.size()==55,"exact unique target count");
+ // Presets never own the render scale or the display resolution.
+ for(const char* key:{"r_screenFraction","r_mode","r_customWidth","r_customHeight","r_fullscreen","r_fullscreenDesktop","r_windowWidth","r_windowHeight","r_rendererDynamicResolution","r_dynamicResolutionMinScale"})
+  Check(!targets.contains(key),"no preset target changes resolution");
  for(int n=0;n<PerformancePresetCount;++n){
   Check(FindPerformancePreset(names[n])==&PerformancePresets()[n],"canonical lookup");
   PerformancePresetAssignments out;std::string error;
@@ -83,7 +86,7 @@ static void Profiles(){
  Check(!ExpandPerformancePreset(invalid,output,error),"invalid source name");
  for(size_t i=0;i<output.size();++i)Check(output[i].key==saved[i].key && output[i].value==saved[i].value,"failed expansion unchanged");
  auto normalization=*FindPerformancePreset("performance");normalization.anisotropy=17;
- Check(ExpandPerformancePreset(normalization,output,error)&&std::get<int>(output[6].value)==17,"legacy normalization probe reaches setter unchanged");
+ Check(ExpandPerformancePreset(normalization,output,error)&&std::get<int>(output[5].value)==17,"legacy normalization probe reaches setter unchanged");
 }
 static void Detection(){
  using GPU=RendererGpuClass;
@@ -98,10 +101,18 @@ static void Detection(){
  s.drawableWidth=3840;s.drawableHeight=2160;expect(s,"balanced");
  s.drawableWidth=7680;s.drawableHeight=4320;expect(s,"performance");
  s=desktop;s.logicalCpus=2;expect(s,"performance");s.logicalCpus=0;expect(s,"performance");
- s=desktop;s.gpuClass=GPU::Integrated;s.videoRamMB=128;expect(s,"balanced");
+ // A PC's integrated GPU starts at Low, the tier an Iris Xe holds at 1080p (FPS-10),
+ // whatever its memory, display size or post effects.
+ s=desktop;s.gpuClass=GPU::Integrated;s.videoRamMB=128;expect(s,"low");
+ Check(DetectPerformancePreset(s).reason==PerformancePresetReason::Shared,"an integrated GPU is named by its shared memory");
+ s.systemRamMB=65536;expect(s,"low");s.systemRamMB=8192;expect(s,"low");s.systemRamMB=8191;expect(s,"performance"); // Below 8 GiB the memory rule answers first.
+ s=desktop;s.gpuClass=GPU::Integrated;s.drawableWidth=1280;s.drawableHeight=720;expect(s,"low");
+ s.drawableWidth=3840;s.drawableHeight=2160;expect(s,"low");s.modernEffects=false;expect(s,"low");
+ s=desktop;s.gpuClass=GPU::Integrated;s.steamDeck=true;expect(s,"performance"); // The Deck keeps its own ceiling.
+ s=desktop;s.gpuClass=GPU::Integrated;s.videoRamMB=128;
  s.arm64=true;s.appleGpu=true;expect(s,"balanced"); // Apple Silicon is not penalized for ISA/UMA.
  s.linuxHost=true;expect(s,"balanced"); // Nor is it on Asahi Linux.
- s.appleGpu=false;s.linuxHost=false;expect(s,"balanced"); // Windows on ARM (Snapdragon X) keeps the iGPU rule.
+ s.appleGpu=false;s.linuxHost=false;expect(s,"low"); // Windows on ARM (Snapdragon X) keeps the PC iGPU rule.
  s.linuxHost=true;s.appleGpu=true;
  s.modernEffects=false;expect(s,"balanced"); // Apple GL 2.1 still runs classic quality.
  s.drawableWidth=1920;s.drawableHeight=1200;expect(s,"balanced"); // A 16:10 panel is the 1080p class.
@@ -124,8 +135,8 @@ static void Detection(){
   b=board;b.gpuClass=GPU::Software;expect(b,"minimum");
   b=board;b.gpuClass=GPU::Discrete;b.videoRamMB=8192;Check(!PerformancePresetIsArmBoard(b),"a discrete card is not a board GPU");expect(b,"enhanced"); // An Ampere workstation.
   b=board;b.appleGpu=true;Check(!PerformancePresetIsArmBoard(b),"Asahi Linux is Apple Silicon");expect(b,"balanced");
-  b=board;b.linuxHost=false;Check(!PerformancePresetIsArmBoard(b),"macOS and Windows on ARM are not boards");expect(b,"balanced");
-  b=board;b.arm64=false;Check(!PerformancePresetIsArmBoard(b),"x86 Linux iGPUs are not boards");expect(b,"balanced");
+  b=board;b.linuxHost=false;Check(!PerformancePresetIsArmBoard(b),"macOS and Windows on ARM are not boards");expect(b,"low");
+  b=board;b.arm64=false;Check(!PerformancePresetIsArmBoard(b),"x86 Linux iGPUs are not boards");expect(b,"low");
   b=board;b.mobile=true;Check(!PerformancePresetIsArmBoard(b)&&DetectPerformancePreset(b).reason==PerformancePresetReason::Mobile,"Android keeps its phone rules");
  }
  s=desktop;s.gpuClass=GPU::Unknown;expect(s,"performance");
@@ -162,7 +173,8 @@ static void Detection(){
  s.logicalCpus=3;expect(s,"performance");s.logicalCpus=4097;expect(s,"performance");
  s=desktop;s.videoRamMB=24576;s.systemRamMB=15359;expect(s,"balanced");s.systemRamMB=15360;expect(s,"ultra");
  s=desktop;s.videoRamMB=24576;s.modernEffects=false;expect(s,"balanced");
- s=desktop;s.videoRamMB=24576;s.gpuClass=GPU::Integrated;expect(s,"balanced"); // Shared memory is never a VRAM class.
+ s=desktop;s.videoRamMB=24576;s.gpuClass=GPU::Integrated;expect(s,"low"); // Shared memory is never a VRAM class.
+ s.appleGpu=true;expect(s,"balanced");
  s.gpuClass=GPU::Unknown;expect(s,"performance");
  s=desktop;s.videoRamMB=24576;s.steamDeck=true;expect(s,"performance");
  for(const auto& [name,type]:std::vector<std::pair<const char*,GPU>>{
@@ -208,11 +220,14 @@ static void Detection(){
   if(s.explicitLowPower||s.raspberryPi)Check(result.preset<=FindPerformancePreset("lowpower"),"low-power ceiling across hardware combinations");
   Check(result.systemRamMB>=0&&result.systemRamMB<=4194304&&result.videoRamMB>=0&&result.videoRamMB<=262144,"bounded telemetry");
  }
- // Shadows are the one feature the two lowest tiers drop, and nothing above does.
+ // Shadows are the one feature the three lowest tiers drop, and nothing above does:
+ // Low keeps 60 Hz on an Iris Xe class GPU at 1080p only without them.
  for(const auto& preset:PerformancePresets()){
   const std::string name=preset.name;
-  Check(preset.shadows==(name=="minimum"||name=="lowpower"?0:1),"only Minimum and Low Power draw no shadows");
-  Check(preset.useLightGrid==(name=="minimum"||name=="lowpower"?0:1),"only Minimum and Low Power skip the light grid");
+  const bool shadowless=name=="minimum"||name=="lowpower"||name=="low";
+  Check(preset.shadowQuality>=0&&preset.shadowQuality<ShadowQualityCount,"a preset names a shadow level");
+  Check((preset.shadowQuality==ShadowQualityOff)==shadowless&&ShadowQualities()[preset.shadowQuality].shadows==(shadowless?0:1),"only Minimum, Low Power and Low draw no shadows");
+  Check(preset.useLightGrid==(shadowless?0:1),"only Minimum, Low Power and Low skip the light grid");
   // Their 30 Hz cap is what stands automatic temporal AA down in the renderer.
   Check((preset.maxFps<=30)==(name=="minimum"||name=="lowpower"),"only Minimum and Low Power cap at 30 Hz");
  }
@@ -220,13 +235,18 @@ static void Detection(){
 static void DetectionResolution(){
  using GPU=RendererGpuClass;
  PerformancePresetSignals s;
- s.systemRamMB=16384;s.videoRamMB=128;s.gpuClass=GPU::Integrated;
+ s.systemRamMB=16384;s.videoRamMB=128;s.gpuClass=GPU::Integrated;s.appleGpu=true; // A MacBook: the integrated GPU that keeps Balanced.
  s.modernEffects=true;s.logicalCpus=8;s.drawableWidth=1920;s.drawableHeight=1080;
- auto expect=[&](const char* name,int scale,int aa){
+ // The second number is the render scale detection used to choose before
+ // presets stopped owning it. Every machine now keeps the player's scale
+ // (native by default); a large drawable lowers the tier instead.
+ auto expect=[&](const char* name,int,int aa){
   const auto detection=DetectPerformancePreset(s);PerformancePreset resolved;
   Check(ResolveDetectedPerformancePreset(detection,resolved),"detected record resolves");
-  Check(std::string(resolved.name)==name&&resolved.screenFraction==scale&&resolved.postAA==aa,"independent automatic scene/AA expectation");
-  Check(resolved.screenFraction<=detection.preset->screenFraction,"automatic scale never supersamples or exceeds template");
+  Check(std::string(resolved.name)==name&&resolved.postAA==aa,"independent automatic tier/AA expectation");
+  PerformancePresetAssignments out;std::string error;
+  Check(ExpandPerformancePreset(resolved,out,error),"detected record expands");
+  for(const auto& assignment:out)Check(std::string(assignment.key)!="r_screenFraction","detection never sets the render scale");
  };
  Check(PerformancePresetClassPixels(540)==656100&&PerformancePresetClassPixels(720)==1166400&&PerformancePresetClassPixels(1080)==2624400&&
   PerformancePresetClassPixels(1440)==4665600&&PerformancePresetClassPixels(2160)==10497600,"resolution classes");
@@ -240,7 +260,10 @@ static void DetectionResolution(){
  s.drawableWidth=5120;s.drawableHeight=2880;expect("performance",25,1);
  s.drawableWidth=1920;s.drawableHeight=1080;s.modernEffects=false;expect("balanced",100,0);
  s.postAAAvailable=true;expect("balanced",100,1); // AA can exist without all modern effects.
- s.modernEffects=true;s.gpuClass=GPU::Discrete;s.videoRamMB=4096;
+ // A PC's integrated GPU is Low at every size; Low asks for no post AA.
+ s.appleGpu=false;s.modernEffects=true;expect("low",100,0);
+ s.drawableWidth=3840;s.drawableHeight=2160;expect("low",50,0);
+ s.gpuClass=GPU::Discrete;s.videoRamMB=4096;
  s.drawableWidth=3840;s.drawableHeight=2160;expect("balanced",75,1); // A 1620p scene: the 1440p class.
  s.videoRamMB=8192;expect("balanced",100,1);
  s.drawableWidth=7680;s.drawableHeight=4320;expect("performance",50,1);
@@ -276,31 +299,22 @@ static void DetectionResolution(){
  s.systemRamMB=3700;s.drawableWidth=1600;s.drawableHeight=720;expect("lowpower",75,0);
  s.drawableWidth=2400;s.drawableHeight=1080;expect("lowpower",50,0);
  s.systemRamMB=1900;expect("minimum",50,0);
+ // An unknown drawable is a ceiling like any other: it lowers Apple's Balanced and leaves a PC iGPU's Low.
  s.mobile=false;s.systemRamMB=16384;s.videoRamMB=128;
  for(int bad:{-1,0,32769,2147483647}){
+  s.appleGpu=true;
   s.drawableWidth=bad;s.drawableHeight=1080;expect("performance",85,1);
   s.drawableWidth=1920;s.drawableHeight=bad;expect("performance",85,1);
- }
- // Pixel arithmetic stays bounded, scale is monotonic and selected from the UI
- // catalog. Huge, valid drawables may exhaust the supported 10% scale floor.
- for(auto gpu:{GPU::Unknown,GPU::Integrated,GPU::Discrete,GPU::Virtual,GPU::Software})for(int vram:{128,8192,32768})for(bool mobile:{false,true}){
-  s.gpuClass=gpu;s.videoRamMB=vram;s.mobile=mobile;int previous=100;
-  for(int width:{320,640,1280,1920,2560,3840,5120,7680,16384,32768}){
-   s.drawableWidth=width;s.drawableHeight=width*9/16;
-   const auto d=DetectPerformancePreset(s);
-   Check(d.screenFraction<=previous&&std::set<int>({10,25,50,75,85,100}).contains(d.screenFraction),"monotonic selectable automatic scale");
-   const long long work=1LL*s.drawableWidth*s.drawableHeight*d.screenFraction*d.screenFraction;
-   Check(d.screenFraction==10||work<=1LL*d.scenePixelBudget*10000,"scene pixel budget or supported minimum scale");
-   Check(d.scenePixelBudget>=PerformancePresetClassPixels(540)&&d.scenePixelBudget<=PerformancePresetClassPixels(2160),"budget is a known class");
-   previous=d.screenFraction;
-  }
+  s.appleGpu=false;
+  s.drawableWidth=bad;s.drawableHeight=1080;expect("low",85,0);
+  s.drawableWidth=1920;s.drawableHeight=bad;expect("low",85,0);
  }
  s.gpuClass=GPU::Software;s.videoRamMB=128;s.mobile=false;s.drawableWidth=32768;s.drawableHeight=18432;
  auto output=*FindPerformancePreset("ultra");PerformancePresetDetection missing;
  Check(!ResolveDetectedPerformancePreset(missing,output)&&std::string(output.name)=="ultra","failed resolution leaves output unchanged");
- auto invalid=DetectPerformancePreset(s);invalid.screenFraction=201;
- Check(!ResolveDetectedPerformancePreset(invalid,output)&&output.screenFraction==100,"invalid recommendation cannot change output");
- Check(FindPerformancePreset("performance")->screenFraction==85&&FindPerformancePreset("balanced")->postAA==1,"automatic adaptations leave manual recipes immutable");
+ auto invalid=DetectPerformancePreset(s);invalid.postAA=9;
+ Check(!ResolveDetectedPerformancePreset(invalid,output)&&std::string(output.name)=="ultra","invalid recommendation cannot change output");
+ Check(FindPerformancePreset("balanced")->postAA==1,"automatic adaptations leave manual recipes immutable");
  // A detected start presents at the display's whole-hertz rate (FPS-02); an
  // unknown or implausible rate keeps the tier's manual-choice cap.
  {
@@ -400,6 +414,55 @@ static void Generated(){
  SettingsAttempt attempt;Check(tx.PrepareApply(1,0,attempt).code==SettingsCode::Ok,"freeze for device");const int before=called;
  Check(tx.EditGenerated(1,good).code==SettingsCode::Busy&&called==before,"frozen device transaction never observes profile");
 }
+// The shadow ladder the presets and the menu's Shadows choice share: six levels,
+// each a whole recipe, and a preset's shadow values are exactly its level's.
+static void ShadowLadder(){
+ const auto& levels=ShadowQualities();
+ Check(levels.size()==6&&std::string(levels[ShadowQualityOff].name)=="off"&&std::string(levels[ShadowQualityOriginal].name)=="original"&&
+  std::string(levels[ShadowQualityLow].name)=="low"&&std::string(levels[ShadowQualityMedium].name)=="medium"&&
+  std::string(levels[ShadowQualityHigh].name)=="high"&&std::string(levels[ShadowQualityUltra].name)=="ultra","six named shadow levels");
+ for(int i=0;i<ShadowQualityCount;++i){
+  Check(levels[i].shadows==(i==ShadowQualityOff?0:1)&&levels[i].useShadowMap==(i>=ShadowQualityLow?1:0),"a level's switches follow its place");
+  Check(ShadowQualityFor(levels[i])==i,"every level reads back as itself");
+ }
+ // Off and original are their switches alone: the values waiting under them do not matter.
+ ShadowQuality mixed=levels[ShadowQualityUltra];mixed.shadows=0;Check(ShadowQualityFor(mixed)==ShadowQualityOff,"no shadows is off whatever waits beneath");
+ mixed=levels[ShadowQualityUltra];mixed.useShadowMap=0;Check(ShadowQualityFor(mixed)==ShadowQualityOriginal,"stencil shadows are original whatever waits beneath");
+ // A shadow-map mix no level names is custom, never the nearest level.
+ for(int field=0;field<10;++field){
+  mixed=levels[ShadowQualityMedium];
+  int* values[]={&mixed.pointLights,&mixed.size,&mixed.pointSize,&mixed.filterTaps,&mixed.pointFilterTaps,&mixed.filterMode,&mixed.pointFilterMode,&mixed.atlasSize,&mixed.csm,&mixed.projectedCSM};
+  *values[field]=field==0||field>=8?!*values[field]:*values[field]+1;
+  Check(ShadowQualityFor(mixed)==-1,"a changed shadow-map value is a custom mix");
+ }
+ Check(levels[ShadowQualityLow].pointLights==0&&levels[ShadowQualityMedium].pointLights==1,"only the low level leaves point lights on stencil shadows");
+ Check(levels[ShadowQualityMedium].csm==1&&levels[ShadowQualityMedium].projectedCSM==0&&levels[ShadowQualityUltra].projectedCSM==1,"sunlight cascades from medium, spotlights at ultra");
+ const std::pair<const char*,int> tiers[]={{"minimum",ShadowQualityOff},{"lowpower",ShadowQualityOff},{"low",ShadowQualityOff},
+  {"performance",ShadowQualityOriginal},{"balanced",ShadowQualityOriginal},{"enhanced",ShadowQualityLow},{"quality",ShadowQualityMedium},
+  {"ultra",ShadowQualityHigh},{"maximum",ShadowQualityUltra}};
+ int previous=0;
+ for(const auto& [name,level]:tiers){
+  const PerformancePreset* preset=FindPerformancePreset(name);
+  Check(preset&&preset->shadowQuality==level&&level>=previous,"each tier names its shadow level and none steps down");previous=level;
+  if(!preset)continue;
+  PerformancePresetAssignments out;std::string error;Check(ExpandPerformancePreset(*preset,out,error),"tier expands");
+  ShadowQuality written{};
+  for(const auto& assignment:out){
+   const std::string key=assignment.key;const int* number=std::get_if<int>(&assignment.value);if(!number)continue;
+   if(key=="r_shadows")written.shadows=*number;else if(key=="r_useShadowMap")written.useShadowMap=*number;
+   else if(key=="r_shadowMapPointLights")written.pointLights=*number;else if(key=="r_shadowMapSize")written.size=*number;
+   else if(key=="r_shadowMapPointSize")written.pointSize=*number;else if(key=="r_shadowMapFilterTaps")written.filterTaps=*number;
+   else if(key=="r_shadowMapPointFilterTaps")written.pointFilterTaps=*number;else if(key=="r_shadowMapFilterMode")written.filterMode=*number;
+   else if(key=="r_shadowMapPointFilterMode")written.pointFilterMode=*number;else if(key=="r_shadowMapAtlasSize")written.atlasSize=*number;
+   else if(key=="r_shadowMapCSM")written.csm=*number;else if(key=="r_shadowMapProjectedCSM")written.projectedCSM=*number;
+   else if(key=="r_shadowMapMaxUpdatesPerView"&&level>=ShadowQualityLow)Check(*number==0,"a tier with shadow maps never budgets their updates");
+  }
+  Check(ShadowQualityFor(written)==level,"a tier writes exactly its level, so the menu shows that level");
+ }
+ PerformancePreset broken=*FindPerformancePreset("balanced");broken.shadowQuality=ShadowQualityCount;
+ PerformancePresetAssignments untouched;untouched[0].key="sentinel";std::string error;
+ Check(!ExpandPerformancePreset(broken,untouched,error)&&std::string(untouched[0].key)=="sentinel","an unknown shadow level expands nothing");
+}
 // The preset system version (docs/dev/ui/performance-presets.md, "Preset
 // system version"): the revision and an automatic fingerprint of every preset
 // and of detection. The pin below is meant to move: any change to a preset,
@@ -414,11 +477,12 @@ static void SystemVersion(){
  for(size_t i=revision.size();i<version.size();++i)
   Check((version[i]>='0'&&version[i]<='9')||(version[i]>='a'&&version[i]<='f'),"fingerprint is lower-case hex");
  Check(PerformancePresetFingerprintMachines()==9042,"detection matrix covers every GPU class, memory band, resolution class and platform ceiling");
- Check(version=="1.46eb190c","pinned preset system version; a preset or detection change moves it: update this pin and the release notes");
+ if(version!="1.c4e4c2c5")std::fprintf(stderr,"preset system version is %s\n",version.c_str());
+ Check(version=="1.c4e4c2c5","pinned preset system version; a preset or detection change moves it: update this pin and the release notes");
 }
 int main(){
 #if defined(_WIN32) && defined(_DEBUG)
  _CrtSetReportMode(_CRT_ASSERT,_CRTDBG_MODE_FILE);_CrtSetReportFile(_CRT_ASSERT,_CRTDBG_FILE_STDERR);
  _CrtSetReportMode(_CRT_ERROR,_CRTDBG_MODE_FILE);_CrtSetReportFile(_CRT_ERROR,_CRTDBG_FILE_STDERR);
 #endif
- AssignmentCapture();Profiles();Detection();DetectionResolution();Generated();SystemVersion();std::printf("performance profiles and generated transaction: %d checks passed\n",checks);}
+ AssignmentCapture();Profiles();ShadowLadder();Detection();DetectionResolution();Generated();SystemVersion();std::printf("performance profiles and generated transaction: %d checks passed\n",checks);}

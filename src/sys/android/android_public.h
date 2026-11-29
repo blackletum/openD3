@@ -13,7 +13,7 @@ openD3 Android platform layer.
 #define __SYS_ANDROID_PUBLIC__
 
 // Absolute path of the APK's native library directory, exported by the host
-// app's JNI glue before the engine starts. Sibling modules (game-sp,
+// app's JNI glue before the engine starts. Sibling modules (game,
 // renderer-gles) are loaded from there.
 #define OPEND3_ANDROID_NATIVE_LIBS_ENV	"OPEND3_NATIVE_LIBS"
 

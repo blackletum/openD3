@@ -504,6 +504,13 @@ idCVar r_hdrGamutCompression( "r_hdrGamutCompression", "1.0", CVAR_RENDERER | CV
 idCVar r_hdrSRGBTextures( "r_hdrSRGBTextures", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "experimental strict sRGB texture decode path; disabled by default until the full renderer is linearized" );
 idCVar r_hdrSRGB( "r_hdrSRGB", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "experimental final framebuffer sRGB conversion path; disabled by default until the full renderer is linearized" );
 idCVar r_hdrDebugView( "r_hdrDebugView", "0", CVAR_RENDERER | CVAR_INTEGER, "HDR debug view: 0 = off, 1 = pre-tonemap heatmap, 2 = log-luminance grayscale", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+// HDR display output (VK-08). Vulkan only: OpenGL, GLES and VR present SDR.
+idCVar r_hdrOutput( "r_hdrOutput", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "HDR display output on Vulkan: 0 = off (SDR), 1 = automatic, when the display is in HDR mode and the surface offers HDR10 or scRGB, 2 = whenever the surface offers an HDR colour space, whatever the display reports. The interface stays at paper white and tone-mapped highlights use the range above it (r_hdrToneMap)", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar r_hdrOutputFormat( "r_hdrOutputFormat", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "HDR output encoding: 0 = automatic (HDR10, then scRGB), 1 = HDR10 (10-bit, ST 2084, Rec. 2020), 2 = scRGB (16-bit float, linear Rec. 709)", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar r_hdrOutputPeak( "r_hdrOutputPeak", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "peak brightness of the HDR display in nits; 0 = what the display reports, or 1000 when it reports nothing", 0.0f, 10000.0f );
+idCVar r_hdrOutputPaperWhite( "r_hdrOutputPaperWhite", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "brightness of SDR white (the interface and everything below the tone curve's shoulder) on an HDR display, in nits; 0 = the operating system's SDR content brightness, or 200 when it reports nothing", 0.0f, 1000.0f );
+idCVar r_hdrOutputSDRCurve( "r_hdrOutputSDRCurve", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "how HDR output decodes the SDR composition: 0 = gamma 2.2, as an SDR monitor shows it, 1 = piecewise sRGB, as the Windows desktop shows SDR applications in HDR mode", 0, 1, idCmdSystem::ArgCompletion_Integer<0,1> );
+idCVar r_hdrOutputCalibration( "r_hdrOutputCalibration", "0", CVAR_RENDERER | CVAR_BOOL, "draw the HDR calibration pattern over the frame: a peak-brightness patch against the display's maximum and a paper-white reference" );
 idCVar r_crt( "r_crt", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable CRT monitor post-process" );
 idCVar r_crtAmount( "r_crtAmount", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "overall blend amount for the CRT monitor post-process", 0.0f, 1.0f );
 idCVar r_crtScanlineStrength( "r_crtScanlineStrength", "0.55", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "scanline intensity for the CRT monitor post-process", 0.0f, 1.0f );
@@ -583,6 +590,8 @@ idCVar r_shadowMapTranslucentReceivers( "r_shadowMapTranslucentReceivers", "1", 
 #define OPEND3_SHADOWMAP_SUBVIEW_POLICY_DEFAULT "1"
 #endif
 idCVar r_shadowMapSubviewPolicy( "r_shadowMapSubviewPolicy", OPEND3_SHADOWMAP_SUBVIEW_POLICY_DEFAULT, CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "shadow maps in mirror/remote subviews: 0 = render like main views, 1 = prefer cache then stencil, 2 = prefer stencil; required maps override when stencil cannot preserve the shadow", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar r_shadowMapPrelightCasters( "r_shadowMapPrelightCasters", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "what the static world casts into the shadow map of a light that has a prelight volume: 0 = each world surface whole (as before), 1 = the front caps of the prelight volume, the triangles stencil shadows are built from cut to the light, for a light whose source lies outside its own box (an off-centre point light, a parallel light), 2 = the front caps for every light with such a volume", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+idCVar r_shadowMapCullOffscreenLiveCasters( "r_shadowMapCullOffscreenLiveCasters", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "leave an animating or moving caster out of a light's shadow map while its shadow from that light cannot reach the view (cached static depth is never affected; suns and other distant sources keep every caster)" );
 idCVar r_shadowMapConservativeCasters( "r_shadowMapConservativeCasters", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "submit shadow-map casters conservatively even when their receiver interaction scissor is not visible" );
 idCVar r_shadowMapProjectedCSM( "r_shadowMapProjectedCSM", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "allow ordinary projected lights to use cascades when r_shadowMapCSM is enabled" );
 idCVar r_shadowMapDepthCompare( "r_shadowMapDepthCompare", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "use hardware comparison sampling for projected depth shadow maps when supported; PCSS-lite (r_shadowMapFilterMode 2) implies the manual path" );
@@ -598,6 +607,13 @@ idCVar r_shadowMapPointFilterMode( "r_shadowMapPointFilterMode", "0", CVAR_RENDE
 idCVar r_shadowMapDistantFilterScale( "r_shadowMapDistantFilterScale", "0.35", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "scale projected PCF and PCSS radii for parallel/global sky lights whose shadow texels cover more world space", 0.0f, 1.0f );
 idCVar r_shadowMapPCSSLightRadius( "r_shadowMapPCSSLightRadius", "4.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "projected PCSS-lite blocker search radius in shadow texels", 0.0f, 16.0f );
 idCVar r_shadowMapPCSSMaxRadius( "r_shadowMapPCSSMaxRadius", "8.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "projected PCSS-lite maximum filter radius in shadow texels", 0.0f, 16.0f );
+// A sun's rays arrive parallel, so the penumbra it leaves is the gap between
+// caster and receiver times its apparent size, wherever the pair sits in the
+// light's box. The point-source rule the other projected lights use divides
+// the gap by the blocker's depth instead, which for a parallel light is its
+// height in the box and for a distant point light thousands of units, so
+// sunlight hardly ever softened (R_ShadowMapProjectedSunPenumbraScales).
+idCVar r_shadowMapSunAngle( "r_shadowMapSunAngle", "1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "apparent diameter, in degrees, of parallel and distant point lights for PCSS-lite: their shadows soften by the gap between caster and receiver times this angle (the Sun seen from Earth is 0.53); 0 = the point-source rule the other projected lights use", 0.0f, 10.0f );
 idCVar r_shadowMapPointHighPrecision( "r_shadowMapPointHighPrecision", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "store point-light shadow depth in an fp16 color cubemap instead of packed RGBA8 depth. The packed path quantizes finer (1.5e-5 vs 4.9e-4 near the far envelope) at half the memory, and the default hardware-compare path samples the depth cubemap directly, so this only affects the manual fallback. OpenGL only: the Vulkan backend always stores native depth, which quantizes finer than either colour format" );
 idCVar r_shadowMapPointLights( "r_shadowMapPointLights", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "shadow-map point lights when r_useShadowMap is enabled; disabled falls back to stencil shadows for point lights. Point lights are the dominant light class in Quake 4 content, so disabling this makes r_useShadowMap nearly a no-op" );
 idCVar r_shadowMapPointSize( "r_shadowMapPointSize", "512", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "point-light cube face resolution; separate from r_shadowMapSize because a cube costs six faces of color+depth storage per cached light", 128, 2048, idCmdSystem::ArgCompletion_Integer<128,2048> );
@@ -609,23 +625,78 @@ idCVar r_shadowMapMaxUpdatesPerView( "r_shadowMapMaxUpdatesPerView", "0", CVAR_R
 idCVar r_shadowMapSkipStencilShadows( "r_shadowMapSkipStencilShadows", "1", CVAR_RENDERER | CVAR_BOOL, "skip stencil shadow volume generation and linking for lights that will render shadow maps; a light that fails a shadow-map pass restores its volumes on the next frame" );
 idCVar r_shadowMapStaticCache( "r_shadowMapStaticCache", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "reuse resident shadow maps for static-only lights instead of rerendering every backend view" );
 idCVar r_shadowMapStaticHysteresisFrames( "r_shadowMapStaticHysteresisFrames", "2", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "frames to wait after dynamic casters disappear before static shadow-map reuse", 0, 120, idCmdSystem::ArgCompletion_Integer<0,120> );
-idCVar r_shadowMapResidentFrames( "r_shadowMapResidentFrames", "120", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "frames a resident static shadow map may remain unused before its cache slot can be expired", 1, 3600, idCmdSystem::ArgCompletion_Integer<1,3600> );
+idCVar r_shadowMapResidentFrames( "r_shadowMapResidentFrames", "120", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "how long a resident static shadow map may remain unused before its cache slot can be expired, in frames at 60 a second (120 = two seconds at any frame rate)", 1, 3600, idCmdSystem::ArgCompletion_Integer<1,3600> );
 idCVar r_shadowMapProjectedCacheSize( "r_shadowMapProjectedCacheSize", "8", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "how many full-size (r_shadowMapSize) static projected-light shadow maps the cache keeps; a map cut down for a crowded view takes its share of one, and 0 turns the cache off. Bounds the cache's memory on Vulkan; OpenGL caches into the atlas, which is its bound", 0, 16, idCmdSystem::ArgCompletion_Integer<0,16> );
 idCVar r_shadowMapPointCacheSize( "r_shadowMapPointCacheSize", "64", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "static point-light cubemap cache slots; a dense Quake 4 view lights forty point lights at once, and one without a slot re-renders its cube every frame. r_shadowMapPointCacheMegs bounds the memory the slots may take", 0, 96, idCmdSystem::ArgCompletion_Integer<0,96> );
 idCVar r_shadowMapCacheMovingLights( "r_shadowMapCacheMovingLights", "0", CVAR_RENDERER | CVAR_BOOL, "send a moving light's shadow maps through the static cache like a still light's, for comparison: each view then publishes a map the next cannot use" );
 idCVar r_shadowMapStencilFallbackViews( "r_shadowMapStencilFallbackViews", "240", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "views a light whose shadow map failed goes through without another failure before it stops building stencil volumes for its fallback again; 0 keeps building them for the rest of the level", 0, 100000 );
-idCVar r_shadowMapPointCacheMegs( "r_shadowMapPointCacheMegs", "512", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "video memory the static point-light cubemap cache may fill, in MiB: slots beyond it stay unused, except that the first twelve are always available. Vulkan allows the scratch cubes of a view (uncached and composed point lights) the same figure again", 64, 8192 );
+idCVar r_shadowMapPointCacheMegs( "r_shadowMapPointCacheMegs", "512", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "video memory the static point-light cubemap cache may fill, in MiB, for cubes up to 512 texels a side; larger cubes (r_shadowMapPointSize above 512) get three times it. Slots beyond it stay unused, except that the first twelve are always available. Vulkan allows the scratch cubes of a view (uncached and composed point lights) the same figure again", 64, 8192 );
 idCVar r_shadowMapStaticCutouts( "r_shadowMapStaticCutouts", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "cache cutout (alpha-tested) shadow casters with the static shadow depth when their coverage cannot change: constant material registers, ordinary alpha images, no deform. 0 draws every cutout caster every view, over the cached depth" );
 idCVar r_shadowMapPointCompose( "r_shadowMapPointCompose", "1", CVAR_RENDERER | CVAR_BOOL, "draw a point light's moving and cutout casters over a copy of its cached static cube instead of re-rendering all six faces every view; 0 restores the full re-render for comparison" );
-idCVar r_shadowMapPointLayered( "r_shadowMapPointLayered", "1", CVAR_RENDERER | CVAR_BOOL, "OpenGL: draw the six faces of a point-light shadow cube into one layered target, the vertex shader choosing each face (ARB_shader_viewport_layer_array or AMD_vertex_shader_layer), so a cube costs one render-target switch instead of six; 0 attaches each face in turn for comparison" );
+idCVar r_shadowMapPointLayered( "r_shadowMapPointLayered", "1", CVAR_RENDERER | CVAR_BOOL, "draw the six faces of a point-light shadow cube into one layered target, the vertex shader choosing each face (OpenGL: ARB_shader_viewport_layer_array or AMD_vertex_shader_layer; Vulkan: VK_EXT_shader_viewport_index_layer), so a cube costs one render-target switch or rendering scope instead of six; 0 attaches each face in turn for comparison" );
 idCVar r_shadowMapCacheCSM( "r_shadowMapCacheCSM", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "allow static-cache reuse for view-fitted CSM/global shadow-map passes" );
 idCVar r_shadowMapTranslucentFilterRadius( "r_shadowMapTranslucentFilterRadius", "-1.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "translucent shadow moment filter radius in texels, -1 = inherit opaque shadow radius", -1.0f, 8.0f );
 idCVar r_shadowMapTranslucentMinVariance( "r_shadowMapTranslucentMinVariance", "0.00001", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "minimum variance used when resolving translucent shadow moments", 0.000001f, 0.01f );
 idCVar r_shadowMapTranslucentBleedReduction( "r_shadowMapTranslucentBleedReduction", "0.0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "light-bleed reduction applied to translucent shadow moment resolve", 0.0f, 0.95f );
 idCVar r_shadowMapGpuSyncTimings( "r_shadowMapGpuSyncTimings", "0", CVAR_RENDERER | CVAR_BOOL, "diagnostic-only: glFinish around shadow-map passes to report GPU-synchronized milliseconds" );
 idCVar r_shadowMapGpuTimerQueries( "r_shadowMapGpuTimerQueries", "1", CVAR_RENDERER | CVAR_BOOL, "use non-blocking GL timer queries for shadow-map GPU diagnostics when available" );
-idCVar r_heatHazeDepthReject( "r_heatHazeDepthReject", "1", CVAR_RENDERER | CVAR_BOOL, "keep heat haze from refracting the first-person weapon and other geometry in front of the haze: a refracted sample nearer than the haze reads the undistorted pixel instead" );
-idCVar r_softParticles( "r_softParticles", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "depth-fade eligible BSE particles against opaque scene depth when GLSL is available" );
+idCVar r_heatHazeDepthReject( "r_heatHazeDepthReject", "-1", CVAR_RENDERER | CVAR_INTEGER, "keep heat haze from refracting the first-person weapon and other geometry in front of the haze: a refracted sample nearer than the haze reads the undistorted pixel instead. -1 = on from the Performance preset up, and on Minimum, Low Power and Low (com_machineSpec 0) only in a view that has copied the scene depth for something else, 0 = off, 1 = on", -1, 1 );
+idCVar r_softParticles( "r_softParticles", "-1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "depth-fade eligible BSE particles against opaque scene depth: -1 = on from the Performance preset up, off on Minimum, Low Power and Low (com_machineSpec 0), 0 = off, 1 = on", -1, 1 );
+/*
+================
+R_SoftParticlesEnabled
+
+Soft particles sample the scene's depth, which costs a depth copy per view and a
+heavier fragment shader over every particle: 0.5 ms of a frame on an Intel Iris
+Xe at 1080p, and the copy itself (about 2 ms there) when nothing else in the
+view needs it. The three bottom presets are for hardware that cannot spare
+either, so the automatic setting follows the preset tier; the presets own
+com_machineSpec.
+================
+*/
+static bool R_BottomPresetTier( void ) {
+	// the framework's cvar: its record outlives this module, so it is found once
+	static idCVar *machineSpec = NULL;
+	if ( machineSpec == NULL && cvarSystem != NULL ) {
+		machineSpec = cvarSystem->Find( "com_machineSpec" );
+	}
+	// an unset tier (-1, before the first detection) is not a bottom one
+	return machineSpec != NULL && machineSpec->GetInteger() == 0;
+}
+
+bool R_SoftParticlesEnabled( void ) {
+	const int mode = r_softParticles.GetInteger();
+	if ( mode >= 0 ) {
+		return mode != 0;
+	}
+	return !R_BottomPresetTier();
+}
+
+/*
+================
+R_HeatHazeDepthRejectEnabled
+R_HeatHazeDepthRejectCaptures
+
+The heat-haze depth test reads a copy of the scene depth. With soft particles
+off, the bottom presets' haze was the only reader left in the main view, and
+the copy for it cost 1.8 to 2.0 ms of a frame on an Intel Iris Xe at 1080p.
+The automatic setting therefore tests wherever a view has the copy, and makes
+the copy for the haze alone only from the Performance preset up. Without it
+the haze draws as retail: it can refract the weapon in front of it.
+================
+*/
+bool R_HeatHazeDepthRejectEnabled( void ) {
+	return r_heatHazeDepthReject.GetInteger() != 0;
+}
+
+bool R_HeatHazeDepthRejectCaptures( void ) {
+	const int mode = r_heatHazeDepthReject.GetInteger();
+	if ( mode >= 0 ) {
+		return mode != 0;
+	}
+	return !R_BottomPresetTier();
+}
+
 idCVar r_softParticleFadeDistance( "r_softParticleFadeDistance", "64", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "world-unit distance over which r_softParticles fades particle intersections", 1.0f, 512.0f );
 idCVar r_enhancedMaterials( "r_enhancedMaterials", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "use enhanced GLSL interaction shading for existing materials when supported" );
 idCVar r_enhancedMaterialNormalScale( "r_enhancedMaterialNormalScale", "1.25", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT, "tangent-space normal XY scale when enhanced material shading is enabled", 0.5f, 2.0f );
@@ -794,9 +865,12 @@ idCVar r_rendererSharedSubview( "r_rendererSharedSubview", "0", CVAR_RENDERER | 
 idCVar r_rendererSharedDeform( "r_rendererSharedDeform", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "enable optional, default-off backend-neutral material-deform ownership; incomplete or unsupported work retains the complete classic path" );
 idCVar r_rendererSharedFaultInject( "r_rendererSharedFaultInject", "0", CVAR_RENDERER | CVAR_INTEGER | CVAR_CHEAT, "qualification diagnostic: make the selected shared classic domains decline at their backend boundary with a named fallback, so the complete classic path runs (1 = subview, 2 = render-demo/Raven special frame, 4 = cinematic/authored post)", 0, 7, idCmdSystem::ArgCompletion_Integer<0,7> );
 idCVar r_rendererModernLightingParity( "r_rendererModernLightingParity", "0", CVAR_RENDERER | CVAR_INTEGER, "diagnostic override forcing modern lighting-ownership parity contracts proven for bring-up capture: 1 = interaction, 2 = fog/blend, 4 = light grid, 8 = shadow receivers; 0 keeps every unproven domain on the ARB2 bridge", 0, 15, idCmdSystem::ArgCompletion_Integer<0,15> );
+idCVar r_rendererModernClassicShapes( "r_rendererModernClassicShapes", "15", CVAR_RENDERER | CVAR_INTEGER, "rollback mask for shapes the classic-lighting corridor may own inside a modern visible frame: 1 = cutouts and baked-light receivers whose stage carries a texture matrix, vertex colour or stage expression, 2 = stencil-shadowed lights, 4 = lit materials with additive overlay stages (glows), which ARB2 draws over the composed frame, 8 = CPU-skinned and other front-end-deformed receivers; clearing a bit hands frames with that shape back to the complete ARB2 path", 0, 15, idCmdSystem::ArgCompletion_Integer<0,15> );
+idCVar r_rendererOwnershipCompose( "r_rendererOwnershipCompose", "0", CVAR_RENDERER | CVAR_BOOL, "let the aggregate modern executor and the shared classic world domains be requested together: the aggregate executor is asked first, and a view's pass goes to its shared domain or to ARB2 only when the aggregate did not compose the frame; 0 keeps the two ownership models mutually exclusive" );
 idCVar r_rendererModernAutoPromote( "r_rendererModernAutoPromote", "0", CVAR_RENDERER | CVAR_BOOL, "allow r_glTier auto and r_renderer best to request the guarded modern visible path after promotion evidence and sign-off; off keeps ARB2 default" );
 idCVar r_rendererPromotionEvidence( "r_rendererPromotionEvidence", "", CVAR_RENDERER, "Phase 8 validation evidence token required with r_rendererModernAutoPromote before automatic modern visible promotion" );
 idCVar r_rendererShaderReload( "r_rendererShaderReload", "0", CVAR_RENDERER | CVAR_BOOL, "allow runtime reload of the internal modern GL shader library" );
+idCVar r_rendererShaderAllTiers( "r_rendererShaderAllTiers", "0", CVAR_RENDERER | CVAR_BOOL, "build the internal modern GL shader library at every supported GLSL tier, not only the tier it draws with (shader validation; slower startup)" );
 idCVar r_rendererModernVisibleDepth( "r_rendererModernVisibleDepth", "0", CVAR_RENDERER | CVAR_BOOL, "execute graph-backed modern depth and compatible shadow-depth passes while ARB2 remains the visible color path" );
 idCVar r_rendererModernDepthDebug( "r_rendererModernDepthDebug", "0", CVAR_RENDERER | CVAR_INTEGER, "modern depth debug overlay: 0 = off, 1 = scene depth, 2 = shadow-map depth", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
 idCVar r_rendererModernOpaque( "r_rendererModernOpaque", "0", CVAR_RENDERER | CVAR_BOOL, "execute graph-backed modern opaque G-buffer passes while ARB2 remains the visible color path" );
@@ -911,6 +985,7 @@ idCVar r_shadowMapDebugOverlay( "r_shadowMapDebugOverlay", "0", CVAR_RENDERER | 
 idCVar r_shadowMapDebugMode( "r_shadowMapDebugMode", "0", CVAR_RENDERER | CVAR_INTEGER,
 	"projected shadow-map debug mode: 0 = off, 1 = atlas UV/depth, 2 = cascade index, 3 = projected UV, 4 = projected depth, 5 = projected w, 6 = invalid mask, 7 = bias heatmap, 8 = bias off, 9 = PCF off, 10 = caster offset off, 11 = receiver-plane bias off, 12 = compare-depth delta, 13 = receiver eligibility, 14 = receiver fallback reason",
 	0, SHADOWMAP_DEBUGMODE_COUNT - 1, idCmdSystem::ArgCompletion_Integer<0, SHADOWMAP_DEBUGMODE_COUNT - 1> );
+idCVar r_shadowMapCascadeStableExtent( "r_shadowMapCascadeStableExtent", "2", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_INTEGER, "how many of a cascaded light's nearest fitted cascades are sized by the bounding sphere of their view slice, so that their texel size does not change as the view turns: 0 = none (the tight light-space box, finer in some directions and resampled as the view turns), 2 = the two nearest, where the shifting shows most and costs least, 4 = all; needs r_shadowMapCascadeStabilize", 0, 4, idCmdSystem::ArgCompletion_Integer<0,4> );
 idCVar r_shadowMapCascadeStabilize( "r_shadowMapCascadeStabilize", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "snap projected-light cascade bounds to texels to reduce shimmering" );
 idCVar r_shadowMapCascadeFarCache( "r_shadowMapCascadeFarCache", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "OpenGL: keep the whole-light cascade's still scenery between frames and draw only moving casters over it; 0 redraws it with the other cascades every frame" );
 idCVar r_shadowMapCascadeFarMap( "r_shadowMapCascadeFarMap", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "the last cascade holds the light's whole shadow map, so shadows continue past r_shadowMapCascadeDistance; 0 fits every cascade to the view and leaves receivers past the reach unshadowed" );
@@ -928,6 +1003,7 @@ static idCVar r_temporalAADefaultMigrated( "r_temporalAADefaultMigrated", "0", C
 extern idCVar r_temporalAA;
 idCVar r_frontBuffer( "r_frontBuffer", "0", CVAR_RENDERER | CVAR_BOOL, "draw to front buffer for debugging" );
 idCVar r_skipSubviews( "r_skipSubviews", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = don't render any gui elements on surfaces" );
+idCVar r_skipSubviewClip( "r_skipSubviewClip", "0", CVAR_RENDERER | CVAR_BOOL | CVAR_CHEAT, "1 = draw mirror views without their clip plane (diagnostic)" );
 idCVar r_skipParticles( "r_skipParticles", "0", CVAR_RENDERER | CVAR_INTEGER, "1 = skip all particle systems", 0, 1, idCmdSystem::ArgCompletion_Integer<0,1> );
 idCVar r_subviewOnly( "r_subviewOnly", "0", CVAR_RENDERER | CVAR_BOOL, "1 = don't render main view, allowing subviews to be debugged" );
 idCVar r_shadows( "r_shadows", "1", CVAR_RENDERER | CVAR_BOOL  | CVAR_ARCHIVE, "enable shadows" );
@@ -957,6 +1033,8 @@ idCVar r_usePortals( "r_usePortals", "1", CVAR_RENDERER | CVAR_BOOL, " 1 = use p
 idCVar r_portalsDistanceCull( "r_portalsDistanceCull", "0", CVAR_RENDERER | CVAR_BOOL, "1 = stop drawing areas behind portals beyond their authored fade distance, as retail Quake 4 did" );
 idCVar r_singleLight( "r_singleLight", "-1", CVAR_RENDERER | CVAR_INTEGER, "suppress all but one light" );
 idCVar r_singleEntity( "r_singleEntity", "-1", CVAR_RENDERER | CVAR_INTEGER, "suppress all but one entity" );
+idCVar r_skipEntity( "r_skipEntity", "", CVAR_RENDERER | CVAR_CHEAT, "suppress these entities and their shadows: listRenderEntityDefs indexes, space separated (capture plates)" );
+idCVar r_onlyEntities( "r_onlyEntities", "", CVAR_RENDERER | CVAR_CHEAT, "draw only these entities: listRenderEntityDefs indexes, space separated (capture mattes)" );
 idCVar r_singleSurface( "r_singleSurface", "-1", CVAR_RENDERER | CVAR_INTEGER, "suppress all but one surface on each entity" );
 idCVar r_singleArea( "r_singleArea", "0", CVAR_RENDERER | CVAR_BOOL, "only draw the portal area the view is actually in" );
 idCVar r_forceLoadImages( "r_forceLoadImages", "0", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL, "draw all images to screen after registration" );
@@ -3056,6 +3134,10 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 
 	tr.tiledViewport[0] = width;
 	tr.tiledViewport[1] = height;
+	// The window's size for BeginFrame (tiledWindow), which every tile after
+	// the first would otherwise take from glConfig, by then the capture's.
+	tr.tiledWindow[0] = oldWidth;
+	tr.tiledWindow[1] = oldHeight;
 
 	// Only tiled captures need to disregard unadjusted light scissors. A
 	// window-sized screenshot must preserve the frame's rendering semantics;
@@ -3156,6 +3238,8 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 	tr.viewportOffset[1] = 0;
 	tr.tiledViewport[0] = 0;
 	tr.tiledViewport[1] = 0;
+	tr.tiledWindow[0] = 0;
+	tr.tiledWindow[1] = 0;
 
 	R_StaticFree( temp );
 	R_StaticFree( rgbaTemp );
@@ -3164,6 +3248,15 @@ bool R_ReadTiledPixels( int width, int height, byte *buffer, renderView_t *ref =
 	// the window's size is restored here.
 	glConfig.vidWidth = oldWidth;
 	glConfig.vidHeight = oldHeight;
+	// and the window's UI viewport, which BeginFrame scaled to a capture
+	// larger than the window, before anything draws to the window again
+	if ( tr.tiledUIViewportSaved ) {
+		glConfig.uiViewportX = tr.tiledUIViewport[0];
+		glConfig.uiViewportY = tr.tiledUIViewport[1];
+		glConfig.uiViewportWidth = tr.tiledUIViewport[2];
+		glConfig.uiViewportHeight = tr.tiledUIViewport[3];
+		tr.tiledUIViewportSaved = false;
+	}
 #ifdef OPEND3_RENDERER_VK_MODULE
 	// Vulkan publishes each new drawable size from its swapchain. A resize
 	// during the capture leaves the tiles sized for the old window: keep the
@@ -3549,6 +3642,9 @@ static void R_CaptureLevelShotTileRGBA( int width, int height, int blends, const
 	const bool previousDisableLevelshotEntityCulling = tr.disableLevelshotEntityCulling;
 	tr_levelshotProjectionShiftActive = true;
 	tr.disableLevelshotEntityCulling = true;
+	// what a region's view-fitted passes (shadow cascades) fit instead of the region
+	tr_levelshotTileShiftX = projectionShiftX;
+	tr_levelshotTileShiftY = projectionShiftY;
 
 	const int guard = LEVELSHOT_REGION_GUARD;
 	if ( width <= glConfig.vidWidth && height <= glConfig.vidHeight ) {
@@ -3589,6 +3685,8 @@ static void R_CaptureLevelShotTileRGBA( int width, int height, int blends, const
 				regionView.fov_y = RAD2DEG( 2.0f * idMath::ATan( halfY * tanY ) );
 				tr_levelshotProjectionShiftX = 0.5f * ( left + right ) / halfX;
 				tr_levelshotProjectionShiftY = 0.5f * ( top + bottom ) / halfY;
+				tr_levelshotRegionScaleX = halfX;
+				tr_levelshotRegionScaleY = halfY;
 
 				idTempArray<byte> region( regionWidth * regionHeight * 4 );
 				R_CaptureTiledPixelsRGBA( regionWidth, regionHeight, blends, &regionView, region.Ptr() );
@@ -3604,6 +3702,10 @@ static void R_CaptureLevelShotTileRGBA( int width, int height, int blends, const
 	tr_levelshotProjectionShiftActive = false;
 	tr_levelshotProjectionShiftX = 0.0f;
 	tr_levelshotProjectionShiftY = 0.0f;
+	tr_levelshotRegionScaleX = 1.0f;
+	tr_levelshotRegionScaleY = 1.0f;
+	tr_levelshotTileShiftX = 0.0f;
+	tr_levelshotTileShiftY = 0.0f;
 }
 
 /*
@@ -4243,6 +4345,14 @@ void R_ScreenShot_f( const idCmdArgs &args ) {
 		R_ScreenshotFilename( lastNumber, "screenshots/shot", checkname, R_ScreenshotExtension() );
 		break;
 	case 4:
+		if ( !idStr::IsNumeric( args.Argv( 1 ) ) ) {
+			// openD3 MP-22: screenshot <filename> <width> <height>, as a demo's thumbnail is taken
+			checkname = args.Argv( 1 );
+			width = atoi( args.Argv( 2 ) );
+			height = atoi( args.Argv( 3 ) );
+			blends = 1;
+			break;
+		}
 		width = atoi( args.Argv( 1 ) );
 		height = atoi( args.Argv( 2 ) );
 		blends = atoi( args.Argv( 3 ) );
@@ -4255,7 +4365,7 @@ void R_ScreenShot_f( const idCmdArgs &args ) {
 		R_ScreenshotFilename( lastNumber, "screenshots/shot", checkname, R_ScreenshotExtension() );
 		break;
 	default:
-		common->Printf( "usage: screenshot\n       screenshot <filename>\n       screenshot <width> <height>\n       screenshot <width> <height> <blends>\n" );
+		common->Printf( "usage: screenshot\n       screenshot <filename>\n       screenshot <width> <height>\n       screenshot <width> <height> <blends>\n       screenshot <filename> <width> <height>\n" );
 		return;
 	}
 
@@ -5830,6 +5940,10 @@ void GfxInfo_f( const idCmdArgs &args ) {
 	R_ModernGLExecutor_PrintGfxInfo();
 #ifndef OPEND3_RENDERER_VK_MODULE
 	RB_HDRPrintGfxInfo();
+	// HDR display output is the Vulkan renderer's (VK-08); say so here rather
+	// than leave a request silently without effect.
+	common->Printf( "HDR output: requested=%d active=0 encoding=SDR reason=this renderer presents SDR (HDR display output needs r_renderApi vulkan)\n",
+		r_hdrOutput.GetInteger() );
 #endif
 	R_ModernClusteredLighting_PrintGfxInfo();
 	R_ModernShadowPlanner_PrintGfxInfo();
@@ -5958,6 +6072,15 @@ static void R_ShutdownRenderTargetsBeforeImagePurge( void ) {
 
 static void R_ShutdownDeviceForRestart( void ) {
 	R_RenderThread_Shutdown();
+	// The save preview and the video capture ring hold buffer names and
+	// fences of this device. Kept across the restart, they named whatever
+	// the new device gave the same numbers to (a vertex buffer, usually):
+	// the next captured frame was read into it, and a size change
+	// reallocated it. Release them while the device that made them is
+	// current, as ShutdownOpenGL does; a recording asks for its ring again
+	// with its next frame.
+	tr.CancelSavePreview();
+	tr.EndVideoCapture();
 	R_ShutdownRenderTargetsBeforeImagePurge();
 
 	// Input is tied to the native window/context lifecycle.
@@ -6050,6 +6173,7 @@ static bool R_TryFullVidRestartInternal( const renderWindowRequest_t *request, b
 		R_FreeDerivedData();
 		if ( frameData != NULL ) { R_ToggleSmpFrame(); R_ToggleSmpFrame(); }
 		vertexCache.PurgeAll();
+		R_ClearRetainedSnapshotStreams();
 		if ( !R_ImagePolicyBeforeTeardown( error, errorSize ) ) R_RejectRecoverableRendererRestart( error );
 		R_ShutdownDeviceForRestart();
 		tr.viewDef = NULL; tr.primaryView = NULL; backEnd.viewDef = NULL;
@@ -6269,6 +6393,8 @@ void R_VidRestart_f( const idCmdArgs &args ) {
 
 	// free the vertex caches so they will be regenerated again
 	vertexCache.PurgeAll();
+	// the overlap snapshot's retained versions were keyed by those caches
+	R_ClearRetainedSnapshotStreams();
 
 	if ( full ) {
 		R_PerformFullVidRestart( forceWindow );
@@ -6614,6 +6740,7 @@ void R_InitCommands( void ) {
 	extern void R_RendererVulkanRenderTargetsSelfTest_f( const idCmdArgs &args );
 	extern void R_RendererVulkanHDRInfo_f( const idCmdArgs &args );
 	extern void R_RendererVulkanHDRSelfTest_f( const idCmdArgs &args );
+	extern void R_RendererVulkanHDROutputCapture_f( const idCmdArgs &args );
 	extern void R_RendererVulkanTemporalMotionSelfTest_f( const idCmdArgs &args );
 	extern void R_RendererVulkanMemoryInfo_f( const idCmdArgs &args );
 	extern void R_RendererVulkanPresentTiming_f( const idCmdArgs &args );
@@ -6626,7 +6753,9 @@ void R_InitCommands( void ) {
 	cmdSystem->AddCommand( "rendererVulkanHDRSelfTest", R_RendererVulkanHDRSelfTest_f,
 			CMD_FL_RENDERER, "test Vulkan floating-point scenes and exposure on the active GPU" );
 	cmdSystem->AddCommand( "rendererVulkanHDRInfo", R_RendererVulkanHDRInfo_f,
-			CMD_FL_RENDERER, "report Vulkan HDR luminance and exposure state" );
+			CMD_FL_RENDERER, "report Vulkan HDR luminance, exposure and display output state" );
+	cmdSystem->AddCommand( "rendererVulkanHDROutputCapture", R_RendererVulkanHDROutputCapture_f,
+			CMD_FL_RENDERER, "write the next presented HDR image, decoded to linear Rec. 709 nits, to screenshots/<name>.pfm" );
 	cmdSystem->AddCommand( "rendererVulkanRenderTargetsSelfTest", R_RendererVulkanRenderTargetsSelfTest_f,
 			CMD_FL_RENDERER, "validate Vulkan cubemap render targets and color/depth captures on the active device" );
 #endif
@@ -6700,7 +6829,10 @@ idRenderSystemLocal::Clear
 void idRenderSystemLocal::Clear( void ) {
 	registered = false;
 	frameCount = 0;
+	depthOfFieldRequest = renderViewDepthOfField_t();
+	depthOfFieldRequestFrame = -1;
 	viewCount = 0;
+	areaRefCount = 0;
 	videoRestartCount = 0;
 	glContextGeneration = 0;
 	staticAllocCount = 0;
@@ -6720,6 +6852,8 @@ void idRenderSystemLocal::Clear( void ) {
 	tiledViewport[1] = 0;
 	tiledWindow[0] = 0;
 	tiledWindow[1] = 0;
+	tiledUIViewport[0] = tiledUIViewport[1] = tiledUIViewport[2] = tiledUIViewport[3] = 0;
+	tiledUIViewportSaved = false;
 	backEndRenderer = BE_BAD;
 	backEndRendererHasVertexPrograms = false;
 	backEndRendererMaxLight = 1.0f;
@@ -6777,6 +6911,8 @@ void idRenderSystemLocal::Clear( void ) {
 	vrWindowHeight = 0;
 	memset( vrSavedUIViewport, 0, sizeof( vrSavedUIViewport ) );
 	memset( vrTargets, 0, sizeof( vrTargets ) );
+	desktopStereoLayout = STEREO3D_OFF;
+	desktopStereoSwapEyes = false;
 	memset( gammaTable, 0, sizeof( gammaTable ) );
 	takingScreenshot = false;
 }
@@ -6803,6 +6939,7 @@ void idRenderSystemLocal::Init( void ) {
 
 	// clear all our internal state
 	viewCount = 1;		// so cleared structures never match viewCount
+	areaRefCount = 1;	// likewise for the area reference stamp
 	// we used to memset tr, but now that it is a class, we can't, so
 	// there may be other state we need to reset
 
@@ -6943,6 +7080,8 @@ void idRenderSystemLocal::BeginLevelLoad( void ) {
 	// of the new map, costing a full-screen copy per loading-screen present.
 	underwaterAmount = 0.0f;
 	underwaterTint.Zero();
+	depthOfFieldRequest = renderViewDepthOfField_t();
+	depthOfFieldRequestFrame = -1;
 
 	// The caller runs declManager->BeginLevelLoad() immediately before this, and
 	// that purge can reach the generated glyph atlas materials. Put them back
@@ -6970,6 +7109,8 @@ void idRenderSystemLocal::EndLevelLoad( void ) {
 	session->BeginLoadingAssetQueue( pendingImageLoads );
 	globalImages->EndLevelLoad();
 	session->EndLoadingAssetQueue();
+
+	R_PrecacheLevelMaterialPrograms();
 
 	if ( r_forceLoadImages.GetBool() ) {
 		RB_ShowImages();
@@ -7088,6 +7229,7 @@ idRenderSystemLocal::ShutdownOpenGL
 void idRenderSystemLocal::ShutdownOpenGL( void ) {
 	R_RenderThread_Shutdown();
 	CancelSavePreview();
+	EndVideoCapture();
 	r_recoverableRendererRestore = false;
 	if ( !glConfig.isInitialized ) {
 		R_ClearActiveRenderTextures();

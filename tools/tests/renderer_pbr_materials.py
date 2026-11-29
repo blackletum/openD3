@@ -237,10 +237,17 @@ def test_texture_usage_and_lifecycle_contracts() -> None:
     require(declared_usage, "declaredUsage != TD_PBR_COLOR", "PBR color image-program usage preservation")
     require(declared_usage, "declaredUsage != TD_MATERIAL_DATA", "PBR data image-program usage preservation")
     load_image = function_body(image_load, "void idImage::ActuallyLoadImage(")
-    if load_image.count("R_LoadImageProgramForDeclaredUsage(") != 5:
+    # Five decodes plus the settings reload's tape-recording probe for the
+    # worker decode route (a8426388c).
+    if load_image.count("R_LoadImageProgramForDeclaredUsage(") != 6:
         raise AssertionError("every image-program decode in ActuallyLoadImage must preserve declared PBR usage")
     if "R_LoadImageProgram(" in load_image:
         raise AssertionError("ActuallyLoadImage must not bypass declared PBR usage preservation")
+    # The worker replays the same decode off the main thread; it must keep the
+    # declared usage too, or a published PBR result would carry an inferred one.
+    worker_decode = function_body(image_load, "bool R_RunImageDecodeJob(")
+    if worker_decode.count("R_LoadImageProgramForDeclaredUsage(") != 1 or "R_LoadImageProgram(" in worker_decode:
+        raise AssertionError("the worker image-program decode must preserve declared PBR usage")
 
     require(image_header, "textureUsage_t GetUsage() const", "PBR image usage runtime introspection")
     material = read(ROOT / "src/renderer/Material.cpp")
@@ -973,7 +980,7 @@ def test_vulkan_pbr_support_stays_narrow_and_fail_closed() -> None:
     )
     require(
         decomposition,
-        "const bool pbrOwnerEligible = VK_PBRHasSingleClassicInteractionTopology( surf );",
+        "const bool pbrOwnerEligible = surfaceShader->HasPBR() && VK_PBRHasSingleClassicInteractionTopology( surf );",
         "stable Vulkan packed-PBR surface owner",
     )
     if decomposition.count("VK_SubmitInteraction( &inter, false );") != 3:
@@ -1171,7 +1178,7 @@ def test_vulkan_environment_mip_chain_sampler() -> None:
                   "if ( !explicitMipChain && ( filter != TF_DEFAULT || !defaultFilter.usesMipmaps ) )",
                   "vkSamplerKeys[ i ].explicitMipChain == explicitMipChain",
                   "explicitMipChain ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST",
-                  "VK_Image_GetSampler( filter, repeat, entry->numMips > 1, entry->explicitMipChain )",
+                  "VK_Image_GetSampler( filter, repeat, entry->numMips > 1, entry->explicitMipChain,",
                   "bool VK_Image_UseExplicitMipChain( unsigned int texnum )"):
         require(image, token, "explicit mip-chain sampler")
     probes = read(ROOT / "src/renderer/Vulkan/vk_PBRProbes.cpp")

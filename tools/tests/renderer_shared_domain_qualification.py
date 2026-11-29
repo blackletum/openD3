@@ -892,7 +892,7 @@ def client_executable(runtime: Path) -> Path:
 
 def package_identity(runtime: Path) -> dict:
     """SHA-256 of the staged files that decide what is qualified."""
-    patterns = ("openD3-client_*", "renderer-*", "baseod3/game-*", "baseod3/pak*.pk4")
+    patterns = ("openD3-client_*", "renderer-*", "baseod3/game_*", "baseod3/pak*.pk4")
     identity = {}
     for pattern in patterns:
         for path in sorted(runtime.glob(pattern)):

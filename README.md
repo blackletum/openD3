@@ -156,6 +156,7 @@ These guides follow the current source tree. Start with [release status](docs/us
 - **Chris Robinson and the [OpenAL Soft](https://openal-soft.org/) contributors**: the OpenAL runtime
 - **[Xiph.Org Foundation](https://xiph.org/vorbis/)**: libogg and libvorbis
 - **Sean Barrett and the [stb_vorbis contributors](https://github.com/nothings/stb)**: Vorbis decoding
+- **Jean-loup Gailly, Mark Adler and the [zlib-ng contributors](https://github.com/zlib-ng/zlib-ng/tree/2.3.3)**: zlib-licensed inflate and CRC-32 for reading PK4 packs, with run-time SIMD selection; [licence notice](LICENSES/zlib-ng.txt)
 - **The [GLEW](https://github.com/nigels-com/glew) team**: OpenGL extension loading
 - **The Khronos Group and contributors**: [glslang](LICENSES/glslang.txt), the [OpenXR loader](LICENSES/openxr-sdk.txt) and the [OpenGL ES headers](LICENSES/KHRONOS-GLES-MIT.txt)
 

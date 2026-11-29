@@ -16,7 +16,7 @@ int main(){
  Seed();SystemSettingsHost host;std::string error;StateValues original;
  Check(host.Read(original,error),"complete host baseline");
  const std::set<std::string> keys(opend3::PerformancePresetTargets().begin(),opend3::PerformancePresetTargets().end());
- Check(keys.size()==55&&original.size()==78,"catalog union");
+ Check(keys.size()==55&&original.size()==79&&!keys.contains("r_screenFraction"),"catalog union; presets never own the render scale");
  for(const auto& preset:opend3::PerformancePresets()){
   SettingsTransaction tx(host);Check(tx.Begin(7).code==SettingsCode::Ok,"begin real host");
   Check(tx.Edit(7,{{"r_brightness",1.375},{"r_forceAmbient",0.1375}}).code==SettingsCode::Ok,"custom outside draft");
@@ -27,18 +27,18 @@ int main(){
    Check(SettingsValueEqual(tx.Draft().at(key),keys.contains(key)?patch.at(key):value),"55 replacements and exact outside preservation");
    if(!keys.contains(key))++untouched;
   }
-  Check(untouched==23&&SettingsValuesEqual(tx.Baseline(),original),"23 outside keys and baseline preserved");
+  Check(untouched==24&&SettingsValuesEqual(tx.Baseline(),original),"24 outside keys and baseline preserved");
   Check(writes==0,"draft preset never invokes setter");
-  StateValues readback;Check(host.Read(readback,error)&&SettingsValuesEqual(original,readback),"all 78 live unchanged");
+  StateValues readback;Check(host.Read(readback,error)&&SettingsValuesEqual(original,readback),"all 79 live unchanged");
   Check((SystemSettingsHost::ChangedEffects(tx.Baseline(),tx.Draft())&(SystemSettingPresetExpansion|SystemSettingImageReload|SystemSettingAudioRestart|SystemSettingRendererResources))!=0,"profile remains real unsupported effect footprint");
  }
  SettingsTransaction tx(host);Check(tx.Begin(1).code==SettingsCode::Ok,"detection owner");
  presetSignals.systemRamMB=16384;presetSignals.videoRamMB=8192;presetSignals.gpuClass=RendererGpuClass::Discrete;presetSignals.modernEffects=true;presetSignals.logicalCpus=8;presetSignals.drawableWidth=1920;presetSignals.drawableHeight=1080;
  Check(tx.EditGenerated(1,[&](StateValues& out,std::string& why){return host.BuildDetectedPreset(out,why);}).code==SettingsCode::Ok,"read-only auto detection");
  Check(tx.Draft().at("com_performancePreset")==StateValue(std::string("enhanced"))&&presetSignalReads==1&&writes==0,"auto enhanced without setters");
- presetSignals.gpuClass=RendererGpuClass::Integrated;presetSignals.drawableWidth=3840;presetSignals.drawableHeight=2160;presetSignals.modernEffects=false;
+ presetSignals.gpuClass=RendererGpuClass::Integrated;presetSignals.appleGpu=true;presetSignals.drawableWidth=3840;presetSignals.drawableHeight=2160;presetSignals.modernEffects=false;
  Check(tx.EditGenerated(1,[&](StateValues& out,std::string& why){return host.BuildDetectedPreset(out,why);}).code==SettingsCode::Ok,"4K shared GPU draft");
- Check(tx.Draft().at("com_performancePreset")==StateValue(std::string("performance"))&&tx.Draft().at("r_screenFraction")==StateValue(50.0)&&tx.Draft().at("r_postAA")==StateValue(0.0)&&writes==0,"typed host retains detected scale and unsupported-AA result");
+ Check(tx.Draft().at("com_performancePreset")==StateValue(std::string("performance"))&&SettingsValueEqual(tx.Draft().at("r_screenFraction"),original.at("r_screenFraction"))&&tx.Draft().at("r_postAA")==StateValue(0.0)&&writes==0,"typed host keeps the render scale and the unsupported-AA result");
  const auto saved=tx.Draft();failPresetSignals=true;
  Check(tx.EditGenerated(1,[&](StateValues& out,std::string& why){return host.BuildDetectedPreset(out,why);}).code==SettingsCode::Invalid&&SettingsValuesEqual(tx.Draft(),saved),"capability failure unchanged");
  failPresetSignals=false;presetSignalCallback=[&]{Check(tx.Cancel(1).code==SettingsCode::Busy,"capability collection under transaction guard");};
@@ -88,6 +88,7 @@ struct Cvars{
  void SetCVarString(const char* key,const char* value,int flags){calls.push_back(key);if(refuse==key)return;opend3::CVarAssignmentCapture::Record(key);auto& v=vars.at(key);v.value=std::string(key)=="com_performancePreset"&&!*value?"balanced":value;v.flags|=flags;modified|=flags;}
  void SetCVarInteger(const char* key,int value,int flags){if(std::string(key)=="image_anisotropy"&&value>16)value=16;SetCVarString(key,std::to_string(value).c_str(),flags);}
  float GetCVarFloat(const char* key){auto i=vars.find(key);return i==vars.end()?0.0f:(float)std::atof(i->second.value.c_str());}
+ bool GetCVarBool(const char* key){auto i=vars.find(key);return i!=vars.end()&&std::atoi(i->second.value.c_str())!=0;}
  int GetModifiedFlags()const{return modified;}void ClearModifiedFlags(int f){modified&=~f;}void SetModifiedFlags(int f){modified|=f;}
 } cvars,*cvarSystem=&cvars;
 struct Common{int warnings=0,prints=0;void Warning(const char*,...){++warnings;}void Printf(const char*,...){++prints;}void SetMachineSpec();} instance,*common=&instance;
@@ -117,6 +118,12 @@ struct Renderer{
  bool overrideConfig=false;Config config;
  Config GetGLConfig(){if(overrideConfig)return config;Config c;c.isInitialized=initialized;c.dedicatedVideoMemoryMB=raw.videoRamMB;c.vidWidth=raw.drawableWidth;c.vidHeight=raw.drawableHeight;c.gpuClass=raw.gpuClass;c.GLSL130Available=raw.modernEffects;c.GLSLProgramAvailable=c.ARBVertexProgramAvailable=c.ARBFragmentProgramAvailable=!raw.legacyRenderer;c.backendCaps.hasFBO=!raw.legacyRenderer;c.maxTextureSize=raw.modernEffects?4096:2048;return c;}
 } renderer,*renderSystem=&renderer;
+// The renderer module a first launch's restart rule reads (Common_StartupPresetRestartCommands).
+enum rendererModuleApi_t{RENDER_MODULE_API_GL,RENDER_MODULE_API_GL_MODULE,RENDER_MODULE_API_GLES,RENDER_MODULE_API_VULKAN};
+struct rendererModuleStatus_t{rendererModuleApi_t activeApi=RENDER_MODULE_API_GL;} moduleStatus;
+static const rendererModuleStatus_t& R_RendererModule_GetStatus(){return moduleStatus;}
+static bool moduleReloadPending=false;
+static bool R_RendererModule_SelectionReloadPending(){return moduleReloadPending;}
 static idStr Sys_FormatMemoryMB(int n){return idStr(std::to_string(n).c_str());}
 static const char* va(const char* format,...){static char text[2048];va_list args;va_start(args,format);std::vsnprintf(text,sizeof(text),format,args);va_end(args);return text;}
 struct idCmdArgs{std::vector<std::string> args;int Argc()const{return (int)args.size();}const char* Argv(int i)const{return args.at(i).c_str();}};
@@ -157,7 +164,8 @@ int main(){
   Seed();com_machineSpec.value=std::to_string(spec);Com_ExecMachineSpec_f({{"execMachineSpec"}});
   const char* names[]={"low","performance","balanced","ultra"};
   Check(cvars.calls.size()==55&&cvars.vars.at("com_performancePreset").value==names[spec],"actual compatibility command uses complete canonical expansion only");
-  Check(cvars.vars.at("r_shadows").value=="1","every stock quality choice keeps the original shadows");
+  // Stock Low maps to Low, which keeps its 60 Hz on low-end GPUs without shadows.
+  Check(cvars.vars.at("r_shadows").value==(spec==0?"0":"1"),"stock quality choices above Low keep the original shadows");
  }
  for(const char* spec:{"-1","4","2147483647"}){
   Seed();com_machineSpec.value=spec;Com_ExecMachineSpec_f({{"execMachineSpec"}});Check(cvars.calls.empty(),"unset or invalid stock spec is nondestructive");
@@ -183,10 +191,11 @@ int main(){
  renderer.config.vidWidth=1920;renderer.config.vidHeight=1080;renderer.config.maxTextureSize=16384;
  renderer.config.GLSL130Available=false;
  Check(Common_CapturePerformancePresetSignals(got,error)&&!got.legacyRenderer&&!got.modernEffects&&!got.postAAAvailable,"Apple GLSL 1.20 lacks modern effects, not classic material quality");
- Check(std::string(opend3::DetectPerformancePreset(got).preset->name)=="balanced","Apple compatibility context keeps native classic quality");
+ Check(std::string(opend3::DetectPerformancePreset(got).preset->name)=="low","an unnamed integrated GPU is a PC's and starts at Low");
  Check(!got.appleGpu,"an unnamed device is not Apple's");
  for(const char* name:{"Apple M2 (G14G B1)","Apple M4 Pro","Apple GPU"}){renderer.config.renderer_string=name;
-  Check(Common_CapturePerformancePresetSignals(got,error)&&got.appleGpu,"Apple Silicon is recognized by its active renderer name, Asahi included");}
+  Check(Common_CapturePerformancePresetSignals(got,error)&&got.appleGpu,"Apple Silicon is recognized by its active renderer name, Asahi included");
+  Check(std::string(opend3::DetectPerformancePreset(got).preset->name)=="balanced","Apple compatibility context keeps native classic quality");}
  for(const char* name:{"V3D 7.1.7.0","Mali-G610 (Panfrost)","FD618","NVIDIA Tegra Orin (nvgpu)/integrated"}){renderer.config.renderer_string=name;
   Check(Common_CapturePerformancePresetSignals(got,error)&&!got.appleGpu,"board GPUs are not Apple's");}
  renderer.config.renderer_string=nullptr;Check(Common_CapturePerformancePresetSignals(got,error)&&!got.appleGpu,"a missing renderer name is not Apple's");
@@ -201,9 +210,9 @@ int main(){
  Check(Common_CapturePerformancePresetSignals(got,error)&&!got.legacyRenderer&&!got.modernEffects,"missing optional FBOs do not rank classic throughput");
  raw.systemRamMB=0;
  Check(Common_CapturePerformancePresetSignals(got,error)&&got.systemRamMB==0&&std::string(opend3::DetectPerformancePreset(got).preset->name)=="performance","failed SDL RAM observation stays unknown without a fabricated 512 MiB fallback");
- raw.systemRamMB=16384;renderer.config.vidWidth=3840;renderer.config.vidHeight=2160;
+ raw.systemRamMB=16384;renderer.config.vidWidth=3840;renderer.config.vidHeight=2160;renderer.config.renderer_string="Apple M2 (G14G B1)"; // The integrated GPU whose tier a 4K drawable still lowers.
  Seed();Check(Common_AutoDetectPerformancePresetCommand({{"autoDetectPerformancePreset"}},true),"actual 4K classic auto command");
- Check(cvars.vars.at("r_screenFraction").value=="50"&&cvars.vars.at("r_postAA").value=="0"&&cvars.vars.at("com_performancePreset").value=="performance","console retains automatic scene/AA adjustments");
+ Check(std::find(cvars.calls.begin(),cvars.calls.end(),"r_screenFraction")==cvars.calls.end()&&cvars.vars.at("r_postAA").value=="0"&&cvars.vars.at("com_performancePreset").value=="performance","console keeps the render scale and the automatic AA adjustment");
  renderer.config.version_string="Vulkan";
  Check(Common_CapturePerformancePresetSignals(got,error)&&got.postAAAvailable&&got.modernEffects&&!got.legacyRenderer,"native Vulkan capability independent of GL flags");
  renderer.overrideConfig=false;
@@ -225,27 +234,43 @@ int main(){
   raw.modernEffects=true;raw.logicalCpus=8;raw.drawableWidth=1920;raw.drawableHeight=1080;
  };
  openD3PerformancePresetCVarBackup_t baseline[OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT];
+ idStr restart;
  bootstrap(baseline);
  opend3::CVarAssignmentCapture capture;capture.Begin(opend3::PerformancePresetTargets().data(),OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT,assigned);
- cvarSystem->SetCVarInteger("r_screenFraction",90,CVAR_ARCHIVE);
+ cvarSystem->SetCVarInteger("image_anisotropy",8,CVAR_ARCHIVE);
  cvarSystem->SetCVarInteger("r_multiSamples",0,CVAR_ARCHIVE); // autoexec value equal to bootstrap
  capture.End();cvars.calls.clear();
- Check(Common_ApplyStartupPerformancePreset(baseline,assigned),"actual initialized first-launch detection");
+ Check(Common_ApplyStartupPerformancePreset(baseline,assigned,restart),"actual initialized first-launch detection");
  Check(cvars.vars.at("com_performancePreset").value=="enhanced"&&cvars.vars.at("r_useShadowMap").value=="1","first launch uses canonical modern ladder");
- Check(cvars.vars.at("r_screenFraction").value=="90"&&cvars.vars.at("r_multiSamples").value=="0","configured and equal-valued autoexec overrides preserved");
+ Check(cvars.vars.at("image_anisotropy").value=="8"&&cvars.vars.at("r_multiSamples").value=="0","configured and equal-valued autoexec overrides preserved");
  bootstrap(baseline);raw.gpuClass=RendererGpuClass::Integrated;raw.drawableWidth=3840;raw.drawableHeight=2160;raw.modernEffects=false;
- Check(Common_ApplyStartupPerformancePreset(baseline,assigned)&&cvars.vars.at("r_screenFraction").value=="50"&&cvars.vars.at("r_postAA").value=="0","first launch retains the same automatic scene/AA recommendation");
+ Check(Common_ApplyStartupPerformancePreset(baseline,assigned,restart)&&std::find(cvars.calls.begin(),cvars.calls.end(),"r_screenFraction")==cvars.calls.end()&&cvars.vars.at("r_postAA").value=="0","first launch keeps the render scale and the same automatic AA recommendation");
  for(const auto* choice:{"minimum","quality","ultra"}){
   bootstrap(baseline);com_performancePreset.value=choice;
   capture.Begin(opend3::PerformancePresetTargets().data(),OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT,assigned);
   cvarSystem->SetCVarString("com_performancePreset",choice,CVAR_ARCHIVE);capture.End();
-  Check(Common_ApplyStartupPerformancePreset(baseline,assigned)&&cvars.vars.at("com_performancePreset").value==choice,"explicit first-launch profile respected including equal Minimum");
+  Check(Common_ApplyStartupPerformancePreset(baseline,assigned,restart)&&cvars.vars.at("com_performancePreset").value==choice,"explicit first-launch profile respected including equal Minimum");
  }
+ // The running devices take the preset as they stand (openPR06 issue #61): MSAA
+ // restarts only a window that carries the samples, or a pending module swap.
+ const auto explicitQuality=[&](rendererModuleApi_t api,bool windowSamples,bool reload){
+  bootstrap(baseline);com_performancePreset.value="quality";moduleStatus.activeApi=api;moduleReloadPending=reload;
+  cvars.vars["r_glWindowMultisample"].value=windowSamples?"1":"0";cvars.vars["r_glesContext"].value="0";
+  capture.Begin(opend3::PerformancePresetTargets().data(),OPEND3_PERFORMANCE_PRESET_TOUCHED_CVAR_COUNT,assigned);
+  cvarSystem->SetCVarString("com_performancePreset","quality",CVAR_ARCHIVE);capture.End();
+  const bool applied=Common_ApplyStartupPerformancePreset(baseline,assigned,restart)&&cvars.vars.at("r_multiSamples").value!="0";
+  moduleStatus.activeApi=RENDER_MODULE_API_GL;moduleReloadPending=false;return applied;
+ };
+ Check(explicitQuality(RENDER_MODULE_API_GL,false,false)&&restart.empty(),"OpenGL takes MSAA in its render targets without a restart");
+ Check(explicitQuality(RENDER_MODULE_API_VULKAN,true,false)&&restart.empty(),"Vulkan's single-sample swapchain never restarts for MSAA");
+ Check(explicitQuality(RENDER_MODULE_API_GL,true,false)&&restart=="vid_restart\n","an OpenGL window that carries the samples is rebuilt");
+ Check(explicitQuality(RENDER_MODULE_API_GLES,false,false)&&restart=="vid_restart\n","an OpenGL ES window always carries the samples");
+ Check(explicitQuality(RENDER_MODULE_API_VULKAN,false,true)&&restart=="vid_restart\n","a pending renderer module selection still reloads");
  bootstrap(baseline);renderer.initialized=false;
- Check(!Common_ApplyStartupPerformancePreset(baseline,assigned)&&cvars.calls.empty(),"unavailable first-launch observation does not invent a device");
+ Check(!Common_ApplyStartupPerformancePreset(baseline,assigned,restart)&&cvars.calls.empty(),"unavailable first-launch observation does not invent a device");
  renderer.initialized=true;
  bootstrap(baseline);cvars.refuse="r_ssao";
- Check(!Common_ApplyStartupPerformancePreset(baseline,assigned)&&cvars.vars.at("r_useShadowMap").value=="0","failed first-launch expansion rolls back");
+ Check(!Common_ApplyStartupPerformancePreset(baseline,assigned,restart)&&cvars.vars.at("r_useShadowMap").value=="0","failed first-launch expansion rolls back");
  std::printf("actual Common preset commands/observation: %d checks passed\n",checks);
 }
 '''
@@ -285,8 +310,13 @@ def programs():
  valid='namespace opend3::ui {\n'+ '\n'.join(function_body(doc,x) for x in ('bool Utf8(', 'bool ValidStateValue('))+'\n}\n'
  common=source('src/framework/Common.cpp');start=common.index('using openD3PerformancePreset_t =');end=common.index('static const char *commonCommandCompletionMatch',start)
  init=function_body(common,'void idCommonLocal::InitGame( void ) {')
- assert init.index('Common_ApplyStartupPerformancePreset( startupPresetBootstrap, startupPresetAssigned )')>init.index('session->Init();')
- assert init.index('OpenFileWrite( CONFIG_SPEC )')>init.index('Common_ApplyStartupPerformancePreset( startupPresetBootstrap, startupPresetAssigned )')
+ detect='Common_ApplyStartupPerformancePreset( startupPresetBootstrap, startupPresetAssigned, startupPresetRestart )'
+ # Detection runs once the device exists and before the interface, the game and
+ # the menu precache load, so their media loads once (openPR06 issue #61).
+ assert init.index('InitRenderSystem();')<init.index(detect)<init.index('uiManager->Init();')
+ assert init.index(detect)<init.index('session->Init();')<init.index('cmdSystem->BufferCommandText( CMD_EXEC_NOW, startupPresetRestart.c_str() );')
+ assert 'vid_restart\\ns_restart' not in init, 'a first launch restarts only what the running devices cannot take'
+ assert init.index('OpenFileWrite( CONFIG_SPEC )')>init.index(detect)
  assert 'sysDetect && !SafeMode() && fileSystem->ReadFile( CONFIG_FILE, NULL ) < 0' in init
  assert 'sysDetect && startupPresetReady && !startupRecovery' in init
  assert init.count('Common_BootstrapStartupPerformancePreset( startupPresetBootstrap )')==2
@@ -387,16 +417,21 @@ def main():
   if args.mutations:
    # Each altered production body/TU must compile, then fail a positive oracle.
    mutations=[
-    ('lattice-profile','native','src/framework/PerformancePreset.cpp','85, 0, 1, 60,','86, 0, 1, 60,'),
+    ('lattice-profile','native','src/framework/PerformancePreset.cpp','{ "performance", 1, "baseline",','{ "performance", 2, "baseline",'),
     ('detection-boundary','native','src/framework/PerformancePreset.cpp','ram>0&&ram<=4096','ram>0&&ram<4096'),
-    ('classic-uma-demotion','native','src/framework/PerformancePreset.cpp','tier=Balanced;result.reason=Reason::Shared;','tier=signals.modernEffects?Balanced:Performance;result.reason=Reason::Shared;'),
-    ('shadowless-floor','native','src/framework/PerformancePreset.cpp','{"r_shadows",preset.shadows}','{"r_shadows",1}'),
+    ('classic-uma-demotion','native','src/framework/PerformancePreset.cpp','tier=ownRule?Balanced:Low;result.reason=Reason::Shared;','tier=ownRule?(signals.modernEffects?Balanced:Performance):Low;result.reason=Reason::Shared;'),
+    ('pc-igpu-balanced','native','src/framework/PerformancePreset.cpp','tier=ownRule?Balanced:Low;result.reason=Reason::Shared;','tier=Balanced;result.reason=Reason::Shared;'),
+    ('apple-igpu-low','native','src/framework/PerformancePreset.cpp','const bool ownRule=signals.appleGpu||signals.mobile||','const bool ownRule=signals.mobile||'),
+    ('deck-igpu-low','native','src/framework/PerformancePreset.cpp','||signals.mobile||signals.steamDeck||armBoard;','||signals.mobile||armBoard;'),
+    ('shadowless-floor','native','src/framework/PerformancePreset.cpp','{"r_shadows",shadow.shadows}','{"r_shadows",1}'),
+    ('shadow-level-recipe','native','src/framework/PerformancePreset.cpp','{ "medium",   1, 1, 1, 2048,','{ "medium",   1, 1, 1, 1024,'),
+    ('shadow-level-of-tier','native','src/framework/PerformancePreset.cpp','ShadowQualityLow, 0,','ShadowQualityOriginal, 0,'),
+    ('shadow-custom-mix','native','src/framework/PerformancePreset.cpp','values.atlasSize==known.atlasSize&&',''),
     ('phone-keeps-shadows','native','src/framework/PerformancePreset.cpp','tier=signals.mobile?LowPower:Low;','tier=Low;'),
     ('top-tier-without-cpu','native','src/framework/PerformancePreset.cpp','if(signals.logicalCpus>=8&&signals.logicalCpus<=4096){','if(true){'),
     ('capacity-class','native','src/framework/PerformancePreset.cpp','else if(vram>=PerformancePresetVram12GiB)tier=Quality;','else if(vram>=PerformancePresetVram8GiB)tier=Quality;'),
     ('resolution-step','native','src/framework/PerformancePreset.cpp','ceiling=Balanced+capacity;','ceiling=Ultra;'),
     ('power-cap-ignored','native','src/framework/PerformancePreset.cpp','if(!powerLimited||signals.displayRefreshHz<result.maxFps)','if(true)'),
-    ('phone-scene-budget','native','src/framework/PerformancePreset.cpp','if(ram<PerformancePresetMobileFlagshipRamMB)budget','if(false)budget'),
     ('arm-board-ceiling','native','src/framework/PerformancePreset.cpp','if(armBoard&&tier>Performance)','if(false&&tier>Performance)'),
     ('arm-board-cap','native','src/framework/PerformancePreset.cpp','signals.mobile||armBoard;','signals.mobile;'),
     ('apple-gpu-ignored','common',None,'signals.appleGpu=RendererIsAppleGpu(config.renderer_string);','signals.appleGpu=false;'),
@@ -408,7 +443,6 @@ def main():
     ('wrong-owner','native','src/ui/application/SettingsTransaction.cpp','if (requestedOwner != owner) return Result','if (false) return Result'),
     ('host-extra-key','host',None,'candidate.size()!=opend3::PerformancePresetTargetCount','(candidate["r_brightness"]=1.0,candidate.size()!=opend3::PerformancePresetTargetCount+1)'),
     ('host-detection-ignored','host',None,'return BuildPerformancePresetPatch(resolved,patch,error);','return BuildPreset(detection.preset->name,patch,error);'),
-    ('scene-budget-ignored','native','src/framework/PerformancePreset.cpp','if(pixels*scale*scale<=budget*10000||scale==10)','if(true)'),
     ('unsupported-aa-enabled','native','src/framework/PerformancePreset.cpp','(signals.postAAAvailable||signals.modernEffects)?result.preset->postAA:0','result.preset->postAA'),
     ('common-detection-ignored','common','src/framework/PerformancePreset.cpp','output=resolved;return true;','output=*detection.preset;return true;'),
     ('marker-on-failure','common',None,'if ( applied ) {','if ( true ) {'),

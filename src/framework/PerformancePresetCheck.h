@@ -24,7 +24,7 @@ struct PerformancePresetCheck {
 	PerformancePresetReason reason = PerformancePresetReason::Unknown;
 	int systemRamMB = 0, videoRamMB = 0, logicalCpus = 0;
 	int drawableWidth = 0, drawableHeight = 0, displayRefreshHz = 0;
-	int screenFraction = 100, maxFps = 0, postAA = 0;
+	int maxFps = 0, postAA = 0;
 	std::string summary;           // the detection's reasoning, for the log
 };
 } // namespace opend3
@@ -37,8 +37,11 @@ bool Common_PerformancePresetCheckDue();
 // settings. Fails while no renderer can be observed.
 bool Common_DescribePerformancePresetCheck( opend3::PerformancePresetCheck &check, std::string &error );
 // Applies the detected preset and records the version. `changed` says whether
-// any setting moved, so the caller restarts the renderer and sound only then.
-bool Common_ApplyPerformancePresetCheck( bool &changed, std::string &error );
+// any setting moved. `restartCommands` receives the console commands for what
+// the running renderer and sound device cannot take as they stand (the rule a
+// first launch uses); it is empty when every changed setting applies live, as
+// nearly all do, and the caller then restarts nothing.
+bool Common_ApplyPerformancePresetCheck( bool &changed, std::string &error, std::string &restartCommands );
 // Records the current version without changing a setting ("keep").
 void Common_RecordPerformancePresetCheck( const char *answer );
 // Forgets the record, so the next start asks again.

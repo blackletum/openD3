@@ -142,6 +142,17 @@ bool VK_Exec_PrepareHDRExposureReadback();
 bool VK_Exec_TestReadFloatImage( idImage *image, idList<float> &values );
 // Explicit console capture: submit/wait/resume without presenting a partial frame.
 bool VK_Exec_ReadLinearScreenshot( idImage *image, idList<float> &values );
+
+// --- HDR display output (VK-08) ---
+// This frame is composed for an HDR swapchain and encoded by the output pass.
+bool VK_HDROutput_Active( void );
+// The main view as the tone map left it (a CopyRender image of this frame):
+// the output pass expands its highlights above SDR white. A second main view
+// in the same frame withdraws the reference, and the frame presents at SDR levels.
+void VK_HDROutput_SetSceneReference( idImage *image );
+// Writes the next presented image, decoded to linear Rec. 709 nits, as a PFM.
+bool VK_HDROutput_QueueCapture( const char *fileName );
+void VK_HDROutput_PrintInfo( void );
 // Raw RGBA8 mip zero, normalized to the image API's bottom-up row order.
 bool VK_Exec_ReadImageScreenshot( idImage *image, idList<byte> &pixels );
 // One level of a volume or array, every slice or layer,
@@ -176,6 +187,8 @@ bool				VK_Exec_BindTriGeometry( VkCommandBuffer cmd, int slot, const srfTriangl
 bool				VK_Exec_BindPreviousPositions( VkCommandBuffer cmd, int slot, const drawSurf_t *surf );
 // streams vertices into the frame's vertex ring and binds them as binding 0
 bool				VK_Exec_BindTransientVertices( VkCommandBuffer cmd, const void *data, int bytes );
+// RB_STD_ForceAmbient: r_forceAmbient's lift over the view's scissor
+bool				VK_Exec_DrawAmbientFloor( const viewDef_t *viewDef );
 void				VK_BuildSurfMVP( const viewDef_t *viewDef, const drawSurf_t *drawSurf, float outMvp[ 16 ] );
 void				VK_Exec_SetSurfScissor( VkCommandBuffer cmd, const viewDef_t *viewDef,
 							const drawSurf_t *drawSurf, int fbHeight );

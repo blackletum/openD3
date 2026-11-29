@@ -39,7 +39,7 @@ CATALOG = {
         "image_downSizeBump", "image_downSizeSpecular", "image_ignoreHighQuality", "image_writeGeneratedImages", "r_motionBlur",
         "r_shadowMapCSM", "r_shadowMapProjectedCSM", "r_shadowMapCascadeStabilize", "r_motionBlurObjectVectors",
         "r_shadowMapHashedAlpha", "r_shadowMapTranslucentReceivers", "r_useShadowMap", "s_useEAXReverb",
-        "r_shadowMapCharacterSelfShadow")},
+        "r_shadowMapCharacterSelfShadow", "r_depthOfField")},
     **{key: ("boolean", True) for key in ("r_shadowMapPointLights", "r_hdrSceneTarget")},
     **{key: ("number", 0) for key in (
         "r_brightness", "r_customHeight", "r_customWidth", "r_displayRefresh", "r_forceAmbient", "r_mode", "r_multiSamples",

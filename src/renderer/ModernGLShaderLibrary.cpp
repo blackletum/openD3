@@ -235,6 +235,11 @@ static void R_ModernGLShaderLibrary_BuildVertexSource( int glslVersion, modernGL
 		"uniform vec4 uLocalParams;\n"
 		"uniform vec4 uMaterialFlags;\n"
 		"uniform vec4 uMaterialEnhancement;\n"
+		// REN-02: a classic stage's texture matrices and vertex-colour mode, as
+		// offsets from identity so an unset uniform changes nothing. Rows 0-1
+		// are the diffuse matrix, 2-3 the bump matrix, 4 the vertex-colour
+		// scale and bias.
+		"uniform vec4 uClassicStage[5];\n"
 		"#define MODERN_HAS_DRAW_RECORDS %d\n"
 		"struct ModernDrawRecord {\n"
 		"    mat4 modelViewProjection;\n"
@@ -281,6 +286,8 @@ static void R_ModernGLShaderLibrary_BuildVertexSource( int glslVersion, modernGL
 		"    return ModernUniformDrawRecord();\n"
 		"}\n"
 		"out vec2 vTexCoord;\n"
+		"out vec2 vBumpTexCoord;\n"
+		"out vec3 vClassicTint;\n"
 		"out vec4 vVertexColor;\n"
 		"out vec3 vViewNormal;\n"
 		"out vec3 vViewTangent;\n"
@@ -307,7 +314,10 @@ static void R_ModernGLShaderLibrary_BuildVertexSource( int glslVersion, modernGL
 		"    vec3 rawBitangent = ModernSafeNormalize(localToView * attr_Tangent1, vec3(0.0, 1.0, 0.0));\n"
 		"    tangent = ModernSafeNormalize(tangent - normal * dot(normal, tangent), vec3(1.0, 0.0, 0.0));\n"
 		"    float signValue = dot(cross(normal, tangent), rawBitangent) < 0.0 ? -1.0 : 1.0;\n"
-		"    vTexCoord = attr_TexCoord0;\n"
+		"    vec4 classicUV = vec4(attr_TexCoord0, 0.0, 1.0);\n"
+		"    vTexCoord = attr_TexCoord0 + vec2(dot(classicUV, uClassicStage[0]), dot(classicUV, uClassicStage[1]));\n"
+		"    vBumpTexCoord = attr_TexCoord0 + vec2(dot(classicUV, uClassicStage[2]), dot(classicUV, uClassicStage[3]));\n"
+		"    vClassicTint = attr_Color.rgb * uClassicStage[4].x + vec3(1.0 + uClassicStage[4].y);\n"
 		"    vVertexColor = attr_Color;\n"
 		"    vViewNormal = normal;\n"
 		"    vViewTangent = tangent;\n"
@@ -413,6 +423,8 @@ static void R_ModernGLShaderLibrary_BuildFragmentBody( int glslVersion, modernGL
 		sharedHeader,
 		sizeof( sharedHeader ),
 		"in vec2 vTexCoord;\n"
+		"in vec2 vBumpTexCoord;\n"
+		"in vec3 vClassicTint;\n"
 		"in vec4 vVertexColor;\n"
 		"in vec3 vViewNormal;\n"
 		"in vec3 vViewTangent;\n"
@@ -460,7 +472,7 @@ static void R_ModernGLShaderLibrary_BuildFragmentBody( int glslVersion, modernGL
 		"}\n"
 		"vec3 ModernMaterialTangentNormal(void) {\n"
 		"    if (uMaterialFlags.x <= 0.5) { return vec3(0.0, 0.0, 1.0); }\n"
-		"    vec4 bumpSample = ModernSampleNormalTexture(vTexCoord);\n"
+		"    vec4 bumpSample = ModernSampleNormalTexture(vBumpTexCoord);\n"
 		"    if (uMaterialFlags.w >= 7.5) {\n"
 		"        int normalFormat = int(floor(uMaterialFlags.w - 9.0 + 0.5));\n"
 		"        if (normalFormat == 1) { vec2 xy = (bumpSample.rg * 2.0 - 1.0) * max(uLocalParams.w, 0.0); float z = sqrt(max(1.0 - dot(xy, xy), 0.0)); return ModernSafeNormal(vec3(xy, z)); }\n"
@@ -1888,7 +1900,7 @@ static void R_ModernGLShaderLibrary_BuildFragmentBody( int glslVersion, modernGL
 			"    vec3 lit = pbr ? ModernPBRSceneColor(ModernPBRIndirectSource(clusterPosition, materialNormal, ModernClusterFromEyeSpace(ModernSafeNormal(vViewNormal)), baseColor, pbrData.x, filteredRoughness, pbrData.z, clusterRange, baked)) + lightAccum + ModernPBRSceneColor(emissive) : baseColor * (lightScale + lightAccum * (0.30 + specular * 0.25)) + emissive;\n"
 			"    if (!pbr && uMaterialFlags.w == 1.0) lit = baseColor * lightAccum;\n"
 			"    if (!pbr && uMaterialFlags.w == 2.0) lit = texelFetch(uClassicLighting, ivec2(gl_FragCoord.xy), 0).rgb;\n"
-			"    if (!pbr && baked.x >= 0.0) lit += ModernBakedClamp(baseColor * baked.rgb, baked.w);\n"
+			"    if (!pbr && baked.x >= 0.0) lit += ModernBakedClamp(baseColor * vClassicTint * baked.rgb, baked.w);\n"
 			"    if (!pbr) lit = ModernClassicSceneColor(lit);\n"
 			"    if (pbr) lit = ModernClusterApplyFogAndBlend(lit, clusterRange, clusterLightCount, clusterPosition);\n"
 			"    int pbrDebug = int(floor(uDebugColor.a + 0.5));\n"
@@ -3150,6 +3162,7 @@ static bool R_ModernGLShaderLibrary_CreateProgram( int glslVersion, modernGLShad
 		info.permutation.debugMode,
 		info.permutation.tier );
 
+	const int programStartMs = Sys_Milliseconds();
 	char vertexSource[16384];
 	// The clustered fragment programs embed the whole PBR kernel; keep their
 	// source off the stack.
@@ -3245,6 +3258,12 @@ static bool R_ModernGLShaderLibrary_CreateProgram( int glslVersion, modernGLShad
 	}
 	R_ModernGLShaderLibrary_MarkKindReady( kind );
 	rg_modernGLShaderLibraryStats.frameConstantsReady = true;
+	const int programMs = Sys_Milliseconds() - programStartMs;
+	if ( programMs > rg_modernGLShaderLibraryStats.slowestProgramMilliseconds ) {
+		rg_modernGLShaderLibraryStats.slowestProgramMilliseconds = programMs;
+		idStr::Copynz( rg_modernGLShaderLibraryStats.slowestProgramName, info.name, sizeof( rg_modernGLShaderLibraryStats.slowestProgramName ) );
+	}
+	common->DPrintf( "Modern GL shader library: %s built in %d ms\n", info.name, programMs );
 	return true;
 }
 
@@ -3268,12 +3287,64 @@ void R_ModernGLShaderLibrary_Init( const renderBackendCaps_t &caps, const render
 	}
 
 	rg_modernGLShaderLibraryStats.initialized = true;
-	rg_modernGLShaderLibraryStats.validatedGLSLVersionCount = versionCount;
-	for ( int i = 0; i < versionCount; ++i ) {
-		for ( int kind = 0; kind < MODERN_GL_SHADER_PROGRAM_KIND_COUNT; ++kind ) {
-			R_ModernGLShaderLibrary_CreateProgram( versions[i], static_cast<modernGLShaderProgramKind_t>( kind ) );
+	// Every lookup draws with the highest tier that linked, so only that tier
+	// is built: with a cold driver cache the whole 56-program matrix took
+	// minutes, with no log output and a window that read as hung. A kind that
+	// fails there falls back to the next tier down, the program FindProgram
+	// would have picked, and a fallback that links is not counted as a failure
+	// (its compile log is still printed). r_rendererShaderAllTiers builds the
+	// whole matrix for validation, where every failure counts. Programs are
+	// built one at a time: compiling the heavy ones concurrently ran NVIDIA's
+	// compiler out of memory.
+	const bool allTiers = r_rendererShaderAllTiers.GetBool();
+	common->Printf(
+		"Modern GL shader library: building %d programs at GLSL %d%s; a cold driver shader cache can take a minute or more\n",
+		allTiers ? MODERN_GL_SHADER_PROGRAM_KIND_COUNT * versionCount : MODERN_GL_SHADER_PROGRAM_KIND_COUNT,
+		versions[versionCount - 1],
+		allTiers ? " and every lower tier" : "" );
+	const int libraryStartMs = Sys_Milliseconds();
+	if ( allTiers ) {
+		rg_modernGLShaderLibraryStats.validatedGLSLVersionCount = versionCount;
+		for ( int i = 0; i < versionCount; ++i ) {
+			for ( int kind = 0; kind < MODERN_GL_SHADER_PROGRAM_KIND_COUNT; ++kind ) {
+				R_ModernGLShaderLibrary_CreateProgram( versions[i], static_cast<modernGLShaderProgramKind_t>( kind ) );
+			}
 		}
+	} else {
+		bool linkedVersion[4] = { false, false, false, false };
+		for ( int kind = 0; kind < MODERN_GL_SHADER_PROGRAM_KIND_COUNT; ++kind ) {
+			const modernGLShaderProgramKind_t programKind = static_cast<modernGLShaderProgramKind_t>( kind );
+			const int failedBefore = rg_modernGLShaderLibraryStats.failedProgramCount;
+			for ( int i = versionCount - 1; i >= 0; --i ) {
+				if ( !R_ModernGLShaderLibrary_CreateProgram( versions[i], programKind ) ) {
+					continue;
+				}
+				if ( i != versionCount - 1 ) {
+					rg_modernGLShaderLibraryStats.fallbackProgramCount++;
+					common->Printf( "Modern GL shader library: %s did not build at GLSL %d and falls back to GLSL %d\n",
+						ModernGLShaderProgramKind_Name( programKind ), versions[versionCount - 1], versions[i] );
+				}
+				rg_modernGLShaderLibraryStats.failedProgramCount = failedBefore;
+				linkedVersion[i] = true;
+				break;
+			}
+		}
+		int linkedVersionCount = 0;
+		for ( int i = 0; i < versionCount; ++i ) {
+			linkedVersionCount += linkedVersion[i] ? 1 : 0;
+		}
+		rg_modernGLShaderLibraryStats.validatedGLSLVersionCount = linkedVersionCount;
 	}
+	rg_modernGLShaderLibraryStats.compileMilliseconds = Sys_Milliseconds() - libraryStartMs;
+	common->Printf(
+		"Modern GL shader library: built %d programs (%s, %d fallbacks, %d failures) in %d ms (slowest %s, %d ms)\n",
+		rg_modernGLShaderLibraryStats.programCount,
+		allTiers ? "all tiers" : "drawn tier",
+		rg_modernGLShaderLibraryStats.fallbackProgramCount,
+		rg_modernGLShaderLibraryStats.failedProgramCount,
+		rg_modernGLShaderLibraryStats.compileMilliseconds,
+		rg_modernGLShaderLibraryStats.slowestProgramName[0] ? rg_modernGLShaderLibraryStats.slowestProgramName : "none",
+		rg_modernGLShaderLibraryStats.slowestProgramMilliseconds );
 
 	if ( rg_modernGLShaderLibraryStats.programCount > 0
 		&& rg_modernGLShaderLibraryStats.failedProgramCount == 0

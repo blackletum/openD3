@@ -30,6 +30,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../snd_local.h"
 #include "../SoundSurround.h"
 #include "../SoundQueue.h"
+#include "../SoundSampleRepeat.h"
 #include "../SoundOutputRecovery.h"
 
 extern idCVar s_warnOnMissingSamples;
@@ -95,6 +96,32 @@ static int soundDeepRoutedQueueVoices = 0;
 #if OPEND3_OPENAL_CENTER_ROUTING_SUPPORTED
 static short soundRoutedQueueScratch[SOUND_QUEUE_MAX_FRAMES * 6];
 #endif
+
+/*
+========================
+SoundVoice_BufferData
+
+Every queue buffer's PCM goes to OpenAL through here. With s_retailUpsampling an 11 or
+22 kHz block is written with each frame repeated, at 44.1 kHz (SoundSampleRepeat.h); the
+queue sizes its blocks by the repeated bytes, so they fit the buffer the reservations count.
+========================
+*/
+static short soundRepeatQueueScratch[SOUND_QUEUE_MAX_FRAMES * 6];
+
+static void SoundVoice_BufferData( ALuint buffer, ALenum alFormat, const short* pcm, int frames, int channels, int sampleRate )
+{
+	const int repeat = soundSystemLocal.hardware.SampleRepeat( sampleRate );
+	const int samples = frames * channels;
+	if( repeat > 1 && samples > 0 && samples <= static_cast<int>( sizeof( soundRepeatQueueScratch ) / sizeof( short ) ) / repeat )
+	{
+		SoundRepeatFrames( pcm, frames, channels, repeat, soundRepeatQueueScratch );
+		alBufferData( buffer, alFormat, soundRepeatQueueScratch, samples * repeat * sizeof( short ), sampleRate * repeat );
+		return;
+	}
+	alBufferData( buffer, alFormat, pcm, samples * sizeof( short ), sampleRate );
+}
+static_assert( idSoundOggStream::AHEAD_BLOCKS >= MAX_QUEUED_BUFFERS,
+	"a streamed voice refills every queue buffer in one frame from blocks decoded ahead" );
 
 #if OPEND3_OPENAL_SOURCE_LATENCY_SUPPORTED
 static LPALGETSOURCEDVSOFT qalGetSourcedvSOFT = NULL;
@@ -465,7 +492,7 @@ int idSoundVoice_OpenAL::RoutedQueueFrames( int sampleRate )
 		deepRoutedQueue = true;
 		++soundDeepRoutedQueueVoices;
 	}
-	return SoundQueueFrames( sampleRate, SOUND_QUEUE_ROUTED_FRAME_BYTES,
+	return SoundQueueFrames( sampleRate, SOUND_QUEUE_ROUTED_FRAME_BYTES * soundSystemLocal.hardware.SampleRepeat( sampleRate ),
 		deepRoutedQueue ? SOUND_QUEUE_DEEP_ROUTED_BUFFER_BYTES : SOUND_QUEUE_BUFFER_BYTES );
 }
 
@@ -937,7 +964,7 @@ int idSoundVoice_OpenAL::RestartAt( int offsetSamples )
 				alSourcei( openalSource, AL_LOOPING, ( sample == loopingSample && loopingSample != NULL ? AL_TRUE : AL_FALSE ) );
 				if( bufferOffset > 0 )
 				{
-					alSourcei( openalSource, AL_SAMPLE_OFFSET, startSample );
+					alSourcei( openalSource, AL_SAMPLE_OFFSET, startSample * sample->openalRepeat );
 				}
 				if( CheckALErrors() != AL_NO_ERROR )
 				{
@@ -997,7 +1024,7 @@ int idSoundVoice_OpenAL::SubmitBuffer( idSoundSample_OpenAL* sample, int bufferN
 		alSourceQueueBuffers( openalSource, 1, &staticBuffer );
 		if( offset > 0 )
 		{
-			alSourcei( openalSource, AL_SAMPLE_OFFSET, offset );
+			alSourcei( openalSource, AL_SAMPLE_OFFSET, offset * sample->openalRepeat );
 		}
 		if( CheckALErrors() != AL_NO_ERROR )
 		{
@@ -1071,7 +1098,7 @@ int idSoundVoice_OpenAL::SubmitBuffer( idSoundSample_OpenAL* sample, int bufferN
 	}
 
 	const byte* audioData = reinterpret_cast<const byte*>( sampleBuffer.buffer ) + byteOffset;
-	int queueFrames = SoundQueueChunkFrames( sample->SampleRate(), bytesPerSample );
+	int queueFrames = SoundQueueChunkFrames( sample->SampleRate(), bytesPerSample * soundSystemLocal.hardware.SampleRepeat( sample->SampleRate() ) );
 #if OPEND3_OPENAL_CENTER_ROUTING_SUPPORTED
 	if( centerRouting )
 	{
@@ -1092,11 +1119,11 @@ int idSoundVoice_OpenAL::SubmitBuffer( idSoundSample_OpenAL* sample, int bufferN
 #if OPEND3_OPENAL_CENTER_ROUTING_SUPPORTED
 	if( centerRouting ) {
 		SoundRouteMonoToCenter( reinterpret_cast<const short*>( audioData ), submitSamples, centerChannel, soundRoutedQueueScratch );
-		alBufferData( streamBuffer, AL_FORMAT_51CHN16, soundRoutedQueueScratch, submitSamples * 6 * sizeof( short ), sample->SampleRate() );
+		SoundVoice_BufferData( streamBuffer, AL_FORMAT_51CHN16, soundRoutedQueueScratch, submitSamples, 6, sample->SampleRate() );
 	} else
 #endif
 	{
-		alBufferData( streamBuffer, sample->GetOpenALBufferFormat(), audioData, audioBytes, sample->SampleRate() );
+		SoundVoice_BufferData( streamBuffer, sample->GetOpenALBufferFormat(), reinterpret_cast<const short*>( audioData ), submitSamples, bytesPerSample / static_cast<int>( sizeof( short ) ), sample->SampleRate() );
 	}
 	if( CheckALErrors() != AL_NO_ERROR )
 	{
@@ -1117,7 +1144,7 @@ int idSoundVoice_OpenAL::StreamBlockFrames( idSoundSample_OpenAL* sample, int of
 	// Three independent buffers of about a third of a second each, irrespective
 	// of track length; the decoder hands out at most 4096 frames per call.
 	const int channels = Max( 1, sample->NumChannels() );
-	int queueFrames = SoundQueueChunkFrames( sample->SampleRate(), channels * static_cast<int>( sizeof( short ) ) );
+	int queueFrames = SoundQueueChunkFrames( sample->SampleRate(), channels * static_cast<int>( sizeof( short ) ) * soundSystemLocal.hardware.SampleRepeat( sample->SampleRate() ) );
 	int decodeCapacity = static_cast<int>( SOUND_QUEUE_BUFFER_BYTES / sizeof( short ) ) / channels;
 #if OPEND3_OPENAL_CENTER_ROUTING_SUPPORTED
 	if( centerRouting ) {
@@ -1128,7 +1155,7 @@ int idSoundVoice_OpenAL::StreamBlockFrames( idSoundSample_OpenAL* sample, int of
 	return Min( Min( queueFrames, decodeCapacity ), sample->playLength - offset );
 }
 
-bool idSoundVoice_OpenAL::PrepareStreamBlock( idSoundSample_OpenAL* sample, int offset )
+bool idSoundVoice_OpenAL::PrepareStreamBlock( idSoundSample_OpenAL* sample, int offset, bool decodeAhead )
 {
 	const int frames = StreamBlockFrames( sample, offset );
 	if( frames <= 0 ) return false;
@@ -1147,19 +1174,31 @@ bool idSoundVoice_OpenAL::PrepareStreamBlock( idSoundSample_OpenAL* sample, int 
 		if( !oggStream->Open( sample->streamName, shape ) ) return false;
 	}
 	switch( oggStream->PollBlock() ) {
-		case idSoundOggStream::BLOCK_PENDING:
-			return true;
 		case idSoundOggStream::BLOCK_FAILED:
 			return false;
 		case idSoundOggStream::BLOCK_READY:
-			if( oggStream->BlockFrame() == static_cast<unsigned int>( offset ) && oggStream->BlockRequestFrames() == frames ) return true;
-			// A block for another position (the routing changed its size): decode again.
-			oggStream->ConsumeBlock();
+			if( oggStream->BlockFrame() != static_cast<unsigned int>( offset ) || oggStream->BlockRequestFrames() != frames ) {
+				// Blocks for another position (the routing changed their size): decode
+				// again, once a decode still writing after them has landed.
+				if( oggStream->IsBlockPending() ) return true;
+				oggStream->DiscardBlocks();
+			}
 			break;
 		default:
 			break;
 	}
-	return oggStream->RequestBlock( static_cast<unsigned int>( offset ), frames );
+	if( oggStream->IsBlockPending() ) return true;
+	// With none ready, decode from offset into every block. Decoding ahead keeps every
+	// free block decoding after the ready ones, so each frame refills every queue
+	// buffer that played out, however long the frame was.
+	const bool ahead = oggStream->ReadyBlocks() > 0;
+	if( ahead && !decodeAhead ) return true;
+	const unsigned int from = ahead ? oggStream->AheadFrame() : static_cast<unsigned int>( offset );
+	if( oggStream->FreeBlocks() > 0 && from < static_cast<unsigned int>( sample->playLength ) ) {
+		oggStream->RequestBlock( from, StreamBlockFrames( sample, static_cast<int>( from ) ) );
+	}
+	// A failure after ready blocks surfaces once they have been queued.
+	return oggStream->BlockState() != idSoundOggStream::BLOCK_FAILED;
 }
 
 bool idSoundVoice_OpenAL::StreamBlockPending() const
@@ -1181,7 +1220,7 @@ bool idSoundVoice_OpenAL::QueueNextBuffer( ALuint streamBuffer )
 		idSoundSample_OpenAL* sample = nextQueuedSample;
 		// Opening, seeking and decoding run on a job worker. Until the block is
 		// ready nothing is queued; Update keeps the voice and queues it then.
-		if( !PrepareStreamBlock( sample, nextQueuedOffset ) ) { ResetQueuedBufferState(); return false; }
+		if( !PrepareStreamBlock( sample, nextQueuedOffset, false ) ) { ResetQueuedBufferState(); return false; }
 		if( oggStream->BlockState() != idSoundOggStream::BLOCK_READY ) return false;
 		const short* pcm = oggStream->Block();
 		const int frames = oggStream->BlockFrames();
@@ -1190,11 +1229,11 @@ bool idSoundVoice_OpenAL::QueueNextBuffer( ALuint streamBuffer )
 #if OPEND3_OPENAL_CENTER_ROUTING_SUPPORTED
 		if( centerRouting ) {
 			SoundRouteMonoToCenter( pcm, frames, centerChannel, soundRoutedQueueScratch );
-			alBufferData( streamBuffer, AL_FORMAT_51CHN16, soundRoutedQueueScratch, frames * 6 * sizeof( short ), sample->SampleRate() );
+			SoundVoice_BufferData( streamBuffer, AL_FORMAT_51CHN16, soundRoutedQueueScratch, frames, 6, sample->SampleRate() );
 		} else
 #endif
 		{
-			alBufferData( streamBuffer, sample->GetOpenALBufferFormat(), pcm, frames * channels * sizeof( short ), sample->SampleRate() );
+			SoundVoice_BufferData( streamBuffer, sample->GetOpenALBufferFormat(), pcm, frames, channels, sample->SampleRate() );
 		}
 		if( CheckALErrors() != AL_NO_ERROR ) { ResetQueuedBufferState(); return false; }
 		alSourceQueueBuffers( openalSource, 1, &streamBuffer );
@@ -1205,9 +1244,10 @@ bool idSoundVoice_OpenAL::QueueNextBuffer( ALuint streamBuffer )
 		nextQueuedOffset += frames;
 		if( nextQueuedOffset >= sample->playLength ) AdvanceQueuedBuffer();
 		if( nextQueuedSample != NULL && nextQueuedSample->IsStreamed() ) {
-			// Decode the following block while this one plays. A failure here
-			// surfaces at the next queue attempt, after the queued audio.
-			PrepareStreamBlock( nextQueuedSample, nextQueuedOffset );
+			// With no block left ready, decode the next ones now. Update decodes ahead
+			// once its queue is full, so one decode covers every block this frame freed.
+			// A failure surfaces at the next queue attempt, after the queued audio.
+			PrepareStreamBlock( nextQueuedSample, nextQueuedOffset, false );
 		} else {
 			// Ended, or looping on a resident buffer: free the decoder now.
 			idSoundOggStream::Release( oggStream );
@@ -1373,6 +1413,13 @@ bool idSoundVoice_OpenAL::Update()
 				continue;
 			}
 			break;
+		}
+		if( nextQueuedSample != NULL && nextQueuedSample->IsStreamed() )
+		{
+			// Keep decoding ahead while the queue is full, so the next frame refills
+			// every buffer that plays out meanwhile, however long this frame is. A
+			// failure surfaces at the next queue attempt.
+			PrepareStreamBlock( nextQueuedSample, nextQueuedOffset, true );
 		}
 	}
 	else

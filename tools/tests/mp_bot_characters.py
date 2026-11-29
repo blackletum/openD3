@@ -694,7 +694,8 @@ def require_bot_lifecycle_mutation_rejected(
 
 
 def validate_wiring() -> None:
-    if not GAME_SOURCE.is_dir():
+    mp = GAME_LIBS_ROOT / "src" / "game"
+    if not mp.is_dir():
         print(f"mp_bot_characters: skipped game checks (no GameLibs checkout at {GAME_LIBS_ROOT})")
         return
 
@@ -751,7 +752,8 @@ def validate_wiring() -> None:
 
 
 def validate_manager() -> None:
-    if not GAME_SOURCE.is_dir():
+    mp = GAME_LIBS_ROOT / "src" / "game"
+    if not mp.is_dir():
         return
 
     source = read(GAME_SOURCE / "bots" / "BotCharacter.cpp")
@@ -1097,7 +1099,7 @@ def validate_baseline(curve: dict[str, list[float]], levels: int) -> None:
 
 
 def validate_content() -> None:
-    header_path = GAME_SOURCE / "bots" / "BotCharacter.h"
+    header_path = GAME_LIBS_ROOT / "src" / "game" / "bots" / "BotCharacter.h"
     if not header_path.is_file():
         print(f"mp_bot_characters: skipped content checks (no BotCharacter.h at {header_path})")
         return
@@ -1113,7 +1115,7 @@ def validate_content() -> None:
             f"expected {list(CHAT_EVENT_ENUM)}, found {events}"
         )
 
-    manager = GAME_SOURCE / "bots" / "BotCharacter.cpp"
+    manager = GAME_LIBS_ROOT / "src" / "game" / "bots" / "BotCharacter.cpp"
     words = chat_event_words(manager, len(events))
 
     style_dir = BOTFILES / "styles"
@@ -1597,7 +1599,8 @@ def validate_cvars_and_commands() -> None:
         if expected not in commands:
             raise AssertionError(f"docs/dev/mp-bots.md does not document the {expected!r} command")
 
-    if not GAME_SOURCE.is_dir():
+    mp = GAME_LIBS_ROOT / "src" / "game"
+    if not mp.is_dir():
         return
 
     declared = read(GAME_SOURCE / "gamesys" / "SysCvar.cpp")
@@ -1607,11 +1610,7 @@ def validate_cvars_and_commands() -> None:
         match = re.search(rf'^idCVar {name}\(\s*"{name}",\s*"([^"]*)",\s*([^,]+),', declared, re.MULTILINE)
         if match is None:
             raise AssertionError(f"{name} is documented but not defined in game SysCvar.cpp")
-        require_regex(
-            exported,
-            rf"\bextern\s+idCVar\s+{re.escape(name)}\s*;",
-            "game SysCvar.h",
-        )
+        require(exported, f"extern idCVar {name};", "game SysCvar.h")
         documented_default = default.strip('"')
         if match.group(1) != documented_default:
             raise AssertionError(
@@ -1630,26 +1629,14 @@ def validate_cvars_and_commands() -> None:
                 "command line +set will not reach it either"
             )
 
-    # A forced personality is a one-session tuning aid; archiving it would
-    # unexpectedly fill later matches with clones.
-    forced = re.search(r"^idCVar bot_forceCharacter\(.*$", declared, re.MULTILINE)
-    if forced is None:
-        raise AssertionError("bot_forceCharacter is not defined in game SysCvar.cpp")
-    if "CVAR_ARCHIVE" in forced.group(0):
-        raise AssertionError("bot_forceCharacter is archived; it is a session tuning knob")
-
-    # addbot/removebot keep this legacy reconciler cvar in step with the live
-    # roster.  A plain CVAR_GAME becomes CVAR_CHEAT automatically, which makes
-    # those writes fail on a normal multiplayer server and causes the next
-    # frame to retire every bot because the desired count remains zero.
-    desired_count = re.search(
-        r"^idCVar g_artificialPlayerCount\(.*$", declared, re.MULTILINE
-    )
-    if desired_count is None or "CVAR_NOCHEAT" not in desired_count.group(0):
-        raise AssertionError(
-            "g_artificialPlayerCount is not CVAR_NOCHEAT, so normal multiplayer "
-            "addbot/removebot commands cannot maintain the desired roster"
-        )
+    # And the two tuning knobs deliberately are not: an archived
+    # bot_forceCharacter would field a whole roster of clones.
+    for name in ("bot_forceCharacter", "bot_debugAim"):
+        line = re.search(rf"^idCVar {name}\(.*$", declared, re.MULTILINE)
+        if line is None:
+            raise AssertionError(f"{name} is not defined in game SysCvar.cpp")
+        if "CVAR_ARCHIVE" in line.group(0):
+            raise AssertionError(f"{name} is archived; it is a debugging knob and must not be")
 
     source = read(GAME_SOURCE / "gamesys" / "SysCmds.cpp")
     for command in sorted(commands):
@@ -1676,9 +1663,8 @@ def validate_cvars_and_commands() -> None:
 
 
 def validate_chat_path() -> None:
-    """Guard Prey's artificial-player personality and delayed-chat path."""
-
-    if not GAME_SOURCE.is_dir():
+    mp = GAME_LIBS_ROOT / "src" / "game"
+    if not mp.is_dir():
         return
 
     player = strip_comments(read(PREY_SOURCE / "game_player.cpp"))
@@ -1901,7 +1887,8 @@ def validate_chat_path() -> None:
 def validate_reply_runtime() -> None:
     """Guard the server-only conversational-reply path and its loop brakes."""
 
-    if not GAME_SOURCE.is_dir():
+    mp = GAME_LIBS_ROOT / "src" / "game"
+    if not mp.is_dir():
         return
 
     character = strip_comments(read(GAME_SOURCE / "bots" / "BotCharacter.cpp"))

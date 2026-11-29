@@ -567,6 +567,11 @@ def validate_fast_stage_cross_platform_policy() -> None:
         "game_x64.pdb",
         "game_x64.so",
         "game_x64.dylib",
+        # an older build's split modules are never copied forward
+        "game-sp_x64.dll",
+        "game-sp_x64.pdb",
+        "game-mp_x64.so",
+        "game-mp_x64.dylib",
         "mod.json",
         "pak0.pk4",
         "pak1.pk4",
@@ -664,6 +669,9 @@ def validate_fast_stage_cross_platform_policy() -> None:
         cleanup_root / "renderer-vk_x64.dylib",
         cleanup_game / "game_x64.so",
         cleanup_game / "game_x64.dylib",
+        # the retired split modules of an older build are removed on every host
+        cleanup_game / "game-sp_x64.dll",
+        cleanup_game / "game-mp_x64.pdb",
     )
     for path in (*foreign_paths, retained_root, retained_game):
         write_file(path)
@@ -1234,6 +1242,12 @@ def validate_windows_runtime_staging_guards() -> None:
         f"renderer-{renderer}_{arch}.dll.mainbak"
         for renderer in ("gl", "vk")
         for arch in ("x86", "x64", "arm64")
+    } | {
+        # one game_<arch> module replaced the split game-sp/game-mp modules
+        f"baseod3/game-{kind}_{arch}.{extension}"
+        for kind in ("sp", "mp")
+        for arch in ("x86", "x64", "arm64")
+        for extension in ("dll", "pdb")
     }
     if set(WINDOWS_RUNTIME.WINDOWS_STALE_STAGE_FILE_MANIFEST) != expected_stale_stage_files:
         raise AssertionError("Windows stage cleanup must remain an exact stale-file allowlist")
@@ -1247,8 +1261,11 @@ def validate_windows_runtime_staging_guards() -> None:
     current_client = hygiene_root / "openD3-client_x64.exe"
     current_renderer = hygiene_root / "renderer-vk_x64.dll"
     unlisted_extensionless = hygiene_root / "openD3-client_custom"
+    retired_game = hygiene_root / "baseod3" / "game-mp_x64.dll"
+    current_game = hygiene_root / "baseod3" / "game_x64.dll"
     empty_skins = hygiene_root / "baseod3" / "skins"
-    for path in (stale_client, stale_dedicated, stale_backup, current_client, current_renderer, unlisted_extensionless):
+    for path in (stale_client, stale_dedicated, stale_backup, current_client, current_renderer, unlisted_extensionless,
+                 retired_game, current_game):
         write_file(path)
     empty_skins.mkdir(parents=True)
 
@@ -1257,14 +1274,15 @@ def validate_windows_runtime_staging_guards() -> None:
         "openD3-client_x64",
         "openD3-ded_x64",
         "renderer-vk_x64.dll.mainbak",
+        "baseod3/game-mp_x64.dll",
     }:
         raise AssertionError(f"unexpected Windows stale-stage cleanup result: {hygiene_result!r}")
     if hygiene_result["removed_empty_directories"] != ["baseod3/skins"]:
         raise AssertionError(f"empty Windows stage directory was not pruned: {hygiene_result!r}")
-    for removed_path in (stale_client, stale_dedicated, stale_backup, empty_skins):
+    for removed_path in (stale_client, stale_dedicated, stale_backup, retired_game, empty_skins):
         if removed_path.exists() or removed_path.is_symlink():
             raise AssertionError(f"known stale Windows stage entry was retained: {removed_path}")
-    for preserved_path in (current_client, current_renderer, unlisted_extensionless):
+    for preserved_path in (current_client, current_renderer, unlisted_extensionless, current_game):
         if not preserved_path.is_file():
             raise AssertionError(f"Windows stage cleanup removed an unlisted runtime entry: {preserved_path}")
 
@@ -1605,6 +1623,24 @@ def validate_layer_retirement() -> None:
             raise AssertionError('layer retirement accepted a symlink')
         assert link.is_symlink() and (outside / 'game-sp_x64.dll').read_bytes() == b'preserve'
         link.unlink()
+
+    # One game_<arch> module replaced the split modules: an install retires the
+    # old names from baseod3 (and an Android stage's lib) but keeps the directory,
+    # the current module and everything else.
+    from retire_game_layers import retire_split_game_modules
+    stage = WORK / 'retire-split'
+    for name in ('baseod3/game-sp_x64.dll', 'baseod3/game-sp_x64.pdb', 'baseod3/game-mp_x64.dll',
+                 'baseod3/game-mp_arm64.dylib', 'lib/libgame-sp_arm64.so', 'lib/libgame-mp_arm64.so'):
+        write_file(stage / name, b'retired module')
+    for name in ('baseod3/game_x64.dll', 'baseod3/game_x64.pdb', 'baseod3/pak0.pk4', 'baseod3/game-sp_custom.txt',
+                 'lib/libgame_arm64.so'):
+        write_file(stage / name, b'current file')
+    assert len(retire_split_game_modules(stage)) == 6
+    assert retire_split_game_modules(stage) == []
+    for name in ('baseod3/game_x64.dll', 'baseod3/game_x64.pdb', 'baseod3/pak0.pk4', 'baseod3/game-sp_custom.txt',
+                 'lib/libgame_arm64.so'):
+        assert (stage / name).read_bytes() == b'current file'
+    assert retire_split_game_modules(WORK / 'retire-split-missing') == []
 
 def main() -> None:
     shutil.rmtree(WORK, ignore_errors=True)

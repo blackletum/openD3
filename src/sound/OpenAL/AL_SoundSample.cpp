@@ -36,9 +36,11 @@ If you have questions concerning this license or the applicable additional terms
 #include <stdint.h>
 #include "../SoundVorbisStream.h"
 #include "../SoundMemoryBudget.h"
+#include "../SoundMemoryClass.h"
 #include "../SoundQueue.h"
 // openD3: libvorbisfile recovers retail Prey Oggs that stb_vorbis stops on.
 #include <vorbis/vorbisfile.h>
+#include "../SoundSampleRepeat.h"
 static_assert( SoundVorbisStream::ChunkFrames == SOUND_QUEUE_DECODE_FRAMES,
 	"voice queues fill a buffer in decoder-sized reads" );
 static_assert( SoundVorbisStream::ChunkFrames * 6 * sizeof( short ) == SOUND_QUEUE_BUFFER_BYTES,
@@ -240,9 +242,33 @@ static unsigned int SoundSample_RecoverOggWithVorbisFile( const char* filename, 
 	return frames;
 }
 
-idCVar s_audioMemoryMB( "s_audioMemoryMB", "256", CVAR_SOUND | CVAR_ARCHIVE | CVAR_INTEGER,
-	"MiB cap for managed audio payloads, decoders and conservative queue/scratch reservations; excludes provider internals and metadata", 32, 2048 );
+idCVar s_audioMemoryMB( "s_audioMemoryMB", "0", CVAR_SOUND | CVAR_ARCHIVE | CVAR_INTEGER,
+	"MiB cap for managed audio payloads, decoders and conservative queue/scratch reservations; excludes provider internals and metadata; 0 follows s_audioMemoryClass", 0, 2048 );
+idCVar s_audioMemoryClass( "s_audioMemoryClass", "auto", CVAR_SOUND,
+	"device class whose audio memory budgets apply where a budget cvar is 0: auto, desktop, mobile or constrained-mobile (listSounds reports them)" );
 static SoundMemoryBudget soundMemory;
+// Admission also runs on decode workers, so the first reader may be one of them.
+static std::atomic<int> soundMemorySystemRamMB( -1 );
+static int SoundMemory_SystemRamMB() {
+	int ram = soundMemorySystemRamMB.load( std::memory_order_relaxed );
+	if( ram < 0 ) {
+		ram = Sys_GetSystemRam();
+		soundMemorySystemRamMB.store( ram, std::memory_order_relaxed );
+	}
+	return ram;
+}
+static SoundMemoryClass SoundMemory_Class() {
+	SoundMemoryClass memoryClass = SoundMemoryClass::Desktop;
+	if( SoundMemoryClassFromName( s_audioMemoryClass.GetString(), memoryClass ) ) return memoryClass;
+#if defined(__ANDROID__)
+	return SoundMemoryClassify( true, SoundMemory_SystemRamMB() );
+#else
+	return SoundMemoryClassify( false, SoundMemory_SystemRamMB() );
+#endif
+}
+static int SoundMemory_PayloadMB() {
+	return SoundMemoryBudgetMB( s_audioMemoryMB.GetInteger(), SoundMemoryClassBudgets( SoundMemory_Class() ).payloadMB, 32, 2048 );
+}
 // All 96 hardware voices can retain three queue buffers of one 4096-frame 5.1
 // block each (SOUND_QUEUE_BUFFER_BYTES; mono and stereo fit more frames), and the
 // deep centre-routed slots their larger buffers plus routing scratch (asserted
@@ -254,7 +280,7 @@ static uint64 soundMemoryRejected = 0;
 static bool soundMemoryReclaiming = false;
 static void SoundMemoryReclaim();
 static bool SoundMemoryAcquire( uint64 bytes ) {
-	const uint64 limit = static_cast<uint64>( idMath::ClampInt( 32, 2048, s_audioMemoryMB.GetInteger() ) ) * 1024 * 1024 - SOUND_MEMORY_FIXED_BYTES;
+	const uint64 limit = static_cast<uint64>( SoundMemory_PayloadMB() ) * 1024 * 1024 - SOUND_MEMORY_FIXED_BYTES;
 	if( soundMemory.Acquire( bytes, limit ) ) return true;
 	if( !soundMemoryReclaiming ) {
 		soundMemoryReclaiming = true;
@@ -262,7 +288,7 @@ static bool SoundMemoryAcquire( uint64 bytes ) {
 		soundMemoryReclaiming = false;
 		if( soundMemory.Acquire( bytes, limit ) ) return true;
 	}
-	if( soundMemoryRejected++ == 0 ) idLib::Warning( "Audio payload budget exhausted (s_audioMemoryMB=%d); retaining active audio and refusing new allocations. Further refusals are counted by listSounds.", s_audioMemoryMB.GetInteger() );
+	if( soundMemoryRejected++ == 0 ) idLib::Warning( "Audio payload budget exhausted (%d MiB); retaining active audio and refusing new allocations. Further refusals are counted by listSounds.", SoundMemory_PayloadMB() );
 	return false;
 }
 static void SoundMemoryRelease( uint64 bytes ) { soundMemory.Release( bytes ); }
@@ -289,16 +315,20 @@ static_assert( MAX_HARDWARE_VOICES * 2ULL * MAX_QUEUED_BUFFERS * SOUND_QUEUE_BUF
 	SOUND_QUEUE_DEEP_ROUTED_VOICES * static_cast<uint64>( MAX_QUEUED_BUFFERS ) * ( SOUND_QUEUE_DEEP_ROUTED_BUFFER_BYTES - SOUND_QUEUE_BUFFER_BYTES ) +
 	SOUND_QUEUE_MAX_FRAMES * 7ULL * sizeof( short ) + 2 * 1024 * 1024 <= SOUND_MEMORY_FIXED_BYTES,
 	"the fixed audio reservation must cover every voice queue, the deep routed slots and their scratch" );
-idCVar s_streamMemoryMB( "s_streamMemoryMB", "32", CVAR_SOUND | CVAR_ARCHIVE | CVAR_INTEGER,
-	"MiB reserved for active Vorbis decoders, input caches and three PCM queue buffers per voice", 8, 256 );
+idCVar s_streamMemoryMB( "s_streamMemoryMB", "0", CVAR_SOUND | CVAR_ARCHIVE | CVAR_INTEGER,
+	"MiB reserved for active Vorbis decoders, input caches, three PCM queue buffers and three decoded blocks per voice; 0 follows s_audioMemoryClass", 0, 256 );
+static int SoundMemory_StreamMB() {
+	return SoundMemoryBudgetMB( s_streamMemoryMB.GetInteger(), SoundMemoryClassBudgets( SoundMemory_Class() ).streamMB, 8, 256 );
+}
 static uint64 soundStreamBytes = 0, soundStreamPeakBytes = 0;
 static unsigned int soundStreamRejected = 0;
 // Includes the decode/routing scratch, the three OpenAL queue buffers (each at
-// most one 4096-frame 5.1 block, SOUND_QUEUE_BUFFER_BYTES) and conservative VFS
-// zip/inflate bookkeeping. OpenAL implementation-private overhead is separate.
+// most one 4096-frame 5.1 block, SOUND_QUEUE_BUFFER_BYTES), the blocks decoded
+// ahead of them and conservative VFS zip/inflate bookkeeping. OpenAL
+// implementation-private overhead is separate.
 static const uint64 SOUND_STREAM_BYTES = SoundVorbisStream::ArenaBytes + sizeof( SoundVorbisStream ) +
 	SoundVorbisStream::ChunkFrames * ( 2 + 4 * 6 ) * sizeof( short ) + 128 * 1024 +
-	idSoundOggStream::BLOCK_SAMPLES * sizeof( short );
+	idSoundOggStream::AHEAD_BLOCKS * idSoundOggStream::BLOCK_SAMPLES * sizeof( short );
 static_assert( idSoundOggStream::BLOCK_SAMPLES >= SOUND_QUEUE_BUFFER_BYTES / static_cast<int>( sizeof( short ) ) &&
 	idSoundOggStream::BLOCK_SAMPLES >= SOUND_QUEUE_MAX_FRAMES, "a stream block holds one queue buffer, interleaved or centre-routed mono" );
 
@@ -319,7 +349,8 @@ static int SoundStream_ReadAt( void* user, unsigned int offset, void* data, int 
 }
 
 idSoundOggStream::idSoundOggStream() : file( NULL ), decoder( NULL ), list( NULL ), state( BLOCK_IDLE ), fileLength( 0 ), requestTime( 0 ),
-	decoderOpen( false ), outcome( DECODE_NONE ), decoderError( 0 ), position( 0 ), requestFrame( 0 ), requestFrames( 0 ), decodedFrames( 0 ), decodeMs( 0 ) {}
+	head( 0 ), ready( 0 ), jobSlot( 0 ), jobBlocks( 0 ), jobFrame( 0 ), jobFrames( 0 ),
+	decoderOpen( false ), outcome( DECODE_NONE ), decoderError( 0 ), position( 0 ), jobDecoded( 0 ), decodeMs( 0 ) {}
 idSoundOggStream::~idSoundOggStream() { Close(); }
 void idSoundOggStream::Close() {
 	if( list != NULL ) {
@@ -337,7 +368,8 @@ void idSoundOggStream::Close() {
 		SoundMemoryRelease( SOUND_STREAM_BYTES );
 	}
 	if( file != NULL ) { fileSystem->CloseFile( file ); file = NULL; }
-	state = BLOCK_IDLE; decoderOpen = false; outcome = DECODE_NONE; position = 0; decodedFrames = 0; requestTime = 0;
+	state = BLOCK_IDLE; decoderOpen = false; outcome = DECODE_NONE; position = 0; jobDecoded = 0; requestTime = 0;
+	head = 0; ready = 0; jobBlocks = 0;
 }
 bool idSoundOggStream::Open( const char* filename, const idSoundOggStreamShape& expected ) {
 	Close();
@@ -345,7 +377,7 @@ bool idSoundOggStream::Open( const char* filename, const idSoundOggStreamShape& 
 	shape = expected;
 	state = BLOCK_FAILED;
 	if( shape.channels < 1 || shape.channels > 2 || shape.rate <= 0 || shape.frames == 0 ) return false;
-	const uint64 budget = static_cast<uint64>( idMath::ClampInt( 8, 256, s_streamMemoryMB.GetInteger() ) ) * 1024 * 1024;
+	const uint64 budget = static_cast<uint64>( SoundMemory_StreamMB() ) * 1024 * 1024;
 	if( soundStreamBytes > budget || SOUND_STREAM_BYTES > budget - soundStreamBytes ) {
 		++soundStreamRejected;
 		return false;
@@ -363,15 +395,16 @@ bool idSoundOggStream::Open( const char* filename, const idSoundOggStreamShape& 
 	++soundStreamStarts;
 	return true;
 }
-// Runs on a job worker, or inline. Touches only this stream's decoder, file and block.
+// Runs on a job worker, or inline. Touches only this stream's decoder, file and the
+// free blocks this decode was given; the main thread reads only the ready ones.
 void idSoundOggStream::Decode( const idJobContext* context ) {
 	const int began = Sys_Milliseconds();
-	DecodeBlock( context );
+	DecodeBlocks( context );
 	decodeMs = Sys_Milliseconds() - began;
 }
-void idSoundOggStream::DecodeBlock( const idJobContext* context ) {
+void idSoundOggStream::DecodeBlocks( const idJobContext* context ) {
 	outcome = DECODE_NONE;
-	decodedFrames = 0;
+	jobDecoded = 0;
 	if( context != NULL && context->IsCancellationRequested() ) return;
 	if( !decoderOpen ) {
 		if( !decoder->Open( SoundStream_ReadAt, file, fileLength ) ) {
@@ -387,31 +420,49 @@ void idSoundOggStream::DecodeBlock( const idJobContext* context ) {
 		decoderOpen = true;
 		position = 0;
 	}
-	if( position != requestFrame ) {
-		if( context != NULL && context->IsCancellationRequested() ) return;
-		if( !decoder->Seek( requestFrame ) ) { outcome = DECODE_SEEK_FAILED; return; }
-		position = requestFrame;
+	// Consecutive blocks: only the first can need a seek. A decode cancelled or ended
+	// after some blocks keeps those (READY); the cursor stays exact for the next one.
+	for( int b = 0; b < jobBlocks; ++b ) {
+		const int slot = ( jobSlot + b ) % AHEAD_BLOCKS;
+		const unsigned int frame = jobFrame + static_cast<unsigned int>( b * jobFrames );
+		const int wanted = static_cast<int>( Min( static_cast<unsigned int>( jobFrames ), shape.frames - frame ) );
+		if( position != frame ) {
+			if( context != NULL && context->IsCancellationRequested() ) return;
+			if( !decoder->Seek( frame ) ) { outcome = jobDecoded > 0 ? DECODE_READY : DECODE_SEEK_FAILED; return; }
+			position = frame;
+		}
+		short* block = blocks[slot];
+		int frames = 0;
+		while( frames < wanted ) {
+			// A cancelled block keeps an exact cursor; the next request seeks from it.
+			if( context != NULL && context->IsCancellationRequested() ) return;
+			const int count = decoder->Read( block + frames * shape.channels, Min( static_cast<int>( SoundVorbisStream::ChunkFrames ), wanted - frames ) );
+			if( count <= 0 ) break;
+			frames += count;
+			position += count;
+		}
+		if( frames <= 0 ) { outcome = jobDecoded > 0 ? DECODE_READY : DECODE_EMPTY; return; }
+		blockFrame[slot] = frame;
+		blockRequestFrames[slot] = wanted;
+		blockDecodedFrames[slot] = frames;
+		++jobDecoded;
+		outcome = DECODE_READY;
+		// A short block is a damaged end: nothing is decoded after it.
+		if( frames < wanted ) return;
 	}
-	int frames = 0;
-	while( frames < requestFrames ) {
-		// A cancelled block keeps an exact cursor; the next request seeks from it.
-		if( context != NULL && context->IsCancellationRequested() ) return;
-		const int count = decoder->Read( block + frames * shape.channels, Min( static_cast<int>( SoundVorbisStream::ChunkFrames ), requestFrames - frames ) );
-		if( count <= 0 ) break;
-		frames += count;
-		position += count;
-	}
-	decodedFrames = frames;
-	outcome = frames > 0 ? DECODE_READY : DECODE_EMPTY;
 }
 void idSoundOggStream::DecodeJob( const idJobContext& context ) {
 	static_cast<idSoundOggStream*>( context.data )->Decode( &context );
 }
 // Main thread, once the decode has finished or did not run.
-void idSoundOggStream::FinishBlock() {
+void idSoundOggStream::FinishBlock( bool worker ) {
+	// The decoded blocks follow the ready ones.
+	ready += jobDecoded;
+	( worker ? soundStreamWorkerBlocks : soundStreamInlineBlocks ) += static_cast<unsigned int>( jobDecoded );
+	jobDecoded = 0;
 	switch( outcome ) {
 		case DECODE_READY:
-			state = BLOCK_READY;
+			state = BLOCK_IDLE;
 			if( requestTime != 0 ) {
 				// The wait covers the job queue and the frame that polls it; the decode
 				// covers the worker's header parse, seek and first block.
@@ -421,10 +472,10 @@ void idSoundOggStream::FinishBlock() {
 				soundStreamStartDecodeTotalMs += static_cast<uint64>( Max( 0, decodeMs ) );
 				if( waited > soundStreamStartWaitMaxMs ) {
 					soundStreamStartWaitMaxMs = waited;
-					soundStreamSlowestStart = va( "%s at frame %u (decode %d ms)", name.c_str(), requestFrame, decodeMs );
+					soundStreamSlowestStart = va( "%s at frame %u (decode %d ms)", name.c_str(), jobFrame, decodeMs );
 				}
 				soundStreamStartDecodeMaxMs = Max( soundStreamStartDecodeMaxMs, decodeMs );
-				if( s_debugHardware.GetBool() ) idLib::Printf( "Vorbis stream start: %s at frame %u waited %d ms (decode %d ms)\n", name.c_str(), requestFrame, waited, decodeMs );
+				if( s_debugHardware.GetBool() ) idLib::Printf( "Vorbis stream start: %s at frame %u waited %d ms (decode %d ms)\n", name.c_str(), jobFrame, waited, decodeMs );
 				requestTime = 0;
 			}
 			break;
@@ -437,7 +488,7 @@ void idSoundOggStream::FinishBlock() {
 			state = BLOCK_FAILED;
 			break;
 		default:
-			if( s_debugHardware.GetBool() ) idLib::Printf( "Vorbis stream '%s' failed at frame %u (%d)\n", name.c_str(), requestFrame, static_cast<int>( outcome ) );
+			if( s_debugHardware.GetBool() ) idLib::Printf( "Vorbis stream '%s' failed at frame %u (%d)\n", name.c_str(), jobFrame, static_cast<int>( outcome ) );
 			state = BLOCK_FAILED;
 			break;
 	}
@@ -445,8 +496,16 @@ void idSoundOggStream::FinishBlock() {
 bool idSoundOggStream::RequestBlock( unsigned int frame, int frames ) {
 	if( state == BLOCK_PENDING || state == BLOCK_FAILED || decoder == NULL ) return false;
 	if( frames < 1 || frames > BLOCK_SAMPLES / Max( 1, shape.channels ) || frame >= shape.frames ) { state = BLOCK_FAILED; return false; }
-	requestFrame = frame;
-	requestFrames = frames;
+	// Ready blocks that this one does not continue are for another position.
+	if( ready > 0 && frame != AheadFrame() ) DiscardBlocks();
+	int count = 0;
+	for( uint64 at = frame; count < AHEAD_BLOCKS - ready && at < shape.frames; at += static_cast<uint64>( frames ) ) ++count;
+	if( count == 0 ) return true;	// every block is decoded already
+	jobSlot = ( head + ready ) % AHEAD_BLOCKS;
+	jobBlocks = count;
+	jobFrame = frame;
+	jobFrames = frames;
+	jobDecoded = 0;
 	// A stream's first block is its voice's start: measure how long it waits.
 	if( !decoderOpen && requestTime == 0 ) requestTime = Max( 1, Sys_Milliseconds() );
 	outcome = DECODE_NONE;
@@ -457,32 +516,45 @@ bool idSoundOggStream::RequestBlock( unsigned int frame, int frames ) {
 			if( submitted == idJobSubmitResult::ACCEPTED ) {
 				list = created.release();
 				state = BLOCK_PENDING;
-				++soundStreamWorkerBlocks;
 				return true;
 			}
 			if( submitted == idJobSubmitResult::EXECUTED_SYNCHRONOUSLY ) {
-				++soundStreamInlineBlocks;
-				FinishBlock();
+				FinishBlock( false );
 				return state != BLOCK_FAILED;
 			}
 		}
 	}
-	// No worker accepted it (disabled, synchronous, queue full or shutting down).
+	// No worker accepted it (disabled, synchronous, queue full or shutting down). An
+	// inline decode refills on demand, so it decodes only the block asked for, as before.
+	jobBlocks = 1;
 	Decode( NULL );
-	++soundStreamInlineBlocks;
-	FinishBlock();
+	FinishBlock( false );
 	return state != BLOCK_FAILED;
 }
 idSoundOggStream::blockState_t idSoundOggStream::PollBlock() {
 	if( state == BLOCK_PENDING && list != NULL && list->TryWait() ) {
 		delete list;
 		list = NULL;
-		FinishBlock();
+		FinishBlock( true );
 	}
-	return state;
+	return BlockState();
 }
 void idSoundOggStream::ConsumeBlock() {
-	if( state == BLOCK_READY ) state = BLOCK_IDLE;
+	if( ready > 0 ) {
+		head = ( head + 1 ) % AHEAD_BLOCKS;
+		--ready;
+	}
+}
+void idSoundOggStream::DiscardBlocks() {
+	// The outstanding decode writes the blocks after the ready ones: never move them under it.
+	if( state == BLOCK_PENDING ) return;
+	head = 0;
+	ready = 0;
+}
+unsigned int idSoundOggStream::AheadFrame() const {
+	if( ready <= 0 ) return jobFrame;
+	const int last = ( head + ready - 1 ) % AHEAD_BLOCKS;
+	return blockFrame[last] + static_cast<unsigned int>( blockDecodedFrames[last] );
 }
 void idSoundOggStream::Release( idSoundOggStream* stream ) {
 	if( stream == NULL ) return;
@@ -507,7 +579,7 @@ int idSoundOggStream::ReleasedCount() { return soundStreamReleased.Num(); }
 void idSoundOggStream::PrintMemoryInfo() {
 	idLib::Printf( "Vorbis streaming: reserved=%llu KiB peak=%llu KiB budget=%d MiB rejected=%u decode=%d frames\n",
 		static_cast<unsigned long long>( soundStreamBytes / 1024 ), static_cast<unsigned long long>( soundStreamPeakBytes / 1024 ),
-		s_streamMemoryMB.GetInteger(), soundStreamRejected, SoundVorbisStream::ChunkFrames );
+		SoundMemory_StreamMB(), soundStreamRejected, SoundVorbisStream::ChunkFrames );
 	idLib::Printf( "Vorbis stream blocks: worker=%u inline=%u opens=%u first-block wait avg=%.1f ms max=%d ms, decode avg=%.1f ms max=%d ms, over %u starts, released-pending=%d\n",
 		soundStreamWorkerBlocks, soundStreamInlineBlocks, soundStreamStarts,
 		soundStreamFirstBlocks ? static_cast<double>( soundStreamStartWaitTotalMs ) / soundStreamFirstBlocks : 0.0, soundStreamStartWaitMaxMs,
@@ -741,6 +813,7 @@ idSoundSample_OpenAL::idSoundSample_OpenAL
 idSoundSample_OpenAL::idSoundSample_OpenAL()
 {
 	pendingDecode = NULL;
+	deferStreamEnvelope = false;
 	timestamp = FILE_NOT_FOUND_TIMESTAMP;
 	loaded = false;
 	neverPurge = false;
@@ -1255,14 +1328,39 @@ void idSoundSample_OpenAL::CreateOpenALBuffer()
 			{
 				SoundSample_BuildAmplitudeEnvelope( static_cast<const int16*>( buffer ), bufferSize, NumChannels(), format.basic.samplesPerSec, amplitude, amplitudeReserved );
 			}
-			if( !SoundMemoryAcquire( bufferSize ) ) {
+			// s_retailUpsampling: the buffer holds each sample repeated, at 44.1 kHz
+			const int frameBytes = Max( 1, NumChannels() ) * static_cast<int>( sizeof( short ) );
+			int repeat = soundSystemLocal.hardware.SampleRepeat( format.basic.samplesPerSec );
+			if( bufferSize % frameBytes != 0 || bufferSize > ( 0x7fffffffu / 4 ) )
+			{
+				repeat = 1;
+			}
+			const uint32 uploadSize = bufferSize * repeat;
+			short* repeated = repeat > 1 ? static_cast<short*>( AllocBuffer( uploadSize, GetName() ) ) : NULL;
+			if( repeat > 1 && repeated == NULL )
+			{
+				repeat = 1;
+			}
+			if( !SoundMemoryAcquire( repeat > 1 ? uploadSize : bufferSize ) ) {
+				FreeBuffer( repeated );
 				alDeleteBuffers( 1, &openalBuffer );
 				openalBuffer = 0;
 				openalBufferUploadFailed = true;
 				return; // CPU bytes remain available to the bounded queue fallback.
 			}
-			openalReserved = bufferSize;
-			alBufferData( openalBuffer, GetOpenALBufferFormat(), buffer, bufferSize, format.basic.samplesPerSec );
+			openalRepeat = repeat;
+			if( repeat > 1 )
+			{
+				openalReserved = uploadSize;
+				SoundRepeatFrames( static_cast<const short*>( buffer ), static_cast<int>( bufferSize / frameBytes ), frameBytes / static_cast<int>( sizeof( short ) ), repeat, repeated );
+				alBufferData( openalBuffer, GetOpenALBufferFormat(), repeated, uploadSize, format.basic.samplesPerSec * repeat );
+				FreeBuffer( repeated );
+			}
+			else
+			{
+				openalReserved = bufferSize;
+				alBufferData( openalBuffer, GetOpenALBufferFormat(), buffer, bufferSize, format.basic.samplesPerSec );
+			}
 		}
 
 		const ALenum uploadError = CheckALErrors();
@@ -1606,15 +1704,24 @@ static void SoundSample_AccumulateEnvelope( const short* pcm, int count, int cha
 }
 
 idCVar s_asyncSampleDecode( "s_asyncSampleDecode", "1", CVAR_BOOL, "decode the Ogg samples a level load references on job workers, while the rest of the level loads" );
-// The largest installed retail/Awakening input+PCM pair is below 48 MiB.
-// A lower mobile default must wait for compressed streaming of those tracks.
-idCVar s_decodeMemoryMB( "s_decodeMemoryMB", "64", CVAR_SOUND | CVAR_ARCHIVE | CVAR_INTEGER,
-	"maximum MiB of compressed input, pending Vorbis PCM and fixed decoder arenas; excludes resident/OpenAL data", 16, 1024 );
+// The largest installed retail/Awakening input+PCM pair is below 48 MiB, the
+// phone classes' default (SoundMemoryClass.h), so a phone admits every track even
+// with streaming off.
+idCVar s_decodeMemoryMB( "s_decodeMemoryMB", "0", CVAR_SOUND | CVAR_ARCHIVE | CVAR_INTEGER,
+	"maximum MiB of compressed input, pending Vorbis PCM and fixed decoder arenas; excludes resident/OpenAL data; 0 follows s_audioMemoryClass", 0, 1024 );
+static int SoundMemory_DecodeMB() {
+	return SoundMemoryBudgetMB( s_decodeMemoryMB.GetInteger(), SoundMemoryClassBudgets( SoundMemory_Class() ).decodeMB, 16, 1024 );
+}
 
 // Decodes this many samples at once at most; beyond it LoadSample decodes on the
 // main thread, which keeps the job queue open for the rest of the level load. A
 // finished decode stops counting once LoadSample uploads it (FinishSampleDecodes).
 static const int SOUND_SAMPLE_MAX_PENDING_DECODES = 48;
+// BeginOggLoad reads compressed files up to this size whole before peeking at
+// them. Peeking reads the whole file anyway when it is a deflated pk4 member (the
+// seek to the tail inflates everything before it), so this only bounds the
+// transient buffer.
+static const int SOUND_SAMPLE_OGG_READ_WHOLE_BYTES = 4 * 1024 * 1024;
 static int soundSamplePendingDecodes = 0;
 static uint64 soundSamplePendingDecodeBytes = 0;
 static uint64 soundSampleDecodePeakBytes = 0;
@@ -1624,7 +1731,7 @@ static uint64 soundSampleDecodeWaits = 0;
 // cannot release the reservation: its PCM still belongs to an unjoined sample.
 static bool SoundSample_AdmitDecode( const uint64 bytes )
 {
-	const uint64 budget = static_cast<uint64>( idMath::ClampInt( 16, 1024, s_decodeMemoryMB.GetInteger() ) ) * 1024 * 1024;
+	const uint64 budget = static_cast<uint64>( SoundMemory_DecodeMB() ) * 1024 * 1024;
 	if( bytes > budget )
 	{
 		return false;
@@ -1670,9 +1777,23 @@ private:
 
 void idSoundSample_OpenAL::PrintDecodeMemoryInfo()
 {
+	// The device class and the budgets in force (SoundMemoryClass.h); a budget cvar
+	// other than 0 replaces the class's figure.
+	SoundMemoryClass named = SoundMemoryClass::Desktop;
+	const bool classSet = SoundMemoryClassFromName( s_audioMemoryClass.GetString(), named );
+	const SoundMemoryClass memoryClass = SoundMemory_Class();
+	const SoundMemoryBudgets automatic = SoundMemoryClassBudgets( memoryClass );
+	const int systemRamMB = SoundMemory_SystemRamMB();
+	idLib::Printf( "Audio memory class: %s (%s; system memory %d MiB): payloads %d MiB, decode %d MiB, streams %d MiB, provider allowance %d MiB beyond the payloads\n",
+		SoundMemoryClassName( memoryClass ), classSet ? "s_audioMemoryClass" : "detected", systemRamMB,
+		SoundMemory_PayloadMB(), SoundMemory_DecodeMB(), SoundMemory_StreamMB(), automatic.providerMB );
+	idLib::Printf( "AUDIO_MEMORY_CLASS class=%s source=%s ramMB=%d payloadMB=%d decodeMB=%d streamMB=%d providerMB=%d classPayloadMB=%d classDecodeMB=%d classStreamMB=%d\n",
+		SoundMemoryClassName( memoryClass ), classSet ? "cvar" : "detected", systemRamMB,
+		SoundMemory_PayloadMB(), SoundMemory_DecodeMB(), SoundMemory_StreamMB(), automatic.providerMB,
+		automatic.payloadMB, automatic.decodeMB, automatic.streamMB );
 	idLib::Printf( "Audio admission: reserved=%llu KiB peak=%llu KiB budget=%d MiB refused=%llu fixed=%llu KiB (managed payloads; excludes provider internals and metadata)\n",
 		static_cast<unsigned long long>( ( soundMemory.Used() + SOUND_MEMORY_FIXED_BYTES ) / 1024 ),
-		static_cast<unsigned long long>( ( soundMemory.Peak() + SOUND_MEMORY_FIXED_BYTES ) / 1024 ), s_audioMemoryMB.GetInteger(),
+		static_cast<unsigned long long>( ( soundMemory.Peak() + SOUND_MEMORY_FIXED_BYTES ) / 1024 ), SoundMemory_PayloadMB(),
 		static_cast<unsigned long long>( soundMemoryRejected ), static_cast<unsigned long long>( SOUND_MEMORY_FIXED_BYTES / 1024 ) );
 	uint64 cpu = 0, uploaded = 0, compressedPending = 0, envelopes = 0, decoderArenas = 0;
 	for( int i = 0; i < soundSystemLocal.samples.Num(); ++i )
@@ -1706,7 +1827,7 @@ void idSoundSample_OpenAL::PrintDecodeMemoryInfo()
 		static_cast<unsigned long long>( soundStreamBytes / 1024 ) );
 	idLib::Printf( "Vorbis admission: pending=%llu KiB peak=%llu KiB budget=%d MiB waits=%llu (includes decoder arenas; excludes OpenAL internals)\n",
 		static_cast<unsigned long long>( soundSamplePendingDecodeBytes / 1024 ), static_cast<unsigned long long>( soundSampleDecodePeakBytes / 1024 ),
-		s_decodeMemoryMB.GetInteger(), static_cast<unsigned long long>( soundSampleDecodeWaits ) );
+		SoundMemory_DecodeMB(), static_cast<unsigned long long>( soundSampleDecodeWaits ) );
 	idSoundOggStream::PrintMemoryInfo();
 }
 
@@ -1905,34 +2026,44 @@ LoadOggStream for a level load. The track streams from its file, so only its
 fills the envelope sized here while the rest of the level loads (the full pass
 took the main thread a tenth to a third of a second per music track). Until
 FinishDecode joins the job the envelope reads silent; voices can already stream.
-False leaves the sample untouched for the synchronous path.
+False leaves the sample untouched for the synchronous path. preloaded, when not
+NULL, is the whole file BeginOggLoad already read (file->Length() bytes, from
+AllocBuffer); it is used instead of a second read and is taken over in every
+case, freed here on each path that does not hand it to the job.
 ========================
 */
 static void SoundSample_RunDecode( idSoundSampleDecode& decode, const idJobContext* context = NULL );
 static void SoundSample_DecodeJob( const idJobContext& context );
 
-bool idSoundSample_OpenAL::BeginOggStreamEnvelope( const idStr& filename, idFile* file, int channels, int rate, unsigned int frames, idSoundSampleDecode** asyncDecode )
+bool idSoundSample_OpenAL::BeginOggStreamEnvelope( const idStr& filename, idFile* file, int channels, int rate, unsigned int frames, idSoundSampleDecode** asyncDecode, byte* preloaded )
 {
 	if( asyncDecode == NULL || frames == 0 || channels < 1 || channels > 2 || rate <= 0 ||
 		soundSamplePendingDecodes >= SOUND_SAMPLE_MAX_PENDING_DECODES || !jobSystem.IsInitialized() || jobSystem.IsSynchronous() ||
 		static_cast<uint64>( frames ) * channels * sizeof( short ) > idMath::INT_MAX )
 	{
+		if( preloaded != NULL ) FreeBuffer( preloaded );
 		return false;
 	}
 	const int fileLen = file->Length();
 	SoundSampleDecodeReservation reservation;
 	if( fileLen <= 0 || !reservation.Grow( static_cast<uint64>( fileLen ) + SoundVorbisStream::ArenaBytes ) )
 	{
+		if( preloaded != NULL ) FreeBuffer( preloaded );
 		return false;
 	}
-	byte* fileData = static_cast<byte*>( AllocBuffer( fileLen, filename.c_str() ) );
+	byte* fileData = preloaded;
+	bool read = true;
 	if( fileData == NULL )
 	{
-		return false;
+		fileData = static_cast<byte*>( AllocBuffer( fileLen, filename.c_str() ) );
+		if( fileData == NULL )
+		{
+			return false;
+		}
+		file->Rewind();
+		read = file->Read( fileData, fileLen ) == fileLen;
+		file->Rewind();
 	}
-	file->Rewind();
-	const bool read = file->Read( fileData, fileLen ) == fileLen;
-	file->Rewind();
 	const int entries = static_cast<int>( ( static_cast<uint64>( frames ) * 60 + rate - 1 ) / rate );
 	if( !read || !SoundResizeAmplitude( amplitude, amplitudeReserved, entries ) )
 	{
@@ -2077,6 +2208,26 @@ bool idSoundSample_OpenAL::BeginOggLoad( const idStr& filename, idSoundSampleDec
 	{
 		return false;
 	}
+	// A file small enough to decode whole is read once, up front. Peeking at it
+	// through the file inflates a deflated pk4 member about twice: the seek to
+	// the tail inflates everything before it, and the rewind for the full read
+	// starts over. The buffer is freed on every path that does not decode it, so
+	// the s_decodeMemoryMB reservation below still bounds what stays allocated.
+	byte* fileData = NULL;
+	if( fileLen <= SOUND_SAMPLE_OGG_READ_WHOLE_BYTES )
+	{
+		fileData = ( byte* )AllocBuffer( fileLen, filename.c_str() );
+		if( fileData == NULL )
+		{
+			return false;
+		}
+		if( fileIn->Read( fileData, fileLen ) != fileLen )
+		{
+			FreeBuffer( fileData );
+			return false;
+		}
+		fileIn->Rewind();
+	}
 	// Probe only the identification and final granule pages. Large compressed
 	// files never enter the complete-input/complete-PCM allocation path.
 	if( !keepPayload && s_streamThresholdKB.GetInteger() > 0 ) {
@@ -2085,9 +2236,15 @@ bool idSoundSample_OpenAL::BeginOggLoad( const idStr& filename, idSoundSampleDec
 		const int tail = Min( fileLen - prefix, 65563 );
 		int channels = 0, rate = 0;
 		unsigned int frames = 0;
-		const bool read = fileIn->Read( peek, prefix ) == prefix &&
-			fileIn->Seek( fileLen - tail, FS_SEEK_SET ) == 0 && fileIn->Read( peek + prefix, tail ) == tail;
-		fileIn->Rewind();
+		bool read = true;
+		if( fileData != NULL ) {
+			memcpy( peek, fileData, prefix );
+			memcpy( peek + prefix, fileData + fileLen - tail, tail );
+		} else {
+			read = fileIn->Read( peek, prefix ) == prefix &&
+				fileIn->Seek( fileLen - tail, FS_SEEK_SET ) == 0 && fileIn->Read( peek + prefix, tail ) == tail;
+			fileIn->Rewind();
+		}
 		bool known = read && SoundSample_PeekOggInfo( peek, prefix + tail, channels, rate, frames );
 		uint64 decodedBytes = static_cast<uint64>( frames ) * channels * sizeof( short );
 		// A truncated stream, one followed by other bytes or one whose last page has
@@ -2101,9 +2258,29 @@ bool idSoundSample_OpenAL::BeginOggLoad( const idStr& filename, idSoundSampleDec
 		if( known && channels >= 1 && channels <= 2 && rate >= 8000 && rate <= 192000 &&
 			decodedBytes > static_cast<uint64>( s_streamThresholdKB.GetInteger() ) * 1024 ) {
 			timestamp = fileIn->Timestamp();
-			const bool streamed = BeginOggStreamEnvelope( filename, fileIn, channels, rate, frames, asyncDecode ) || LoadOggStream( filename );
+			// With a length the track is never decoded whole, so the bytes already
+			// read go to the envelope job, which takes them over, instead of being
+			// read a second time. Without one BeginOggStreamEnvelope declines and
+			// the bytes feed the whole-file decode below.
+			byte* envelopeData = NULL;
+			if( frames != 0 ) {
+				envelopeData = fileData;
+				fileData = NULL;
+			}
+			// LoadResourceDeferringEnvelope: the envelope job of a track a menu or
+			// a mid-level script references, joined by the sound system's frame.
+			idSoundSampleDecode* envelopeDecode = NULL;
+			idSoundSampleDecode** envelopeJob = asyncDecode != NULL ? asyncDecode : ( deferStreamEnvelope ? &envelopeDecode : NULL );
+			const bool streamed = BeginOggStreamEnvelope( filename, fileIn, channels, rate, frames, envelopeJob, envelopeData ) || LoadOggStream( filename );
+			if( streamed && envelopeDecode != NULL ) {
+				pendingDecode = envelopeDecode;
+				pendingDecodeName = filename;
+			}
 			// A stream with no positioned page at all cannot seek: decode it whole.
-			if( streamed || frames != 0 ) return streamed;
+			if( streamed || frames != 0 ) {
+				if( fileData != NULL ) FreeBuffer( fileData );
+				return streamed;
+			}
 			FreeData();
 		}
 	}
@@ -2111,20 +2288,22 @@ bool idSoundSample_OpenAL::BeginOggLoad( const idStr& filename, idSoundSampleDec
 	if( !reservation.Grow( static_cast<uint64>( fileLen ) + SoundVorbisStream::ArenaBytes ) )
 	{
 		idLib::Warning( "LoadOgg( %s ) : compressed input exceeds s_decodeMemoryMB", filename.c_str() );
+		if( fileData != NULL ) FreeBuffer( fileData );
 		return false;
 	}
 
-	byte* fileData = ( byte* )AllocBuffer( fileLen, filename.c_str() );
 	if( fileData == NULL )
 	{
-		return false;
-	}
-
-	const int bytesRead = fileIn->Read( fileData, fileLen );
-	if( bytesRead != fileLen )
-	{
-		FreeBuffer( fileData );
-		return false;
+		fileData = ( byte* )AllocBuffer( fileLen, filename.c_str() );
+		if( fileData == NULL )
+		{
+			return false;
+		}
+		if( fileIn->Read( fileData, fileLen ) != fileLen )
+		{
+			FreeBuffer( fileData );
+			return false;
+		}
 	}
 
 	timestamp = fileIn->Timestamp();
@@ -2212,7 +2391,7 @@ bool idSoundSample_OpenAL::BeginOggLoad( const idStr& filename, idSoundSampleDec
 		// Missing granule length: count with fixed scratch, then rewind and decode
 		// once into the final allocation. Never use stb's unbounded doubling helper.
 		short scratch[8192];
-		const uint64 budget = static_cast<uint64>( idMath::ClampInt( 16, 1024, s_decodeMemoryMB.GetInteger() ) ) * 1024 * 1024;
+		const uint64 budget = static_cast<uint64>( SoundMemory_DecodeMB() ) * 1024 * 1024;
 		uint64 frames = 0;
 		bool valid = reservation.Grow( static_cast<uint64>( fileLen ) + sizeof( scratch ) + SoundVorbisStream::ArenaBytes );
 		while( valid )
@@ -2397,6 +2576,28 @@ void idSoundSample_OpenAL::LoadResourceAsync()
 	}
 	pendingDecode = decode;
 	pendingDecodeName = oggName;
+}
+
+/*
+========================
+idSoundSample_OpenAL::LoadResourceDeferringEnvelope
+
+LoadResource for a sample referenced outside a level load (the menus, a sound
+a script reaches for mid-level). Everything loads here as before, except the
+60 Hz envelope of a streamed track: that full pass over the file decoded the
+main-menu music on the main thread at every start (openPR06 issue #61). It
+builds on a job worker instead, as it does for a level load. The track streams
+from its file meanwhile, so it plays and starts exactly as before; only its
+amplitude (lip sync, shakes, sound-driven lights) reads silent until the job
+is done. The sound system joins the job from its frame
+(idSoundSystemLocal::Render) once the worker has finished.
+========================
+*/
+void idSoundSample_OpenAL::LoadResourceDeferringEnvelope()
+{
+	deferStreamEnvelope = s_asyncSampleDecode.GetBool();
+	LoadResource();
+	deferStreamEnvelope = false;
 }
 
 /*

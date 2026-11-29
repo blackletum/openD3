@@ -682,7 +682,6 @@ def validate_session_source_contract() -> None:
 
 
 def validate_gamelibs_save_payload_contract() -> None:
-    # Prey uses one unified game module for both single-player and multiplayer.
     for module in ("game",):
         save_header = read_game_libs(f"src/{module}/gamesys/SaveGame.h")
         save_source = read_game_libs(f"src/{module}/gamesys/SaveGame.cpp")
@@ -895,7 +894,7 @@ def validate_gamelibs_save_payload_contract() -> None:
         "generate_savegame_compat_header.py",
         "opend3_savegame_compat_generated.h",
         "savegame_compat_header = custom_target",
-        "game_sources += [savegame_compat_header]",
+        "game_module_sources = game_sources + [savegame_compat_header, generated_version_header]",
         "opend3_engine_sources += [savegame_compat_header]",
         "depend_files: files(engine_source_paths) + game_sources",
     ):
@@ -912,8 +911,7 @@ def validate_gamelibs_save_payload_contract() -> None:
         "PROJECT_SCAN_DIRS",
         "GAME_SCAN_DIRS",
         '"src/game"',
-        '"src/Prey"',
-        '"src/preyengine"',
+        '"src/game"',
     ):
         require(generator, token, "savegame compatibility header generator")
 
@@ -1214,6 +1212,11 @@ def validate_gui_stream_alignment_contract() -> None:
         "desktop->ReadFromSaveGame( savefile );",
     ):
         require(ui_source, token, "top-level GUI positional restore validation")
+
+    for game in ("game",):
+        require(read(f"src/{game}/gamesys/SaveGame.cpp"),
+                "aborting before its positional state payload can desynchronize the stream",
+                "serialized GUI restore boundary")
 
     window_source = read("src/ui/Window.cpp")
     for token in (
@@ -1679,6 +1682,129 @@ def validate_minigame_restore_contract() -> None:
             raise AssertionError(f"SSD restore field bypasses bounds helper: {needle!r}")
     if ssd_source.count("ent->id = id;") < 6:
         raise AssertionError("SSD pool restores must stamp each restored pool object's saved id")
+
+
+def validate_restore_teardown_lists() -> None:
+    """Restored owner lists must stay safe for failed-load teardown.
+
+    Destructors delete every listed pointer and raise SIG_REMOVED, so a read that
+    fails part way must leave only complete entries, never a list sized over
+    unset pointers or unresolved signal functions. Restored physics objects are
+    attached to the entity restoring them instead of a saved owner pointer.
+    """
+    for module in ("game",):
+        entity = read_game_libs(f"src/{module}/Entity.cpp")
+        signals = entity[entity.index("bool readsignals;"):entity.index("savefile->ReadInt( mpGUIState );")]
+        require(signals, "num > MAX_SIGNAL_THREADS", f"{module} signal count bound")
+        require(signals, "signals->signal[ i ].Append( sig );", f"{module} complete signal entries")
+        if "SetNum( num )" in signals:
+            raise AssertionError(f"{module} signal restore sizes the list before reading its entries")
+        restore_physics = entity[entity.index("void idEntity::RestorePhysics( idPhysics *phys ) {"):]
+        restore_physics = restore_physics[:restore_physics.index("\n}")]
+        require(restore_physics, "phys->SetSelf( this );", f"{module} RestorePhysics owner")
+
+        for relative, needles, forbidden in (
+            ("vehicle/VehiclePosition.cpp", ("mParts.Append ( part );", "mWeapons.Append ( part );"),
+             ("mParts.SetNum", "mWeapons.SetNum")),
+            ("anim/Anim_Blend.cpp", ("jointMods.Append( new jointMod_t );",), ("jointMods.SetNum",)),
+            ("BrittleFracture.cpp", ("shards[i]->decals.Append( new idFixedWinding );",), ("decals.SetNum",)),
+        ):
+            source = read_game_libs(f"src/{module}/{relative}")
+            for needle in needles:
+                require(source, needle, f"{module} {relative} append-only restore")
+            for token in forbidden:
+                if token in source:
+                    raise AssertionError(f"{module} {relative} sizes an owning list with {token}")
+
+        client_entity = read_game_libs(f"src/{module}/client/ClientEntity.cpp")
+        constructor = client_entity[client_entity.index("rvClientEntity::rvClientEntity( void ) {"):]
+        constructor = constructor[:constructor.index("\n}")]
+        for node in ("spawnNode", "bindNode", "presentationNode"):
+            require(constructor, f"{node}.SetOwner( this );", f"{module} restored client entity {node} owner")
+
+        # lastRadioChatter is static: it must not carry a spawn id into the next
+        # level, and saves that did so must restore without a typed-reference error.
+        misc = read_game_libs(f"src/{module}/Misc.cpp")
+        destructor = misc[misc.index("idFuncRadioChatter::~idFuncRadioChatter() {"):]
+        require(destructor[:destructor.index("\n}")], "lastRadioChatter = NULL;", f"{module} radio chatter reset")
+        restore = misc[misc.index("void idFuncRadioChatter::Restore( idRestoreGame *savefile ) {"):]
+        restore = restore[:restore.index("\n}")]
+        require(restore, "idEntityPtr<idEntity> saved;", f"{module} radio chatter tolerant restore")
+        if "lastRadioChatter.Restore" in restore:
+            raise AssertionError(f"{module} radio chatter restores its static through a typed reference")
+
+        validate_failed_restore_teardown(module)
+
+
+def function_body(source: str, signature: str) -> str:
+    body = source[source.index(signature):]
+    return body[:body.index("\n}")]
+
+
+def validate_failed_restore_teardown(module: str) -> None:
+    """A refused load deletes a partly restored map without a second error.
+
+    Teardown destructors post events, raise SIG_REMOVED and eject vehicle
+    drivers, so none of them may run script on half-read state or fail on a
+    full event queue. Saved owners, indexes and bindings that later code
+    dereferences without checking are validated or replaced on restore.
+    """
+    event = read_game_libs(f"src/{module}/gamesys/Event.cpp")
+    alloc = function_body(event, "idEvent *idEvent::Alloc(")
+    full_queue = alloc[alloc.index("if ( FreeEvents.IsListEmpty() ) {"):alloc.index("WriteDebugInfo( );")]
+    require(full_queue, "gameLocal.GameState() == GAMESTATE_SHUTDOWN", f"{module} shutdown drops events on a full queue")
+    require(full_queue, "return NULL;", f"{module} shutdown event drop")
+    post = function_body(read_game_libs(f"src/{module}/gamesys/Class.cpp"), "bool idClass::PostEventArgs(")
+    require(post, "if ( event == NULL ) {", f"{module} PostEventArgs handles a dropped event")
+
+    entity = read_game_libs(f"src/{module}/Entity.cpp")
+    prepare = function_body(entity, "void idEntity::PrepareFailedRestoreShutdown( void ) {")
+    require(prepare, "signals->signal[ i ].Clear();", f"{module} failed restore drops signal threads")
+    restore = function_body(entity, "void idEntity::Restore( idRestoreGame *savefile ) {")
+    require(restore, "entityNumber == ENTITYNUM_NONE && restoredEntityNumber != ENTITYNUM_NONE",
+            f"{module} unregistered entity number check")
+
+    vehicle = read_game_libs(f"src/{module}/vehicle/Vehicle.cpp")
+    require(function_body(vehicle, "rvVehicle::~rvVehicle ( void ) {"), "!failedRestoreShutdown",
+            f"{module} failed restore skips driver ejection")
+    require(function_body(vehicle, "void rvVehicle::PrepareFailedRestoreShutdown( void ) {"),
+            "failedRestoreShutdown = true;", f"{module} vehicle failed-restore flag")
+    actor = read_game_libs(f"src/{module}/Actor.cpp")
+    occupant = function_body(actor, "void idActor::ValidateRestoredBindings( idRestoreGame *savefile ) const {")
+    require(occupant, "position >= vehicle->GetNumPositions()", f"{module} vehicle position bound")
+
+    af = function_body(read_game_libs(f"src/{module}/AF.cpp"), "void idAF::Restore( idRestoreGame *savefile, idEntity *owner ) {")
+    require(af, "self = ( savedSelf != NULL ) ? owner : NULL;", f"{module} articulated figure owner")
+    require(af, "physicsObj.SetSelf( owner );", f"{module} articulated figure physics owner")
+    require(read_game_libs(f"src/{module}/AFEntity.cpp"), "af.Restore( savefile, this );", f"{module} AF owner argument")
+    animator = function_body(read_game_libs(f"src/{module}/anim/Anim_Blend.cpp"), "void idAnimator::Restore( idRestoreGame *savefile ) {")
+    require(animator, "savefile->ReadObject( savedEntity );", f"{module} animator keeps its owner")
+    if "savefile->ReadObject( entity );" in animator:
+        raise AssertionError(f"{module} animator restores its owner from the save")
+    constraint = function_body(read_game_libs(f"src/{module}/physics/Physics_AF.cpp"),
+                               "void idAFConstraint::Restore( idRestoreGame *saveFile ) {")
+    require(constraint, "if ( boxIndex[i] != -1 ) {", f"{module} AF constraint box index check")
+
+    client = read_game_libs(f"src/{module}/client/ClientEntity.cpp")
+    binding = function_body(client, "void rvClientEntity::ValidateRestoredBinding( idRestoreGame *savefile ) const {")
+    require(binding, "bindNode.ListHead() != &master->clientEntities", f"{module} client entity master list")
+    require(binding, "idAnimatedEntity::GetClassType()", f"{module} client entity joint master")
+    require(function_body(client, "void rvClientEntity::Restore( idRestoreGame *savefile ) {"),
+            "entityNumber == -1 && restoredEntityNumber != -1", f"{module} unregistered client entity number check")
+    require(read_game_libs(f"src/{module}/gamesys/SaveGame.cpp"), "->ValidateRestoredBinding( this );",
+            f"{module} client entity binding validation pass")
+
+    target = read_game_libs(f"src/{module}/Target.cpp")
+    influence = function_body(target, "void idTarget_SetInfluence::Restore( idRestoreGame *savefile ) {")
+    if "Append( itemNum )" in influence:
+        raise AssertionError(f"{module} influence target restores unchecked entity numbers")
+    require(function_body(target, "static int Target_ReadInfluenceEntityNumber( idRestoreGame *savefile ) {"),
+            "itemNum >= MAX_GENTITIES", f"{module} influence entity number bound")
+
+    if module == "game":
+        fire = function_body(read_game_libs("src/game/awakening/DOTEntity.cpp"),
+                             "void FireDOTEntity::Restore( idRestoreGame *savefile ) {")
+        require(fire, "num < 0 || num > 4096", "game fire burning joint bound")
 
 
 def validate_validation_wiring() -> None:

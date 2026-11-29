@@ -140,6 +140,11 @@ struct demoLibraryEntry_t {
 	idStr					format;
 	idStr					status;
 	idStr					details;
+	// openD3 MP-22: what demoFind searches
+	idStr					serverName;
+	idStr					players;
+	idStr					recorder;
+	bool					clientView = false;
 };
 
 // A v11 or v12 render demo's time at a frame index: each recorded frame is
@@ -233,11 +238,15 @@ const int MAX_LOGGED_USERCMDS		= 60*60*60;	// one hour of single player, 15 minu
 // undoes (::undo).
 enum {
 	RETAINED_NOTICE_FAVORITE = 1,		// the favorite's star
-	RETAINED_NOTICE_CONTROLLER = 2		// a controller crossed out
+	RETAINED_NOTICE_CONTROLLER = 2,		// a controller crossed out
+	RETAINED_NOTICE_BATTERY = 3,		// a controller: its battery is low, or it started charging
+	RETAINED_NOTICE_NEW_CONTROLLER = 4,	// a controller family's first connection: where its prompts are chosen
+	RETAINED_NOTICE_VR_HEADSET = 5		// a VR headset: Automatic found one after launch, or vr_detect's answer (Session_vr.cpp)
 };
 enum {
 	RETAINED_NOTICE_UNDO_NONE,
-	RETAINED_NOTICE_UNDO_FAVORITE		// puts a server back among the favorites
+	RETAINED_NOTICE_UNDO_FAVORITE,		// puts a server back among the favorites
+	RETAINED_NOTICE_UNDO_VR_START		// not an undo: Play in VR takes the offered headset (vr_start)
 };
 
 class idSessionLocal : public idSession {
@@ -515,6 +524,15 @@ public:
 							bool persistent );
 	void				ResolveRetainedNotices( int kind );
 	void				UpdateRetainedNotices();
+	void				UpdateControllerNotices();	// openD3 (PAD-01): pause or HUD notice on loss, battery notices
+	void				UpdateControllerTestPanel();	// openD3 (PAD-07): the Controls page's live controller state
+	// openD3 (PAD-05): the on-screen keyboard over the retained screen whose field is being edited
+	idUserInterface *	OnScreenKeyboardOwner();
+	void				UpdateOnScreenKeyboard();
+	void				PublishOnScreenKeyboard();
+	bool				OnScreenKeyboardEvent( const sysEvent_t *event );
+	void				HandleOnScreenKeyboardRequest( const char *request, int key );
+	void				DrawOnScreenKeyboard( int presentationTime );
 	void				HandleRetainedNoticeAction( idUserInterface *gui, int slot );
 	// The stock browser's server tooltip, kept for the hovered row while the
 	// classic main menu runs (idServerScan::GUIUpdateHover).
@@ -922,6 +940,11 @@ public:
 	idUserInterface *	retainedGameParent;			// the screen it returns to, and that screen's handler
 	HandleGuiCommand_t	retainedGameParentHandle;
 	idUserInterface *	guiRetainedControls;		// the retained CONTROLS settings page (NULL until it loads)
+	idUserInterface *	guiOnScreenKeyboard;		// the retained on-screen keyboard (NULL until a field first needs it)
+	idUserInterface *	oskOwner;					// the screen whose field it types into while it shows, else NULL
+	int					oskLayer;					// its layer (OnScreenKeyboard.h)
+	bool				oskShift;					// capitals until the next letter
+	bool				oskEnding;					// DONE committed the field: its edit ends once the commit settles
 	idUserInterface *	retainedControlsParent;		// the screen it returns to, and that screen's handler
 	HandleGuiCommand_t	retainedControlsParentHandle;
 	int					retainedControlsCapture;	// the row waiting for a key, or -1
@@ -1008,6 +1031,11 @@ public:
 	void				RefreshDemoLibrary();
 	void				RefreshDemoLibraryList();
 	void				UpdateDemoMenuGui();
+	// openD3 MP-22: the deck's player list (a multi-view demo's recorded players)
+	static const int	DEMO_PLAYER_ROWS = 16;
+	bool				demoPlayersOpen = false;
+	int					demoPlayerRowSlots[ DEMO_PLAYER_ROWS ] = {};
+	int					demoPlayerRows = 0;
 	bool				HandleDemoMenuCommand( const char *menuCommand );
 	bool				IsDemoPlaybackActive() const;
 	void				SetDemoPaused( bool paused );
@@ -1015,7 +1043,7 @@ public:
 	void				SetDemoSpeed( float speed );
 	bool				SeekDemoMS( int timeMS );
 	bool				SkipDemoMS( int deltaMS );
-	void				StepDemo();
+	void				StepDemo( int frames = 1 );	// openD3 MP-22: negative steps back
 	void				StopDemoPlayback();
 	
 	void				FinishCmdLoad();

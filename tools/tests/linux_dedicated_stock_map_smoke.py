@@ -348,7 +348,7 @@ def benchmark_capture_has_samples(text: str) -> bool:
 
 def expected_module_marker(game_module: Path, arch: str) -> str:
     return (
-        f"Selected game module: logical='game' binary='game_{arch}' "
+        f"Selected game module: logical='game_mp' binary='game_{arch}' "
         f"path='{game_module}'"
     )
 

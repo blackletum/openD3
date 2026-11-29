@@ -29,8 +29,10 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "snd_local.h"
 #include "SoundSettings.h"
+#include "SoundHrtfPolicy.h"
 #include "SoundRestart.h"
 #include "SoundMemoryTrim.h"
+#include "SoundCapture.h"
 #include "VoiceChat.h"
 #include "OpenAL/AL_LoadingMusic.h"
 #include "../framework/Session_local.h"
@@ -64,7 +66,31 @@ idCVar s_frequencyShift( "s_frequencyShift", "1", CVAR_BOOL, "enable sound shade
 idCVar s_useOpenAL( "s_useOpenAL", "1", CVAR_ARCHIVE | CVAR_BOOL, "use OpenAL audio backend" );
 idCVar s_deviceName( "s_deviceName", "", CVAR_ARCHIVE, "OpenAL device name override" );
 idCVar s_useEAXReverb( "s_useEAXReverb", "1", CVAR_SOUND | CVAR_ARCHIVE | CVAR_BOOL, "use EAX reverb if available" );
-idCVar s_openALHRTF( "s_openALHRTF", "0", CVAR_ARCHIVE | CVAR_INTEGER, "OpenAL Soft HRTF mode: 0 = auto, 1 = off, 2 = on", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+// Off unless the player chooses it: the runtime's automatic mode turns HRTF on for any
+// endpoint the system labels headphones, whatever is plugged in, and its built-in HRTF
+// thins the bass of every positional sound (docs/dev/audio-modernization.md).
+idCVar s_openALHRTF( "s_openALHRTF", "1", CVAR_ARCHIVE | CVAR_INTEGER, "OpenAL Soft HRTF (3D headphone audio): 0 = auto (on when the output device says it is headphones), 1 = off, 2 = on", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
+// A headset is headphones: its session asks for HRTF by itself (vr_hrtf), and keeps it
+// through a short stop so the output is not reset twice (SoundHrtfPolicy.h).
+extern idCVar vr_hrtf;
+static soundVrHrtfState_t soundVrHrtf;
+
+static bool Sound_HeadsetEngaged()
+{
+	return SoundVrHrtfEngaged( soundVrHrtf, vrSystem != NULL && vrSystem->IsPacing(), Sys_Milliseconds() );
+}
+
+int Sound_RequestedHrtfMode()
+{
+	return SoundRequestedHrtfMode( s_openALHRTF.GetInteger(), vr_hrtf.GetBool(), Sound_HeadsetEngaged() );
+}
+
+bool Sound_HrtfRequestedForHeadset()
+{
+	const int chosen = SoundRequestedHrtfMode( s_openALHRTF.GetInteger(), false, false );
+	return chosen != Sound_RequestedHrtfMode();
+}
+
 idCVar s_openALEfxDebugMode( "s_openALEfxDebugMode", "0", CVAR_INTEGER, "OpenAL wet/dry debug mode (0=normal, 1=wet-only, 2=dry-only)" );
 // 0 leaves the layout to the output device, so headphones get stereo (and OpenAL
 // Soft's automatic HRTF) and a 5.1 or 7.1 system gets its own channels. Requesting
@@ -102,10 +128,11 @@ void S_SetDevicePaused( bool paused )
 }
 
 // Engine/platform lifecycle hook for an operating-system low-memory notice
-// (SDL_EVENT_LOW_MEMORY, delivered on Android and iOS).
-void S_TrimMemory( const char* reason )
+// (SDL_EVENT_LOW_MEMORY, delivered on Android and iOS). osLevel is Android's
+// onTrimMemory level, which decides how much goes (SoundTrimIdleSecondsForLevel).
+void S_TrimMemory( const char* reason, int osLevel )
 {
-	soundSystemLocal.TrimMemory( reason, s_trimIdleSeconds.GetInteger() );
+	soundSystemLocal.TrimMemory( reason, SoundTrimIdleSecondsForLevel( osLevel, s_trimIdleSeconds.GetInteger() ), osLevel );
 }
 
 static const int SOUND_RUMBLE_DURATION_MSEC = 120;
@@ -915,6 +942,13 @@ void idSoundSystemLocal::Render()
 	SyncVolumeCompatibilityCVars();
 	SoundVoiceChat_Render();
 
+	// Envelope jobs of tracks loaded outside a level load (LoadSampleOutsideLevelLoad):
+	// join each once its worker is done, device or not. A level load joins its own.
+	if( !insideLevelLoad && decodingSamples.Num() > 0 )
+	{
+		FinishSampleDecodes( false );
+	}
+
 	if( s_noSound.GetBool() )
 	{
 		Sound_UpdateControllerRumble( 0.0f );
@@ -963,8 +997,16 @@ void idSoundSystemLocal::Render()
 
 	hardware.Update();
 
-	// The sound system doesn't use game time or anything like that because the sounds are decoded in real time.
-	soundTime = Sys_Milliseconds();
+	if( Sound_CaptureActive() )
+	{
+		// openD3 MP-22: a demo export's clock moves only by the steps it mixes
+		MixCapture( true );
+	}
+	else
+	{
+		// The sound system doesn't use game time or anything like that because the sounds are decoded in real time.
+		soundTime = RealSoundTime();
+	}
 	settingsUpdate.completed = true;
 
 	if( SoundLoadingMusic_IsActive() )
@@ -1181,8 +1223,256 @@ idSoundSystemLocal::RefreshSoundTime
 */
 int idSoundSystemLocal::RefreshSoundTime()
 {
-	soundTime = Sys_Milliseconds();
+	// a demo export's clock follows the steps it mixes, not the wall clock
+	if( !Sound_CaptureActive() )
+	{
+		soundTime = RealSoundTime();
+	}
 	return soundTime;
+}
+
+/*
+========================
+openD3 MP-22: a demo export's sound track (SoundCapture.h)
+
+The export switches the sound system onto a loopback mixer and asks for each
+step's share of the track; the sound frame after the request mixes it, in
+slices of at most SOUND_CAPTURE_SLICE_MSEC with the voices updated between
+them, and moves the sound clock on by exactly as much. Afterwards the clock
+never runs backwards: when the export ran ahead of real time it stays ahead
+by that much.
+========================
+*/
+namespace
+{
+struct soundCaptureState_t
+{
+	bool				active = false;
+	bool				failed = false;		// a stretch was written as silence
+	idFile*				file = NULL;
+	idStr				path;
+	idStr				failure;
+	int					rate = 0;
+	int					channels = 0;
+	int64_t				msec = 0;			// exported time mixed so far
+	int64_t				frames = 0;			// sample frames written
+	int					pendingMsec = 0;	// asked for, not yet mixed
+	soundCaptureLevel_t	level;
+	idList<short>		scratch;
+};
+soundCaptureState_t	soundCapture;
+int					soundClockOffset = 0;	// added to Sys_Milliseconds once an export ran ahead
+
+void Sound_CaptureCopyString( char* out, int size, const char* text )
+{
+	if( out != NULL && size > 0 )
+	{
+		idStr::Copynz( out, text != NULL ? text : "", size );
+	}
+}
+}
+
+int idSoundSystemLocal::RealSoundTime() const
+{
+	return Sys_Milliseconds() + soundClockOffset;
+}
+
+/*
+========================
+idSoundSystemLocal::MixCapture
+
+Mixes what the export asked for. Between slices the playing world and the
+voices update, so streams refill as they would in a live frame.
+========================
+*/
+void idSoundSystemLocal::MixCapture( bool updateBetweenSlices )
+{
+	bool first = true;
+	while( soundCapture.active && soundCapture.pendingMsec > 0 )
+	{
+		if( !first && updateBetweenSlices )
+		{
+			if( currentSoundWorld != NULL )
+			{
+				currentSoundWorld->Update();
+			}
+			hardware.Update();
+		}
+		first = false;
+		const int slice = Min( soundCapture.pendingMsec, SOUND_CAPTURE_SLICE_MSEC );
+		soundCapture.pendingMsec -= slice;
+		soundCapture.msec += slice;
+		const int64_t target = SoundCaptureFramesFor( soundCapture.msec, soundCapture.rate );
+		const int frames = static_cast<int>( target - soundCapture.frames );
+		const int samples = frames * soundCapture.channels;
+		if( frames > 0 )
+		{
+			soundCapture.scratch.SetNum( samples );
+			if( !hardware.IsLoopback() || !hardware.RenderLoopback( soundCapture.scratch.Ptr(), frames ) )
+			{
+				// The track keeps its length: the exported frames still line up after it.
+				memset( soundCapture.scratch.Ptr(), 0, samples * sizeof( short ) );
+				if( !soundCapture.failed )
+				{
+					soundCapture.failed = true;
+					soundCapture.failure = va( "the loopback mixer stopped at %.1f seconds; the rest is silence",
+						static_cast<double>( soundCapture.msec - slice ) * 0.001 );
+					common->Warning( "Demo export sound: %s", soundCapture.failure.c_str() );
+				}
+			}
+			SoundCaptureMeasure( soundCapture.level, soundCapture.scratch.Ptr(), samples );
+			const int bytes = samples * static_cast<int>( sizeof( short ) );
+			if( soundCapture.file != NULL && soundCapture.file->Write( soundCapture.scratch.Ptr(), bytes ) != bytes && !soundCapture.failed )
+			{
+				soundCapture.failed = true;
+				soundCapture.failure = "the sound track could not be written in full";
+				common->Warning( "Demo export sound: %s", soundCapture.failure.c_str() );
+			}
+			soundCapture.frames = target;
+		}
+		soundTime += slice;
+	}
+}
+
+bool Sound_CaptureActive()
+{
+	return soundCapture.active;
+}
+
+bool Sound_BeginCapture( const char* path, char* reason, int reasonSize )
+{
+	Sound_CaptureCopyString( reason, reasonSize, "" );
+	idSoundSystemLocal& sys = soundSystemLocal;
+	const char* refusal = NULL;
+	if( soundCapture.active )
+	{
+		refusal = "a sound track is already being recorded";
+	}
+	else if( path == NULL || path[0] == '\0' )
+	{
+		refusal = "no file name";
+	}
+	else if( s_noSound.GetBool() )
+	{
+		refusal = "sound is off (s_noSound 1)";
+	}
+	else if( sys.hardware.GetOpenALDevice() == NULL )
+	{
+		refusal = "no sound device is open";
+	}
+	else if( SoundSettings_BlockAutomaticRestart() )
+	{
+		refusal = "a sound settings change holds the device";
+	}
+	else if( !idSoundHardware_OpenAL::LoopbackAvailable() )
+	{
+		refusal = "the OpenAL runtime has no loopback mixer (ALC_SOFT_loopback)";
+	}
+	if( refusal != NULL )
+	{
+		Sound_CaptureCopyString( reason, reasonSize, refusal );
+		return false;
+	}
+
+	int rate = 48000, channels = 2;
+	bool hrtf = false;
+	sys.hardware.GetOutputFormat( rate, channels, hrtf );
+	if( SoundCaptureChannelMask( channels ) == 0 )
+	{
+		channels = 2;
+	}
+
+	idFile* file = fileSystem->OpenFileWrite( path );
+	if( file == NULL )
+	{
+		Sound_CaptureCopyString( reason, reasonSize, va( "cannot write %s", path ) );
+		return false;
+	}
+
+	sys.hardware.RequestLoopback( rate, channels, hrtf );
+	sys.Restart();
+	if( !sys.hardware.IsLoopback() )
+	{
+		// Init went back to the playback device
+		sys.hardware.EndLoopback();
+		fileSystem->CloseFile( file );
+		fileSystem->RemoveFile( path );
+		Sound_CaptureCopyString( reason, reasonSize, "the loopback mixer did not open" );
+		return false;
+	}
+
+	soundCapture = soundCaptureState_t();
+	soundCapture.active = true;
+	soundCapture.file = file;
+	soundCapture.path = path;
+	sys.hardware.GetOutputFormat( soundCapture.rate, soundCapture.channels, hrtf );
+	// the header is rewritten with the length at the end
+	uint8_t header[SOUND_CAPTURE_WAV_HEADER_MAX];
+	const int headerSize = SoundCaptureWriteWavHeader( header, soundCapture.channels, soundCapture.rate, 0 );
+	if( headerSize == 0 || file->Write( header, headerSize ) != headerSize )
+	{
+		soundCapture.failed = true;
+		soundCapture.failure = "the sound track could not be written";
+	}
+	common->Printf( "Recording the sound track to %s: %d Hz, %d channels\n", path, soundCapture.rate, soundCapture.channels );
+	return true;
+}
+
+void Sound_CaptureAdvance( int msec )
+{
+	if( soundCapture.active && msec > 0 )
+	{
+		soundCapture.pendingMsec += msec;
+	}
+}
+
+bool Sound_EndCapture( soundCaptureResult_t& result )
+{
+	result = soundCaptureResult_t();
+	if( !soundCapture.active )
+	{
+		return false;
+	}
+	idSoundSystemLocal& sys = soundSystemLocal;
+	// the last step asked for, which no sound frame mixed
+	sys.MixCapture( false );
+
+	result.rate = soundCapture.rate;
+	result.channels = soundCapture.channels;
+	result.frames = soundCapture.frames;
+	result.msec = soundCapture.msec;
+	result.peak = soundCapture.level.peak;
+	result.rms = soundCapture.level.samples > 0 ? idMath::Sqrt( static_cast<float>( soundCapture.level.sumSquares / soundCapture.level.samples ) ) : 0.0;
+	Sound_CaptureCopyString( result.path, sizeof( result.path ), soundCapture.path.c_str() );
+
+	uint8_t header[SOUND_CAPTURE_WAV_HEADER_MAX];
+	const int headerSize = SoundCaptureWriteWavHeader( header, soundCapture.channels, soundCapture.rate, soundCapture.frames );
+	bool written = false;
+	if( soundCapture.file != NULL )
+	{
+		written = headerSize > 0 && soundCapture.file->Seek( 0, FS_SEEK_SET ) == 0 &&
+			soundCapture.file->Write( header, headerSize ) == headerSize;
+		fileSystem->CloseFile( soundCapture.file );
+		soundCapture.file = NULL;
+	}
+	if( !written && !soundCapture.failed )
+	{
+		soundCapture.failed = true;
+		soundCapture.failure = "the sound track's header could not be written";
+	}
+	result.written = written;
+	result.complete = written && !soundCapture.failed;
+	Sound_CaptureCopyString( result.reason, sizeof( result.reason ), soundCapture.failure.c_str() );
+
+	// the clock never runs backwards, whichever way the export ran
+	soundClockOffset = Max( soundClockOffset, sys.soundTime - Sys_Milliseconds() );
+	soundCapture.active = false;
+	soundCapture.scratch.Clear();
+	sys.hardware.EndLoopback();
+	sys.Restart();
+	common->Printf( "The sound track is finished; %s\n", sys.hardware.GetOpenALDevice() != NULL ? "the playback device is open again" :
+		"the playback device did not open again" );
+	return true;
 }
 
 /*
@@ -1249,7 +1539,7 @@ idSoundSample* idSoundSystemLocal::LoadSample( const char* name )
 				}
 				else
 				{
-					samples[i]->LoadResource();
+					LoadSampleOutsideLevelLoad( samples[i] );
 				}
 			}
 			return samples[i];
@@ -1266,7 +1556,7 @@ idSoundSample* idSoundSystemLocal::LoadSample( const char* name )
 	if( !insideLevelLoad )
 	{
 		sample->SetNeverPurge();
-		sample->LoadResource();
+		LoadSampleOutsideLevelLoad( sample );
 	}
 	else
 	{
@@ -1285,6 +1575,24 @@ idSoundSample* idSoundSystemLocal::LoadSample( const char* name )
 	}
 
 	return sample;
+}
+
+/*
+========================
+idSoundSystemLocal::LoadSampleOutsideLevelLoad
+
+Loads a sample the menus or a running level reference at once, as before, except
+that a streamed track's amplitude envelope builds on a job worker (see
+idSoundSample_OpenAL::LoadResourceDeferringEnvelope). Render joins the job.
+========================
+*/
+void idSoundSystemLocal::LoadSampleOutsideLevelLoad( idSoundSample* sample )
+{
+	sample->LoadResourceDeferringEnvelope();
+	if( sample->IsDecoding() )
+	{
+		decodingSamples.Append( sample );
+	}
 }
 
 /*
@@ -1351,7 +1659,7 @@ this level's samples no sound has started for that long. Nothing a channel
 references is touched, and a freed sample reloads when a sound starts it again.
 ========================
 */
-void idSoundSystemLocal::TrimMemory( const char* reason, int idleSeconds )
+void idSoundSystemLocal::TrimMemory( const char* reason, int idleSeconds, int osLevel )
 {
 	// Decide what to keep before joining work. Finishing every pending decode here
 	// used to upload more PCM under memory pressure, even for samples about to be
@@ -1428,8 +1736,8 @@ void idSoundSystemLocal::TrimMemory( const char* reason, int idleSeconds )
 	}
 	common->Printf( "Audio memory trim (%s): freed %d samples (%.1f MB) and %d CPU copies (%.1f MB); %d samples in use kept\n",
 		reason, freed, freedBytes / ( 1024.0 * 1024.0 ), copies, copyBytes / ( 1024.0 * 1024.0 ), kept );
-	common->Printf( "AUDIO_TRIM reason=%s idle=%d freed=%d freedKiB=%lld copies=%d copyKiB=%lld active=%d\n", reason, idleSeconds,
-		freed, static_cast<long long>( freedBytes / 1024 ), copies, static_cast<long long>( copyBytes / 1024 ), kept );
+	common->Printf( "AUDIO_TRIM reason=%s idle=%d freed=%d freedKiB=%lld copies=%d copyKiB=%lld active=%d level=%d loading=%d\n", reason, idleSeconds,
+		freed, static_cast<long long>( freedBytes / 1024 ), copies, static_cast<long long>( copyBytes / 1024 ), kept, osLevel, insideLevelLoad ? 1 : 0 );
 }
 
 /*

@@ -97,7 +97,7 @@ def main() -> int:
         "g_autoExecAfterMapLoad": "arena_probe.cfg", "g_autoExecAfterMapLoadDelayMs": "500",
     }
     if args.audio_output == "physical":
-        settings["s_volume_dB"] = "-12"
+        settings["s_volume"] = ".25"
     executable = runtime / ("openD3-client_x64.exe" if os.name == "nt" else "openD3-client_x64")
     command = [str(executable), *(part for key, value in settings.items() for part in ("+set", key, value)),
                "+exec", "arena_bootstrap.cfg"]
@@ -113,7 +113,7 @@ def main() -> int:
               "capture_method": "engine screenshot command",
               "source": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "runtime_sha256": {}, "samples": {}, "world_samples": {}, "failures": []}
-    for path in (executable, runtime / "baseod3/game-mp_x64.dll", runtime / "baseod3/game-mp_x64.so",
+    for path in (executable, runtime / "baseod3/game_x64.dll", runtime / "baseod3/game_x64.so",
                  runtime / "baseod3/pak0.pk4", runtime / "baseod3/pak1.pk4"):
         if path.is_file():
             with path.open("rb") as source:

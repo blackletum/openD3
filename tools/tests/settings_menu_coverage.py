@@ -664,6 +664,7 @@ def validate_controls_pane_extraction(mainmenu: str, controls_gui: str) -> None:
         '"emote taunt"',
         '"emote grab_a"',
         "_voicechat",
+        "toggleVideo",
     )
     for bind_target in bind_targets:
         require(controls_gui, f"bind\t{bind_target}", "Controls bind targets")
@@ -1152,6 +1153,7 @@ def main() -> None:
         "s_useEAXReverb",
         "s_numberOfSpeakers",
         "s_openALHRTF",
+        "s_retailUpsampling",
         "s_musicVolume",
         "s_dialogueVolume",
         "ui_subtitles",
@@ -1172,7 +1174,7 @@ def main() -> None:
         "#str_229962",
         "#str_229963",
         "rect\t0,104,640,250",
-        "rect\t-24,-84,640,498",
+        "rect\t-24,-84,640,522",
         "rect\t245,142,361,20",
         "rect\t245,318,361,20",
     ):
@@ -1190,6 +1192,7 @@ def main() -> None:
         "windowDef set_audio_eax",
         "windowDef set_audio_speakers",
         "windowDef set_audio_hrtf",
+        "windowDef set_audio_retail",
     )
     last_position = -1
     for token in audio_order:
@@ -1257,6 +1260,18 @@ def main() -> None:
         "vr_physicalCrouch",
         "vr_playSpace",
         "vr_body",
+        "vr_hudMode",
+        "vr_hrtf",
+        "com_videoFormat",
+        "com_videoQuality",
+        "com_videoFPS",
+        "com_videoHeight",
+        "com_videoAudio",
+        "com_videoTiming",
+        "r_stereo3D",
+        "r_stereoSeparation",
+        "r_stereoConvergence",
+        "r_stereoSwapEyes",
     ]
     for cvar in game_cvars:
         require(game_gui, cvar, "Game Options settings")
@@ -1291,10 +1306,24 @@ def main() -> None:
         "set_game_vr_physicalcrouch",
         "set_game_vr_playspace",
         "set_game_vr_body",
+        "set_game_vr_hud",
+        "set_game_vr_hrtf",
+        "set_game_video",
+        "set_game_videoformat",
+        "set_game_videoquality",
+        "set_game_videofps",
+        "set_game_videoheight",
+        "set_game_videoaudio",
+        "set_game_videotiming",
+        "set_game_stereo",
+        "set_game_stereo3d",
+        "set_game_stereodepth",
+        "set_game_stereoconvergence",
+        "set_game_stereoswap",
     ]
     for row in game_rows:
         require(game_gui, f"windowDef {row}", "Game Options definitions")
-        if row not in ("set_game_viewweapon", "set_game_vr"):
+        if row not in ("set_game_viewweapon", "set_game_vr", "set_game_video", "set_game_stereo"):
             require(mainmenu, f'{row}::visible', "Game Options show/hide events")
             require(game_hovers, f"windowDef {row}_hover", "Game Options hovers")
 
@@ -1322,11 +1351,11 @@ def main() -> None:
     for token in (
         "rect\t204,104,377,16",
         "rect\t0,128,640,256",
-        "rect\t-24,-41,640,2306",
+        "rect\t-24,-41,640,2642",
         "rect\t613,128,16,256",
-        "high\t83",
+        "high\t97",
         "cvar\tgui_set_game_scroll",
-        "640,2306",
+        "640,2642",
     ):
         require(game_gui + mainmenu, token, "Game Options scroll coverage")
     for token in (
@@ -1343,6 +1372,8 @@ def main() -> None:
         'set "gui::gui_set_game_scroll" "62"',
         'set "gui::gui_set_game_scroll" "70"',
         'set "gui::gui_set_game_scroll" "77"',
+        'set "gui::gui_set_game_scroll" "92"',
+        'set "gui::gui_set_game_scroll" "97"',
         'set "cmd" "applySettingsScroll game"',
         "set_game_section_choice::noevents",
     ):
@@ -1355,7 +1386,7 @@ def main() -> None:
     reject(audio_gui + mainmenu, "set gui_set_audio_scroll", "Audio scroll cvar command")
     for token in (
         'gui_set_sys_scroll( "gui_set_sys_scroll", "0", CVAR_GUI | CVAR_INTEGER, "display menu scroll step", 0, 28 )',
-        'gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 83 )',
+        'gui_set_game_scroll( "gui_set_game_scroll", "0", CVAR_GUI | CVAR_INTEGER, "game menu scroll step", 0, 97 )',
         "HandleMainMenuSettingsScrollInput( guiActive, event->evValue )",
         'MainMenuWindowStateEqualsInt( gui, "desktop::curr", page.expectedPage )',
         "MainMenuSettingsPopupIsVisible( gui )",
@@ -1414,9 +1445,9 @@ def main() -> None:
             require(lang_text, string_id, lang_path.name)
 
     sp_cvars = read(GAME_LIBS / "src/game/gamesys/SysCvar.cpp")
-    mp_cvars = read(GAME_LIBS / "src/mpgame/gamesys/SysCvar.cpp")
-    mp_header = read(GAME_LIBS / "src/mpgame/gamesys/SysCvar.h")
-    mp_player = read(GAME_LIBS / "src/mpgame/Player.cpp")
+    mp_cvars = read(GAME_LIBS / "src/game/gamesys/SysCvar.cpp")
+    mp_header = read(GAME_LIBS / "src/game/gamesys/SysCvar.h")
+    mp_player = read(GAME_LIBS / "src/game/Player.cpp")
 
     for text, context in ((sp_cvars, "SP game cvars"), (mp_cvars, "MP game cvars")):
         require(text, 'g_autoSkipCinematics",\t\t"0",\t\t\tCVAR_GAME | PC_CVAR_ARCHIVE | CVAR_BOOL', context)
@@ -1439,11 +1470,14 @@ def main() -> None:
         if sp_statement != mp_statement:
             raise AssertionError(f"SP/MP GUI CVar declarations differ for {name!r}")
 
-    # The modules intentionally retain Quake 4's distinct SP (box) and MP
-    # (cylinder) defaults, but they share an integer type so an in-process
-    # module switch cannot register the same global CVar with two types.
-    sp_default, sp_flags = cvar_signature(sp_cvars, "pm_usecylinder", "SP game cvars")
-    mp_default, mp_flags = cvar_signature(mp_cvars, "pm_usecylinder", "MP game cvars")
+    # One module keeps Quake 4's distinct campaign (box) and network-play
+    # (cylinder) defaults through one idModeCVar declaration (CORE-07), with the
+    # same integer type in both modes.
+    mode_cvar = re.search(
+        r'idModeCVar pm_usecylinder\(\s*"pm_usecylinder",\s*"([^"]*)",\s*([^,]+),\s*"([^"]*)",\s*([^,]+),', mp_cvars)
+    if mode_cvar is None:
+        raise AssertionError("pm_usecylinder is no longer one per-mode declaration")
+    sp_default, sp_flags, mp_default, mp_flags = mode_cvar.groups()
     if (sp_default, mp_default) != ("0", "1"):
         raise AssertionError("pm_usecylinder no longer preserves the stock SP/MP defaults")
     for flags, context in ((sp_flags, "SP"), (mp_flags, "MP")):

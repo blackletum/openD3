@@ -30,9 +30,9 @@ from __future__ import annotations
 
 import math
 
-from build_retained_screens import (CANVAS_W, FULL, ORANGE, OLIVE, TEXT_LENGTHS, TEXT_STATE, U, VALUE, Document, absolute, colour,
-                                    fixed_text, group, keyword, label, length, linear, number, page_prompts, path, rgb, solid, stroke,
-                                    text_width, track, typeface, vector)
+from build_retained_screens import (CANVAS_W, FULL, ORANGE, OLIVE, TARGET_STATE, TEXT_LENGTHS, TEXT_STATE, U, VALUE, Document,
+                                    absolute, colour, fixed_text, group, keyword, label, length, linear, number, page_prompts, path,
+                                    rgb, solid, stroke, text_width, touch_target, track, typeface, vector)
 from retained_create_server import header_band
 from retained_mp_menus import (ERROR, KEYCAP_GAP, KEYCAP_W, PLACEHOLDER, STRIP_EDGE, TAB_FLARE, TAB_PAD, TAB_RISE, TAB_SHOULDER,
                                TAB_SIZE, any_text, label_column, row_face, row_states, tab_strip, value_row, wrapped_width)
@@ -67,9 +67,19 @@ TALL = {"op": "<", "args": [{"state": VIEW_STATE}, TALL_ASPECT]}
 # single column, so the note gives up the indent at its largest.
 NOTE_INSET = round(HEADING_INDENT * TALL_SCALE, 3)
 TEXT = {"state": TEXT_STATE}
-# The single column, in a tall view or at a text size above 100 %, where two
-# columns grown by the text size would not fit side by side.
-STACKED = {"op": "||", "args": [TALL, {"op": ">", "args": [TEXT, 1]}]}
+# The touch variant (docs/dev/ui/interface-variants.md): a row grows toward
+# section 13.6's 48 dp target, by the factor its 24 u pitch needs at the
+# device's physical density, at most twice its size, the largest a text size
+# grows it to. A phone in landscape needs more than that; a tablet about 1.2.
+# The runtime's view.target is that target in document dp, 0 outside the
+# touch variant, where the growth is therefore 1.
+TOUCH_GROWTH = {"op": "min", "args": [2, {"op": "max", "args": [1, {"op": "/", "args": [{"state": TARGET_STATE}, U * ROW_PITCH]}]}]}
+# A row's growth in a view of 3:4 and wider: the text size's, or the touch
+# variant's where that is larger.
+GROWTH = {"op": "max", "args": [TEXT, TOUCH_GROWTH]}
+# The single column, in a tall view or wherever the rows grow, where two
+# columns grown would not fit side by side.
+STACKED = {"op": "||", "args": [TALL, {"op": ">", "args": [GROWTH, 1]}]}
 ENTRY_W = 66.0                            # dp: a fine slider's typed number
 SCROLL_GUTTER = 4.0                       # dp: the rows' area past the rows on either side
 RANGE_MESSAGE = "#str_231560"             # "Enter a number from %s to %s.", the runtime filling the field's range
@@ -210,6 +220,13 @@ def slider(ident: str, label_key: str, cvar: str, minimum: float, maximum: float
     return ("slider", ident, label_key, cvar, (minimum, maximum, step, decimals))
 
 
+def flag(ident: str, label_key: str, cvar: str, values: tuple) -> tuple:
+    """A check box over a CVar that takes one of two texts, `values` (off,
+    on): Invert Mouse's m_pitch sign. It is checked while the CVar reads `on`,
+    as the stock list compared the text, and a change sets the other text."""
+    return ("flag", ident, label_key, cvar, values)
+
+
 def choice(ident: str, label_key: str, cvar: str, key: str, values: tuple) -> tuple:
     """A list whose values are numbers, or text where a value has a fraction:
     a float CVar reads back inexactly (0.022 as 0.0219999...), its text
@@ -217,7 +234,7 @@ def choice(ident: str, label_key: str, cvar: str, key: str, values: tuple) -> tu
     return ("choice", ident, label_key, cvar, (key, values))
 
 
-CVAR_KINDS = ("toggle", "slider", "choice")
+CVAR_KINDS = ("toggle", "flag", "slider", "choice")
 FINE_STEPS = 100                          # a slider with more steps than this takes a typed number too
 
 
@@ -260,6 +277,13 @@ def cvar_row(doc: Document, row: tuple, value_x: float) -> dict:
     if kind == "toggle":
         return setting_row(doc, ident, label_key, "toggle", value_x, value=cvar_state(doc, cvar, "boolean"),
                            action=setting_action(doc, cvar, "boolean"))
+    if kind == "flag":
+        off, on = extra
+        action = f"flag.{cvar}"
+        doc.actions[action] = {"operation": "settings.player.set", "input": "boolean",
+                               "arguments": {"cvar": cvar, "value": {"op": "select", "args": [{"input": "value"}, on, off]}}}
+        checked = {"op": "==", "args": [cvar_state(doc, cvar, "string"), on]}
+        return setting_row(doc, ident, label_key, "toggle", value_x, value=checked, action=action)
     if kind == "slider":
         minimum, maximum, step, decimals = extra
         shown = cvar_state(doc, cvar, "number")
@@ -281,6 +305,27 @@ def cvar_row(doc: Document, row: tuple, value_x: float) -> dict:
                            action=setting_action(doc, cvar, kind_of),
                            entries=[((key, index), value) for index, value in enumerate(values)])
     raise SystemExit(f"{ident}: a {kind} row names no CVar")
+
+
+DEPENDENT_DIM = 0.4                       # a row another setting has turned off, as the DISPLAY page dims its own
+
+
+def requires(doc: Document, node: dict, condition: dict, low: float = DEPENDENT_DIM) -> None:
+    """A row that does nothing while `condition` is false (another setting
+    has turned it off: Rumble Strength while Rumble is off): every control it
+    holds (a fine slider and its typed number) is disabled, so Up and Down
+    pass over it and a click is refused, and dimmed, keeping its value
+    shown. The settings tree's dependencies are listed in
+    docs/dev/settings-menu-structure.md."""
+    controls = _controls(node)
+    if not controls:
+        raise SystemExit(f"{node['id']} holds no control to disable")
+    for control in controls:
+        ident = control["id"]
+        if any(binding["node"] == ident and binding["property"] in ("enabled", "opacity") for binding in doc.bindings):
+            raise SystemExit(f"{ident} already decides whether it is enabled")
+        doc.bind(f"{ident}.enabled", ident, "enabled", condition)
+        doc.bind(f"{ident}.opacity", ident, "opacity", {"op": "select", "args": [condition, 1, low]})
 
 
 def check_settings_text(tabs: list, note: str | dict | None) -> None:
@@ -405,12 +450,14 @@ def _in_fractions(node: dict, width: float, height: float) -> None:
 
 def grown(value: float, text_length: bool = False):
     """A row length in the single column: TALL_SCALE times it in a tall view,
-    the text size times it at a larger text size. The runtime itself grows a
-    font length by the text size, so a font length takes only the rest."""
+    otherwise GROWTH times it, the text size's or the touch variant's. The
+    runtime itself grows a font length by the text size, so a font length
+    takes only the rest (none at all when the text size leads)."""
     tall = round(value * TALL_SCALE, 4)
     if text_length:
-        return {"op": "select", "args": [TALL, {"op": "/", "args": [tall, TEXT]}, value]}
-    return {"op": "select", "args": [TALL, tall, {"op": "*", "args": [value, TEXT]}]}
+        rest = {"op": "/", "args": [{"op": "*", "args": [value, GROWTH]}, TEXT]}
+        return {"op": "select", "args": [TALL, {"op": "/", "args": [tall, TEXT]}, rest]}
+    return {"op": "select", "args": [TALL, tall, {"op": "*", "args": [value, GROWTH]}]}
 
 
 def scale_tall(doc: Document, node: dict, skip: set = frozenset()) -> None:
@@ -518,6 +565,7 @@ def settings_subpage(doc: Document, prefix: str, title_key: str, tabs: list, *, 
     if portrait:
         doc.state[VIEW_STATE] = {"type": "number", "initial": round(4 / 3, 4), "view": "aspect"}
         doc.state[TEXT_STATE] = {"type": "number", "initial": 1, "view": "text"}
+        touch_target(doc)
     elif isinstance(note, dict):
         raise SystemExit(f"{prefix}: a note by tab needs the portrait layout")
     elif note is not None:

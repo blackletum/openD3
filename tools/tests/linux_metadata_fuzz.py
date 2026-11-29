@@ -155,8 +155,7 @@ def validate_stage_manifest_fuzz() -> None:
     stage_root = project_root / "builddir" / ".tmp" / "opend3_gamelibs_stage"
 
     write_text(gamelibs_root / "src" / "game" / "Game_local.cpp", "// canonical game\n")
-    write_text(gamelibs_root / "src" / "Prey" / "prey_game.cpp", "// canonical Prey game\n")
-    write_text(gamelibs_root / "src" / "preyengine" / "prey_engine.cpp", "// canonical Prey engine support\n")
+    write_text(gamelibs_root / "src" / "game" / "Game_local.cpp", "// canonical multiplayer game\n")
     write_text(project_root / "src" / "idlib" / "idlib_public.h", "// idlib\n")
     write_text(project_root / "src" / "renderer" / "RenderWorld.h", "// renderer\n")
 

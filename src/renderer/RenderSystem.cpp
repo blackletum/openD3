@@ -329,6 +329,40 @@ void RB_BeginCommandFrame( const emptyCommand_t *cmds ) {
 }
 
 /*
+=============
+RB_FrameClearColor
+
+The color each frame starts from (r_clear), or false when a frame keeps what
+was there. Shared by both back ends: OpenGL clears the window with it in
+RB_SetBuffer and its own scene target in draw_common.cpp (a 3D view clears
+only depth and stencil), and Vulkan takes it as the clear value of the frame's
+targets in RC_SET_BUFFER.
+=============
+*/
+bool RB_FrameClearColor( float color[4] ) {
+	// clear screen for debugging
+	// automatically enable this with several other debug tools
+	// that might leave unrendered portions of the screen
+	if ( !( r_clear.GetFloat() || idStr::Length( r_clear.GetString() ) != 1 || r_lockSurfaces.GetBool() || r_singleArea.GetBool() || r_showOverDraw.GetBool() ) ) {
+		return false;
+	}
+	color[3] = 1.0f;
+	if ( sscanf( r_clear.GetString(), "%f %f %f", &color[0], &color[1], &color[2] ) == 3 ) {
+		return true;
+	}
+	if ( r_clear.GetInteger() == 2 ) {
+		color[0] = color[1] = color[2] = 0.0f;
+	} else if ( r_showOverDraw.GetBool() ) {
+		color[0] = color[1] = color[2] = 1.0f;
+	} else {
+		color[0] = 0.4f;
+		color[1] = 0.0f;
+		color[2] = 0.25f;
+	}
+	return true;
+}
+
+/*
 ====================
 R_IssueRenderCommands
 
@@ -1561,8 +1595,12 @@ void idRenderSystemLocal::BeginFrame( int windowWidth, int windowHeight ) {
 	// for the larger-than-window tiled rendering screenshots
 	if ( tiledViewport[0] ) {
 		// glConfig takes the capture's size below; keep the real window's.
-		tiledWindow[0] = windowWidth;
-		tiledWindow[1] = windowHeight;
+		// R_ReadTiledPixels sets it for the whole capture: from the second tile
+		// on, the session passes glConfig's size, which is then the capture's.
+		if ( tiledWindow[0] <= 0 || tiledWindow[1] <= 0 ) {
+			tiledWindow[0] = windowWidth;
+			tiledWindow[1] = windowHeight;
+		}
 		windowWidth = tiledViewport[0];
 		windowHeight = tiledViewport[1];
 	} else {
@@ -1585,6 +1623,41 @@ void idRenderSystemLocal::BeginFrame( int windowWidth, int windowHeight ) {
 			static_cast<float>( safeHeight ) );
 		postProcessSourceColorSpace.Set( 0.0f, 2.2f, 0.0f, 0.0f );
 		postProcessSMAAQuality.Set( 0.0f, 0.10f, 8.0f, 2.0f );
+	}
+
+	// A capture larger than the window draws its 2D over the whole capture, as
+	// a one-pass render at the capture's size would. The UI viewport is the
+	// window's (the platform may narrow it to a safe area, top-left origin);
+	// kept as it is, the HUD drew at window size into the capture's top-left
+	// tile. Scale the window's rectangle to the capture, from a copy so a tile
+	// never scales it twice, and put the window's back once the capture ends.
+	const bool scaleUIViewport = tiledViewport[0] > 0 && tiledViewport[1] > 0
+		&& tiledWindow[0] > 0 && tiledWindow[1] > 0
+		&& ( tiledViewport[0] > tiledWindow[0] || tiledViewport[1] > tiledWindow[1] );
+	if ( scaleUIViewport ) {
+		if ( !tiledUIViewportSaved ) {
+			tiledUIViewport[0] = glConfig.uiViewportX;
+			tiledUIViewport[1] = glConfig.uiViewportY;
+			tiledUIViewport[2] = glConfig.uiViewportWidth;
+			tiledUIViewport[3] = glConfig.uiViewportHeight;
+			tiledUIViewportSaved = true;
+		}
+		if ( tiledUIViewport[2] > 0 && tiledUIViewport[3] > 0 ) {
+			const int x0 = static_cast<int>( static_cast<int64>( tiledUIViewport[0] ) * windowWidth / tiledWindow[0] );
+			const int y0 = static_cast<int>( static_cast<int64>( tiledUIViewport[1] ) * windowHeight / tiledWindow[1] );
+			const int x1 = static_cast<int>( static_cast<int64>( tiledUIViewport[0] + tiledUIViewport[2] ) * windowWidth / tiledWindow[0] );
+			const int y1 = static_cast<int>( static_cast<int64>( tiledUIViewport[1] + tiledUIViewport[3] ) * windowHeight / tiledWindow[1] );
+			glConfig.uiViewportX = x0;
+			glConfig.uiViewportY = y0;
+			glConfig.uiViewportWidth = x1 - x0;
+			glConfig.uiViewportHeight = y1 - y0;
+		}
+	} else if ( tiledUIViewportSaved ) {
+		glConfig.uiViewportX = tiledUIViewport[0];
+		glConfig.uiViewportY = tiledUIViewport[1];
+		glConfig.uiViewportWidth = tiledUIViewport[2];
+		glConfig.uiViewportHeight = tiledUIViewport[3];
+		tiledUIViewportSaved = false;
 	}
 
 	// Keep the 2D viewport anchored to a valid region of the current framebuffer.
@@ -1742,6 +1815,10 @@ Returns the number of msec spent in the back end
 void Usercmd_TakeFrameInputClocks( double &lookSampleClock, double &flashPressClock );
 void Common_RecordFrameInputToSwap( double lookSampleClock, double flashPressClock, double swapClock );
 
+// Back-end time of the last frame CompleteBackEndFrame finished, kept because
+// it clears backEnd.pc before EndFrame reports the frame's timings.
+static int r_completedBackEndMsec = 0;
+
 void idRenderSystemLocal::EndFrame( int *frontEndMsec, int *backEndMsec ) {
 	emptyCommand_t *cmd;
 
@@ -1780,8 +1857,6 @@ void idRenderSystemLocal::EndFrame( int *frontEndMsec, int *backEndMsec ) {
 	frameSwapClock = 0.0;
 	R_RendererMetrics_MarkFrameSubmitBegin();
 	const int frameFrontEndMsec = pc.frontEndMsec;
-	// The worker can overwrite backEnd.pc as soon as we hand it this frame.
-	const int previousBackEndMsec = backEnd.pc.msec;
 	if ( R_IssueRenderCommandsOnRenderThread() ) {
 		renderThreadFrameCounters = pc;
 		renderThreadFrameCountersValid = true;
@@ -1793,23 +1868,26 @@ void idRenderSystemLocal::EndFrame( int *frontEndMsec, int *backEndMsec ) {
 		}
 		// The render thread owns this frame's commands, frame memory and
 		// vertex-cache temps until R_RenderThread_Sync completes the frame.
-		// The back-end time reported here is the previous frame's.
+		// The back-end time reported here is the last completed frame's.
 		if ( frontEndMsec ) {
 			*frontEndMsec = frameFrontEndMsec;
 		}
 		if ( backEndMsec ) {
-			*backEndMsec = previousBackEndMsec;
+			*backEndMsec = r_completedBackEndMsec;
 		}
 	} else {
 		R_IssueRenderCommands();
 		CompleteBackEndFrame();
 
 		// save out timing information after the backend has consumed the frame.
+		// CompleteBackEndFrame has cleared backEnd.pc by now, so the time comes
+		// from the copy it kept: read from backEnd.pc here, com_speeds'
+		// back-end column was zero on every renderer.
 		if ( frontEndMsec ) {
 			*frontEndMsec = frameFrontEndMsec;
 		}
 		if ( backEndMsec ) {
-			*backEndMsec = backEnd.pc.msec;
+			*backEndMsec = r_completedBackEndMsec;
 		}
 	}
 
@@ -1887,6 +1965,7 @@ void idRenderSystemLocal::CompleteBackEndFrame( void ) {
 		backEnd.pc.c_indexes );
 
 	// print any other statistics and clear all of them
+	r_completedBackEndMsec = backEnd.pc.msec;
 	R_PerformanceCounters();
 
 	R_RetireRenderSnapshots( submittedFrame );
@@ -2257,6 +2336,9 @@ void idRenderSystemLocal::CaptureRenderToImage( const char *imageName ) {
 	// may need to sync to create the image
 	idImage	*image = globalImages->ImageFromFile(imageName, TF_DEFAULT, TR_REPEAT, TD_DEFAULT);
 
+	// openD3: a desktop stereo frame's scene is in its eyes, not its screen layer
+	const bool stereoCapture = R_DesktopStereo_BeginCapture();
+
 	renderCrop_t *rc = &renderCrops[currentRenderCrop];
 
 	copyRenderCommand_t *cmd = (copyRenderCommand_t *)R_GetCommandBuffer( sizeof( *cmd ) );
@@ -2271,6 +2353,9 @@ void idRenderSystemLocal::CaptureRenderToImage( const char *imageName ) {
 	if ( R_ScenePackets_FrontEndCaptureRequired() ) {
 		R_ScenePackets_AddCopyRender( image, cmd->x, cmd->y,
 			cmd->imageWidth, cmd->imageHeight, cmd->cubeFace, cmd->copyDepth );
+	}
+	if ( stereoCapture ) {
+		R_DesktopStereo_EndCapture();
 	}
 
 	guiModel->Clear();
@@ -2395,6 +2480,30 @@ int idRenderSystemLocal::PollSavePreview( const char *fileName ) {
 void idRenderSystemLocal::CancelSavePreview() {
 	R_RenderThread_Sync( "save preview" );
 	RB_ReleaseSavePreview();
+}
+
+// Video capture readback (render API 37). The ring is shared with the frame on
+// the render thread, as the save preview is.
+bool idRenderSystemLocal::RequestVideoFrame( long long tag ) {
+	R_RenderThread_Sync( "video capture" );
+	return glConfig.isInitialized && RB_RequestVideoFrame( tag );
+}
+
+int idRenderSystemLocal::PollVideoFrame( renderVideoFrame_t &frame, bool wait ) {
+	R_RenderThread_Sync( "video capture" );
+	memset( &frame, 0, sizeof( frame ) );
+	if ( !glConfig.isInitialized ) return -1;
+	return RB_PollVideoFrame( frame, wait );
+}
+
+void idRenderSystemLocal::ReleaseVideoFrame() {
+	R_RenderThread_Sync( "video capture" );
+	RB_ReleaseVideoFrame();
+}
+
+void idRenderSystemLocal::EndVideoCapture() {
+	R_RenderThread_Sync( "video capture" );
+	RB_ShutdownVideoCapture();
 }
 
 bool idRenderSystemLocal::ReloadGeneratedCacheImages() {

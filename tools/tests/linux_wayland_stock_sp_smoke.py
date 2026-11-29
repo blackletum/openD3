@@ -363,7 +363,7 @@ def validate_save_files(home: Path, save_slot: str) -> dict[str, Any]:
 
 def expected_module_marker(game_module: Path, arch: str) -> str:
     return (
-        f"Selected game module: logical='game' binary='game_{arch}' "
+        f"Selected game module: logical='game_sp' binary='game_{arch}' "
         f"path='{game_module}'"
     )
 

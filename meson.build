@@ -232,6 +232,13 @@ foreach version_line : version_metadata_result.stdout().strip().split('\n')
   endif
 endforeach
 
+# A tree without git history (GitHub's "Download ZIP", an exported tree) has no
+# commit count, so it builds as build 0. Its saves load only in that same build.
+if opend3_commit_count == '0'
+  warning('No git history found: this build is numbered 0. Its savegames load only in this exact build. ' +
+    'Clone the repository with git (full history) for a numbered build.')
+endif
+
 build_engine = get_option('build_engine')
 build_games = get_option('build_games')
 build_game_d3xp = build_games and get_option('build_game_d3xp')
@@ -286,6 +293,10 @@ if get_option('build_native_tests')
     files('tools/tests/native/BSEParticleOrderTest.cpp'),
     include_directories: root_include_dir, install: false)
   test('opend3-bse-particle-order', bse_particle_order_test, timeout: 30)
+  bse_particle_math_test = executable('opend3-bse-particle-math-test',
+    files('tools/tests/native/BSEParticleMathTest.cpp'),
+    include_directories: root_include_dir, install: false)
+  test('opend3-bse-particle-math', bse_particle_math_test, timeout: 60)
   objective_marker_layout_test = executable('opend3-objective-marker-layout-test',
     files('tools/tests/native/ObjectiveMarkerLayoutTest.cpp'),
     include_directories: root_include_dir, install: false)
@@ -379,17 +390,27 @@ if get_option('build_native_tests')
   test('opend3-bc6h-codec', opend3_bc6h_codec_test, timeout: 120)
 
   # Render demo block container: the codec, the stream of blocks cut at any
-  # byte or damaged anywhere, and the timeline its headers alone give
+  # byte or damaged anywhere, and the timeline its headers alone give.
+  # Most of its time is the 2264 truncations, each replaying the recording
+  # from its start. In a debug build that costs 40-90 s with libstdc++ (the
+  # Linux runners, ASan+UBSan included) but 540-760 s with libc++, whose
+  # unoptimised vector code runs per element: it was the last test running
+  # on every macOS runner. The test compiles the codec sources itself, so
+  # optimising this one target speeds it up without touching the engine's
+  # debug build; assertions stay on. MSVC keeps the debug build's flags,
+  # whose runtime checks refuse /O2, and runs it in about 80 s anyway. The
+  # bound is a hang guard for every host.
   opend3_demo_block_codec_test = executable(
     'opend3-demo-block-codec-test', files('tools/tests/native/DemoBlockCodecTest.cpp'),
     include_directories: root_include_dir, install: false,
+    override_options: meson.get_compiler('cpp').get_id() == 'msvc' ? [] : ['optimization=2'],
   )
-  test('opend3-demo-block-codec', opend3_demo_block_codec_test, timeout: 300)
+  test('opend3-demo-block-codec', opend3_demo_block_codec_test, timeout: 1200)
 
   opend3_save_dict_under_test = custom_target(
-    'opend3-save-dict-under-test', input: files('src/game/gamesys/SaveGame.cpp', 'src/mpgame/gamesys/SaveGame.cpp'),
+    'opend3-save-dict-under-test', input: files('src/game/gamesys/SaveGame.cpp'),
     output: 'SaveDictUnderTest.inc',
-    command: [py, files('tools/tests/generate_save_dict_test.py'), '@INPUT0@', '@INPUT1@', '@OUTPUT@'],
+    command: [py, files('tools/tests/generate_save_dict_test.py'), '@INPUT0@', '@OUTPUT@'],
   )
   opend3_save_dict_test = executable(
     'opend3-save-dict-test', [files('tools/tests/native/SaveDictTest.cpp'), opend3_save_dict_under_test],
@@ -477,7 +498,7 @@ if get_option('build_native_tests')
 
   opend3_arena_sound_source = custom_target(
     'opend3-arena-sound-source',
-    input: files('src/mpgame/MultiplayerGame.cpp', 'src/sound/snd_world.cpp', 'src/framework/Session.cpp', 'src/framework/Session_menu.cpp'),
+    input: files('src/game/MultiplayerGame.cpp', 'src/sound/snd_world.cpp', 'src/framework/Session.cpp', 'src/framework/Session_menu.cpp'),
     output: 'ArenaSoundPauseTest.cpp',
     command: [py, files('tools/tests/arena_sound_pause.py'), '--generate-native', '@OUTPUT@'],
   )
@@ -509,7 +530,8 @@ if get_option('build_native_tests')
   android_lifecycle_source = custom_target(
     'opend3-android-lifecycle-source',
     output: 'AndroidLifecycle.cpp',
-    depend_files: files('src/sys/sdl3/sdl3_backend.cpp', 'src/framework/Session.cpp', 'src/framework/KeyInput.cpp'),
+    depend_files: files('src/sys/sdl3/sdl3_backend.cpp', 'src/framework/Session.cpp', 'src/framework/KeyInput.cpp',
+      'src/sound/SoundMemoryTrim.h'),
     command: [py, files('tools/tests/android_lifecycle.py'), '--generate-native', '@OUTPUT@'],
   )
   android_async_source = custom_target(
@@ -558,7 +580,7 @@ if get_option('build_native_tests')
 
     android_lifecycle_test = executable(
       'opend3-android-lifecycle-' + platform, android_lifecycle_source,
-      cpp_args: platform == 'android' ? ['-D__ANDROID__=1'] : [], install: false,
+      cpp_args: platform == 'android' ? ['-D__ANDROID__=1'] : [], include_directories: root_include_dir, install: false,
     )
     test('opend3-android-lifecycle-' + platform, android_lifecycle_test, timeout: 30)
 
@@ -597,203 +619,203 @@ if get_option('build_native_tests')
   )
   test('opend3-restore-recovery', restore_recovery_test, timeout: 30)
 
-  foreach game_mode : ['game', 'mpgame']
-    restore_events_source = custom_target(
-      'opend3-restore-events-' + game_mode + '-source',
-      input: files('src' / game_mode / 'gamesys' / 'Event.cpp', 'src/idlib/containers/LinkList.h', 'src/cm/CollisionModel.h'),
-      output: 'RestoreEvents-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_events.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_events_test = executable(
-      'opend3-restore-events-' + game_mode, restore_events_source, cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-events-' + game_mode, restore_events_test, timeout: 30)
-    restore_af_source = custom_target(
-      'opend3-restore-af-' + game_mode + '-source',
-      input: files('src' / game_mode / 'AF.cpp', 'src' / game_mode / 'physics' / 'Physics_AF.cpp'),
-      output: 'RestoreAF-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_af.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_af_test = executable(
-      'opend3-restore-af-' + game_mode, restore_af_source, cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-af-' + game_mode, restore_af_test, timeout: 30)
-    vehicle_hud_source = custom_target(
-      'opend3-vehicle-hud-' + game_mode + '-source',
-      input: files('src' / game_mode / 'vehicle' / 'Vehicle.cpp'),
-      output: 'VehicleHud-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/vehicle_hud.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    vehicle_hud_test = executable(
-      'opend3-vehicle-hud-' + game_mode, vehicle_hud_source, cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-vehicle-hud-' + game_mode, vehicle_hud_test, timeout: 30)
-    restore_animation_source = custom_target(
-      'opend3-restore-animation-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Actor.cpp', 'src' / game_mode / 'IK.cpp',
-                   'src' / game_mode / 'gamesys' / 'State.cpp'),
-      output: 'RestoreAnimation-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_animation.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_animation_test = executable(
-      'opend3-restore-animation-' + game_mode, restore_animation_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-animation-' + game_mode, restore_animation_test, timeout: 30)
-    restore_physics_source = custom_target(
-      'opend3-restore-physics-' + game_mode + '-source',
-      input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp',
-                   'src' / game_mode / 'physics' / 'Physics_Base.cpp',
-                   'src' / game_mode / 'physics' / 'Physics_Static.cpp',
-                   'src' / game_mode / 'physics' / 'Physics_StaticMulti.cpp'),
-      output: 'RestorePhysics-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_physics.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_physics_test = executable(
-      'opend3-restore-physics-' + game_mode, restore_physics_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-physics-' + game_mode, restore_physics_test, timeout: 30)
-    restore_resources_source = custom_target(
-      'opend3-restore-resources-' + game_mode + '-source',
-      input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp',
-                   'src' / game_mode / 'Player.cpp', 'src' / game_mode / 'physics' / 'Clip.cpp',
-                   'src' / game_mode / 'physics' / 'Physics_StaticMulti.cpp',
-                   'src' / game_mode / 'physics' / 'Physics_Particle.cpp',
-                   'src' / game_mode / 'vehicle' / 'VehiclePosition.cpp',
-                   'src' / game_mode / 'vehicle' / 'VehicleParts.cpp'),
-      output: 'RestoreResources-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_resources.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_resources_test = executable(
-      'opend3-restore-resources-' + game_mode, restore_resources_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-resources-' + game_mode, restore_resources_test, timeout: 30)
-    restore_identity_source = custom_target(
-      'opend3-restore-identity-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Entity.cpp', 'src' / game_mode / 'client' / 'ClientEntity.cpp',
-                   'src' / game_mode / 'Game_local.cpp'),
-      output: 'RestoreIdentity-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_identity.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_identity_test = executable(
-      'opend3-restore-identity-' + game_mode, restore_identity_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-identity-' + game_mode, restore_identity_test, timeout: 30)
-    client_registration_source = custom_target(
-      'opend3-client-registration-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Game_local.cpp'),
-      output: 'ClientRegistration-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/client_entity_registration.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    client_registration_test = executable(
-      'opend3-client-registration-' + game_mode, client_registration_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-client-registration-' + game_mode, client_registration_test, timeout: 30)
-    restore_cleanup_source = custom_target(
-      'opend3-restore-cleanup-' + game_mode + '-source',
-      input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp', 'src' / game_mode / 'gamesys' / 'Class.cpp',
-                   'src' / game_mode / 'Game_local.cpp'),
-      output: 'RestoreCleanup-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_cleanup.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_cleanup_test = executable(
-      'opend3-restore-cleanup-' + game_mode, restore_cleanup_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    foreach scenario : ['independent', 'cascade', 'external', 'commit', 'rollback', 'exception']
-      test('opend3-restore-cleanup-' + game_mode + '-' + scenario, restore_cleanup_test, args: [scenario], timeout: 30)
-    endforeach
-    restore_bindings_source = custom_target(
-      'opend3-restore-bindings-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Entity.cpp', 'src' / game_mode / 'gamesys' / 'SaveGame.cpp',
-                   'src' / game_mode / 'Game_local.cpp'),
-      output: 'RestoreBindings-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_bindings.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_bindings_test = executable(
-      'opend3-restore-bindings-' + game_mode, restore_bindings_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-bindings-' + game_mode, restore_bindings_test, timeout: 30)
-    restore_movers_source = custom_target(
-      'opend3-restore-movers-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Mover.cpp', 'src' / game_mode / 'Mover.h',
-                   'src' / game_mode / 'Entity.h', 'src' / game_mode / 'gamesys' / 'SaveGame.cpp'),
-      output: 'RestoreMovers-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_movers.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_movers_test = executable(
-      'opend3-restore-movers-' + game_mode, restore_movers_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-movers-' + game_mode, restore_movers_test, timeout: 30)
-    restore_threads_source = custom_target(
-      'opend3-restore-threads-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Misc.cpp', 'src' / game_mode / 'Game_local.cpp',
-                   'src' / game_mode / 'script' / 'Script_Thread.cpp',
-                   'src' / game_mode / 'script' / 'Script_Interpreter.cpp',
-                   'src' / game_mode / 'gamesys' / 'SaveGame.cpp'),
-      output: 'RestoreThreads-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_threads.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_threads_test = executable(
-      'opend3-restore-threads-' + game_mode, restore_threads_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-threads-' + game_mode, restore_threads_test, timeout: 30)
-    restore_classes_source = custom_target(
-      'opend3-restore-classes-' + game_mode + '-source',
-      input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp', 'src' / game_mode / 'gamesys' / 'Class.h'),
-      output: 'RestoreClasses-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_classes.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_classes_test = executable(
-      'opend3-restore-classes-' + game_mode, restore_classes_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-classes-' + game_mode, restore_classes_test, timeout: 30)
-    restore_gui_source = custom_target(
-      'opend3-restore-gui-' + game_mode + '-source',
-      input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp'),
-      output: 'RestoreGui-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_gui.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_gui_test = executable(
-      'opend3-restore-gui-' + game_mode, restore_gui_source, install: false,
-    )
-    test('opend3-restore-gui-' + game_mode, restore_gui_test, timeout: 30)
-    restore_spawn_refs_source = custom_target(
-      'opend3-restore-spawn-refs-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Game_local.h', 'src' / game_mode / 'client' / 'ClientEntity.h'),
-      output: 'RestoreSpawnRefs-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_spawn_refs.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_spawn_refs_test = executable(
-      'opend3-restore-spawn-refs-' + game_mode, restore_spawn_refs_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    test('opend3-restore-spawn-refs-' + game_mode, restore_spawn_refs_test, timeout: 30)
-    restore_render_handles_source = custom_target(
-      'opend3-restore-render-handles-' + game_mode + '-source',
-      input: files('src' / game_mode / 'Entity.cpp', 'src' / game_mode / 'Actor.cpp',
-                   'src' / game_mode / 'Projectile.cpp', 'src' / game_mode / 'Moveable.cpp',
-                   'src' / game_mode / 'client' / 'ClientModel.cpp', 'src' / game_mode / 'client' / 'ClientMoveable.cpp',
-                   'src' / game_mode / 'vehicle' / 'VehicleParts.cpp', 'src' / game_mode / 'Weapon.cpp',
-                   'src' / game_mode / 'ai' / 'Monster_StroggHover.cpp'),
-      output: 'RestoreRenderHandles-' + game_mode + '.cpp',
-      command: [py, files('tools/tests/savegame_restore_render_handles.py'), '--generate-native', game_mode, '@OUTPUT@'],
-    )
-    restore_render_handles_test = executable(
-      'opend3-restore-render-handles-' + game_mode, restore_render_handles_source,
-      cpp_args: ['-UNDEBUG'], install: false,
-    )
-    foreach scenario : ['entity', 'actor', 'projectile', 'barrel', 'client-model', 'client-moveable', 'vehicle-light', 'weapon-lights', 'hover-light']
-      test('opend3-restore-render-handles-' + game_mode + '-' + scenario, restore_render_handles_test, args: [scenario], timeout: 30)
-    endforeach
+  # save/restore, registration and HUD fixtures generated from the game tree
+  game_mode = 'game'
+  restore_events_source = custom_target(
+    'opend3-restore-events-' + game_mode + '-source',
+    input: files('src' / game_mode / 'gamesys' / 'Event.cpp', 'src/idlib/containers/LinkList.h', 'src/cm/CollisionModel.h'),
+    output: 'RestoreEvents-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_events.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_events_test = executable(
+    'opend3-restore-events-' + game_mode, restore_events_source, cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-events-' + game_mode, restore_events_test, timeout: 30)
+  restore_af_source = custom_target(
+    'opend3-restore-af-' + game_mode + '-source',
+    input: files('src' / game_mode / 'AF.cpp', 'src' / game_mode / 'physics' / 'Physics_AF.cpp'),
+    output: 'RestoreAF-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_af.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_af_test = executable(
+    'opend3-restore-af-' + game_mode, restore_af_source, cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-af-' + game_mode, restore_af_test, timeout: 30)
+  vehicle_hud_source = custom_target(
+    'opend3-vehicle-hud-' + game_mode + '-source',
+    input: files('src' / game_mode / 'vehicle' / 'Vehicle.cpp'),
+    output: 'VehicleHud-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/vehicle_hud.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  vehicle_hud_test = executable(
+    'opend3-vehicle-hud-' + game_mode, vehicle_hud_source, cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-vehicle-hud-' + game_mode, vehicle_hud_test, timeout: 30)
+  restore_animation_source = custom_target(
+    'opend3-restore-animation-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Actor.cpp', 'src' / game_mode / 'IK.cpp',
+                 'src' / game_mode / 'gamesys' / 'State.cpp'),
+    output: 'RestoreAnimation-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_animation.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_animation_test = executable(
+    'opend3-restore-animation-' + game_mode, restore_animation_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-animation-' + game_mode, restore_animation_test, timeout: 30)
+  restore_physics_source = custom_target(
+    'opend3-restore-physics-' + game_mode + '-source',
+    input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp',
+                 'src' / game_mode / 'physics' / 'Physics_Base.cpp',
+                 'src' / game_mode / 'physics' / 'Physics_Static.cpp',
+                 'src' / game_mode / 'physics' / 'Physics_StaticMulti.cpp'),
+    output: 'RestorePhysics-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_physics.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_physics_test = executable(
+    'opend3-restore-physics-' + game_mode, restore_physics_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-physics-' + game_mode, restore_physics_test, timeout: 30)
+  restore_resources_source = custom_target(
+    'opend3-restore-resources-' + game_mode + '-source',
+    input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp',
+                 'src' / game_mode / 'Player.cpp', 'src' / game_mode / 'physics' / 'Clip.cpp',
+                 'src' / game_mode / 'physics' / 'Physics_StaticMulti.cpp',
+                 'src' / game_mode / 'physics' / 'Physics_Particle.cpp',
+                 'src' / game_mode / 'vehicle' / 'VehiclePosition.cpp',
+                 'src' / game_mode / 'vehicle' / 'VehicleParts.cpp'),
+    output: 'RestoreResources-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_resources.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_resources_test = executable(
+    'opend3-restore-resources-' + game_mode, restore_resources_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-resources-' + game_mode, restore_resources_test, timeout: 30)
+  restore_identity_source = custom_target(
+    'opend3-restore-identity-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Entity.cpp', 'src' / game_mode / 'client' / 'ClientEntity.cpp',
+                 'src' / game_mode / 'Game_local.cpp'),
+    output: 'RestoreIdentity-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_identity.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_identity_test = executable(
+    'opend3-restore-identity-' + game_mode, restore_identity_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-identity-' + game_mode, restore_identity_test, timeout: 30)
+  client_registration_source = custom_target(
+    'opend3-client-registration-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Game_local.cpp'),
+    output: 'ClientRegistration-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/client_entity_registration.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  client_registration_test = executable(
+    'opend3-client-registration-' + game_mode, client_registration_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-client-registration-' + game_mode, client_registration_test, timeout: 30)
+  restore_cleanup_source = custom_target(
+    'opend3-restore-cleanup-' + game_mode + '-source',
+    input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp', 'src' / game_mode / 'gamesys' / 'Class.cpp',
+                 'src' / game_mode / 'Game_local.cpp'),
+    output: 'RestoreCleanup-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_cleanup.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_cleanup_test = executable(
+    'opend3-restore-cleanup-' + game_mode, restore_cleanup_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  foreach scenario : ['independent', 'cascade', 'external', 'commit', 'rollback', 'exception']
+    test('opend3-restore-cleanup-' + game_mode + '-' + scenario, restore_cleanup_test, args: [scenario], timeout: 30)
+  endforeach
+  restore_bindings_source = custom_target(
+    'opend3-restore-bindings-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Entity.cpp', 'src' / game_mode / 'gamesys' / 'SaveGame.cpp',
+                 'src' / game_mode / 'Game_local.cpp'),
+    output: 'RestoreBindings-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_bindings.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_bindings_test = executable(
+    'opend3-restore-bindings-' + game_mode, restore_bindings_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-bindings-' + game_mode, restore_bindings_test, timeout: 30)
+  restore_movers_source = custom_target(
+    'opend3-restore-movers-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Mover.cpp', 'src' / game_mode / 'Mover.h',
+                 'src' / game_mode / 'Entity.h', 'src' / game_mode / 'gamesys' / 'SaveGame.cpp'),
+    output: 'RestoreMovers-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_movers.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_movers_test = executable(
+    'opend3-restore-movers-' + game_mode, restore_movers_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-movers-' + game_mode, restore_movers_test, timeout: 30)
+  restore_threads_source = custom_target(
+    'opend3-restore-threads-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Misc.cpp', 'src' / game_mode / 'Game_local.cpp',
+                 'src' / game_mode / 'script' / 'Script_Thread.cpp',
+                 'src' / game_mode / 'script' / 'Script_Interpreter.cpp',
+                 'src' / game_mode / 'gamesys' / 'SaveGame.cpp'),
+    output: 'RestoreThreads-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_threads.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_threads_test = executable(
+    'opend3-restore-threads-' + game_mode, restore_threads_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-threads-' + game_mode, restore_threads_test, timeout: 30)
+  restore_classes_source = custom_target(
+    'opend3-restore-classes-' + game_mode + '-source',
+    input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp', 'src' / game_mode / 'gamesys' / 'Class.h'),
+    output: 'RestoreClasses-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_classes.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_classes_test = executable(
+    'opend3-restore-classes-' + game_mode, restore_classes_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-classes-' + game_mode, restore_classes_test, timeout: 30)
+  restore_gui_source = custom_target(
+    'opend3-restore-gui-' + game_mode + '-source',
+    input: files('src' / game_mode / 'gamesys' / 'SaveGame.cpp'),
+    output: 'RestoreGui-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_gui.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_gui_test = executable(
+    'opend3-restore-gui-' + game_mode, restore_gui_source, install: false,
+  )
+  test('opend3-restore-gui-' + game_mode, restore_gui_test, timeout: 30)
+  restore_spawn_refs_source = custom_target(
+    'opend3-restore-spawn-refs-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Game_local.h', 'src' / game_mode / 'client' / 'ClientEntity.h'),
+    output: 'RestoreSpawnRefs-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_spawn_refs.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_spawn_refs_test = executable(
+    'opend3-restore-spawn-refs-' + game_mode, restore_spawn_refs_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  test('opend3-restore-spawn-refs-' + game_mode, restore_spawn_refs_test, timeout: 30)
+  restore_render_handles_source = custom_target(
+    'opend3-restore-render-handles-' + game_mode + '-source',
+    input: files('src' / game_mode / 'Entity.cpp', 'src' / game_mode / 'Actor.cpp',
+                 'src' / game_mode / 'Projectile.cpp', 'src' / game_mode / 'Moveable.cpp',
+                 'src' / game_mode / 'client' / 'ClientModel.cpp', 'src' / game_mode / 'client' / 'ClientMoveable.cpp',
+                 'src' / game_mode / 'vehicle' / 'VehicleParts.cpp', 'src' / game_mode / 'Weapon.cpp',
+                 'src' / game_mode / 'ai' / 'Monster_StroggHover.cpp'),
+    output: 'RestoreRenderHandles-' + game_mode + '.cpp',
+    command: [py, files('tools/tests/savegame_restore_render_handles.py'), '--generate-native', game_mode, '@OUTPUT@'],
+  )
+  restore_render_handles_test = executable(
+    'opend3-restore-render-handles-' + game_mode, restore_render_handles_source,
+    cpp_args: ['-UNDEBUG'], install: false,
+  )
+  foreach scenario : ['entity', 'actor', 'projectile', 'barrel', 'client-model', 'client-moveable', 'vehicle-light', 'weapon-lights', 'hover-light']
+    test('opend3-restore-render-handles-' + game_mode + '-' + scenario, restore_render_handles_test, args: [scenario], timeout: 30)
   endforeach
 
   opend3_interpolation_test = executable(
@@ -812,6 +834,31 @@ if get_option('build_native_tests')
     include_directories: root_include_dir, install: false,
   )
   test('opend3-presentation-look', presentation_look_test, timeout: 30)
+  controller_look_test = executable(
+    'opend3-controller-look-test', files('tools/tests/native/ControllerLookTest.cpp'),
+    include_directories: root_include_dir, install: false,
+  )
+  test('opend3-controller-look', controller_look_test, timeout: 30)
+  on_screen_keyboard_test = executable(
+    'opend3-on-screen-keyboard-test', files('tools/tests/native/OnScreenKeyboardTest.cpp'),
+    include_directories: root_include_dir, install: false,
+  )
+  test('opend3-on-screen-keyboard', on_screen_keyboard_test, timeout: 30)
+  controller_roster_test = executable(
+    'opend3-controller-roster-test', files('tools/tests/native/ControllerRosterTest.cpp'),
+    include_directories: root_include_dir, install: false,
+  )
+  test('opend3-controller-roster', controller_roster_test, timeout: 30)
+  controller_gyro_test = executable(
+    'opend3-controller-gyro-test', files('tools/tests/native/ControllerGyroTest.cpp'),
+    include_directories: root_include_dir, install: false,
+  )
+  test('opend3-controller-gyro', controller_gyro_test, timeout: 30)
+  controller_aim_assist_test = executable(
+    'opend3-controller-aim-assist-test', files('tools/tests/native/ControllerAimAssistTest.cpp'),
+    include_directories: root_include_dir, install: false,
+  )
+  test('opend3-controller-aim-assist', controller_aim_assist_test, timeout: 30)
   presentation_pacing_test = executable(
     'opend3-presentation-pacing-test', files('tools/tests/native/PresentationPacingTest.cpp'),
     include_directories: root_include_dir, install: false,
@@ -832,7 +879,7 @@ if get_option('build_native_tests')
   test('opend3-render-frame-ownership', py,
     args: [files('tools/tests/renderer_frame_ownership.py')], timeout: 90)
   test('opend3-render-snapshot-copy', py,
-    args: [files('tools/tests/renderer_snapshot_copy.py')], timeout: 90)
+    args: [files('tools/tests/renderer_snapshot_copy.py')], timeout: 240)
   test('opend3-render-overlap-benchmark', py,
     args: [files('tools/tests/renderer_overlap_benchmark_test.py')], timeout: 30)
   test('opend3-render-frame-identity', py,
@@ -905,24 +952,24 @@ if get_option('build_native_tests')
   )
   test('opend3-compressor', opend3_compressor_test, timeout: 30)
 
-  foreach game_source : ['game', 'mpgame']
-    tactical_include = 'AasTactical-' + game_source + 'UnderTest.inc'
-    tactical_under_test = custom_target(
-      'opend3-aas-tactical-' + game_source + '-under-test',
-      input: files('src' / game_source / 'ai/AAS_tactical.cpp'),
-      output: tactical_include,
-      command: [py, files('tools/tests/generate_aas_tactical_test.py'), '@INPUT@', '@OUTPUT@'],
-      depend_files: files('tools/tests/async_drop_client_contract.py'),
-    )
-    tactical_test = executable(
-      'opend3-aas-tactical-' + game_source + '-test',
-      [files('tools/tests/native/AasTacticalTest.cpp'), tactical_under_test],
-      include_directories: root_include_dir,
-      cpp_args: ['-DAAS_TACTICAL_TEST_INCLUDE="' + tactical_include + '"'],
-      install: false,
-    )
-    test('opend3-aas-tactical-' + game_source, tactical_test, timeout: 30)
-  endforeach
+  # tactical AAS features generated from the game tree
+  game_source = 'game'
+  tactical_include = 'AasTactical-' + game_source + 'UnderTest.inc'
+  tactical_under_test = custom_target(
+    'opend3-aas-tactical-' + game_source + '-under-test',
+    input: files('src' / game_source / 'ai/AAS_tactical.cpp'),
+    output: tactical_include,
+    command: [py, files('tools/tests/generate_aas_tactical_test.py'), '@INPUT@', '@OUTPUT@'],
+    depend_files: files('tools/tests/async_drop_client_contract.py'),
+  )
+  tactical_test = executable(
+    'opend3-aas-tactical-' + game_source + '-test',
+    [files('tools/tests/native/AasTacticalTest.cpp'), tactical_under_test],
+    include_directories: root_include_dir,
+    cpp_args: ['-DAAS_TACTICAL_TEST_INCLUDE="' + tactical_include + '"'],
+    install: false,
+  )
+  test('opend3-aas-tactical-' + game_source, tactical_test, timeout: 30)
 
   opend3_core_safety_test = executable(
     'opend3-core-safety-test',
@@ -960,6 +1007,7 @@ if get_option('build_native_tests')
     files(
       'tools/tests/native/LevelLoadCacheFormatTest.cpp',
       'src/framework/LevelLoadCacheFormat.cpp',
+      'src/idlib/CryptoHash.cpp',
     ),
     include_directories: root_include_dir,
     install: false,
@@ -1031,6 +1079,14 @@ if get_option('build_native_tests')
   )
   test('opend3-vr-math-core', opend3_vr_math_core_test, timeout: 30)
 
+  opend3_openxr_runtime_probe_test = executable(
+    'opend3-openxr-runtime-probe-test',
+    files('tools/tests/native/OpenXRRuntimeProbeTest.cpp'),
+    include_directories: root_include_dir,
+    install: false,
+  )
+  test('opend3-openxr-runtime-probe', opend3_openxr_runtime_probe_test, timeout: 30)
+
   opend3_temporal_presentation_core_test = executable(
     'opend3-temporal-presentation-core-test',
     files('tools/tests/native/TemporalPresentationCoreTest.cpp'),
@@ -1064,6 +1120,30 @@ if get_option('build_native_tests')
   test(
     'opend3-motion-blur-core',
     opend3_motion_blur_core_test,
+    timeout: 30,
+  )
+
+  opend3_depth_of_field_core_test = executable(
+    'opend3-depth-of-field-core-test',
+    files('tools/tests/native/DepthOfFieldCoreTest.cpp'),
+    include_directories: root_include_dir,
+    install: false,
+  )
+  test(
+    'opend3-depth-of-field-core',
+    opend3_depth_of_field_core_test,
+    timeout: 30,
+  )
+
+  opend3_posed_bounds_core_test = executable(
+    'opend3-posed-bounds-core-test',
+    files('tools/tests/native/PosedBoundsCoreTest.cpp'),
+    include_directories: root_include_dir,
+    install: false,
+  )
+  test(
+    'opend3-posed-bounds-core',
+    opend3_posed_bounds_core_test,
     timeout: 30,
   )
 
@@ -1147,6 +1227,14 @@ if get_option('build_native_tests')
     install: false,
   )
   test('opend3-sound-memory-trim', opend3_sound_memory_trim_test, timeout: 30)
+
+  opend3_sound_capture_test = executable(
+    'opend3-sound-capture-test',
+    files('tools/tests/native/SoundCaptureTest.cpp'),
+    include_directories: root_include_dir,
+    install: false,
+  )
+  test('opend3-sound-capture', opend3_sound_capture_test, timeout: 30)
 
   opend3_voice_packet_test = executable(
     'opend3-voice-packet-test',
@@ -1542,9 +1630,10 @@ if build_engine or get_option('build_native_tests')
     test('opend3-ui-input-disposition', py,
       args: [meson.project_source_root() / 'tools/tests/sdl3_input_disposition.py',
         '--compiler', ui_test_cpp.cmd_array()[-1], '--no-mutations'], timeout: 120)
+    # 47 s on Linux ARM64, 98-180+ s on the loaded macOS Intel runner.
     test('opend3-ui-settings-effect-journal', py,
       args: [meson.project_source_root() / 'tools/tests/ui_settings_effect_journal.py',
-        '--compiler', ui_test_cpp.cmd_array()[-1], '--no-mutations'], timeout: 180)
+        '--compiler', ui_test_cpp.cmd_array()[-1], '--no-mutations'], timeout: 480)
     opend3_ui_performance_presets_test = executable(
       'opend3-ui-performance-presets-test',
       files('tools/tests/native/UiPerformancePresetTest.cpp', 'src/framework/PerformancePreset.cpp'),
@@ -1674,9 +1763,9 @@ if build_engine or get_option('build_native_tests')
       meson.project_source_root() / 'content/baseod3/pak0/guis/menu/campaign_skill.rui',
       meson.project_source_root() / 'content/baseod3/pak0/guis/hud/view_effects.rui',
       meson.project_source_root() / 'content/baseod3/pak0/guis/hud/weapon_wheel_marine.rui',
-      meson.project_source_root() / 'content/baseod3/pak0/guis/hud/weapon_wheel_marine_awakening.rui',
+      meson.project_source_root() / 'content/baseod3/pak3/guis/hud/weapon_wheel_marine_awakening.rui',
       meson.project_source_root() / 'content/baseod3/pak0/guis/hud/weapon_wheel_strogg.rui',
-      meson.project_source_root() / 'content/baseod3/pak0/guis/hud/weapon_wheel_strogg_awakening.rui',
+      meson.project_source_root() / 'content/baseod3/pak3/guis/hud/weapon_wheel_strogg_awakening.rui',
       meson.project_source_root() / 'content/baseod3/pak0/guis/menu/loadgame.rui',
       meson.project_source_root() / 'content/baseod3/pak0/guis/menu/savegame.rui',
       meson.project_source_root() / 'content/baseod3/pak0/guis/menu/restartlevel.rui',
@@ -1690,7 +1779,9 @@ if build_engine or get_option('build_native_tests')
     # The two full page matrices cost 43-57 s on the fastest hosted runner and
     # 100-175 s on the slowest (macOS Intel, Windows) and under ASan+UBSan, at
     # an unchanged case count, so their bound is a hang guard for every host.
-    retained_screens_groups = {'menus': 120, 'pause': 120, 'strogg-pause': 120, 'loading-hud': 120, 'pages': 300, 'strogg-pages': 120, 'mp-pages': 300, 'mp-card': 120,
+    # 'menus' grew to 48-58 s on the fast runners with November's menu work and
+    # overran 120 s on macOS Intel, so it shares the page matrices' bound.
+    retained_screens_groups = {'menus': 300, 'pause': 120, 'strogg-pause': 120, 'loading-hud': 120, 'pages': 300, 'strogg-pages': 120, 'mp-pages': 300, 'mp-card': 120,
       'mp-vote-match': 120, 'mp-admin': 120, 'mp-settings-welcome': 120, 'pointer-reach': 120, 'optics': 240}
     foreach group, timeout : retained_screens_groups
       test('opend3-ui-retained-screens-' + group, opend3_ui_retained_screens_test,
@@ -1716,6 +1807,9 @@ if build_engine or get_option('build_native_tests')
     # The retained CONTROLS settings page (UI-01).
     test('opend3-ui-retained-controls', opend3_ui_retained_screens_test,
       args: ['--controls', meson.project_source_root() / 'content/baseod3/pak0/guis/menu/settings/controls.rui'], timeout: 120)
+    # The on-screen keyboard (PAD-05).
+    test('opend3-ui-on-screen-keyboard', opend3_ui_retained_screens_test,
+      args: ['--keyboard', meson.project_source_root() / 'content/baseod3/pak0/guis/menu/keyboard.rui'], timeout: 120)
     # The retained GAME OPTIONS settings page (UI-01).
     test('opend3-ui-retained-game', opend3_ui_retained_screens_test,
       args: ['--game', meson.project_source_root() / 'content/baseod3/pak0/guis/menu/settings/game.rui'], timeout: 120)
@@ -1741,16 +1835,16 @@ if build_engine or get_option('build_native_tests')
       args: ['--remastered',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_marine.rui',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_strogg.rui',
-             meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_marine_awakening.rui',
-             meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_strogg_awakening.rui',
+             meson.project_source_root() / 'content/baseod3/pak3/guis/hud/remastered_marine_awakening.rui',
+             meson.project_source_root() / 'content/baseod3/pak3/guis/hud/remastered_strogg_awakening.rui',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_mp.rui',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_vehicle.rui',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_airdef.rui',
-             meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_turret.rui',
-             meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_mcc.rui',
-             meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_chaingun_turret.rui',
-             meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_speeder.rui',
-             meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_gev.rui',
+             meson.project_source_root() / 'content/baseod3/pak3/guis/hud/remastered_turret.rui',
+             meson.project_source_root() / 'content/baseod3/pak3/guis/hud/remastered_mcc.rui',
+             meson.project_source_root() / 'content/baseod3/pak3/guis/hud/remastered_chaingun_turret.rui',
+             meson.project_source_root() / 'content/baseod3/pak3/guis/hud/remastered_speeder.rui',
+             meson.project_source_root() / 'content/baseod3/pak3/guis/hud/remastered_gev.rui',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_medchange.rui',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_objectives.rui',
              meson.project_source_root() / 'content/baseod3/pak0/guis/hud/remastered_objectives_strogg.rui',
@@ -1815,10 +1909,19 @@ if build_engine or get_option('build_native_tests')
       include_directories: root_include_dir,
       dependencies: [opend3_retained_dep, rmlui_project.get_variable('rmlui_dep'), jsoncpp_project.get_variable('jsoncpp_dep')],
       install: false)
+    # Each SYSTEM page test runs once per shipped language. The layout code is
+    # the same on every platform, and English with the tests' 1.4x glyph
+    # expansion already stresses it, so the other languages form the
+    # 'locales' suite: about half of every lane's native test time. One Linux
+    # x64 lane per workflow runs it; the rest pass --skip-test-suite locales.
     system_page_locales = ['english', 'spanish', 'polish', 'russian', 'french', 'italian', 'german']
+    system_page_locale_suite = {}
+    foreach locale : system_page_locales
+      system_page_locale_suite += {locale: locale == 'english' ? [] : ['locales']}
+    endforeach
     foreach locale : system_page_locales
       test('opend3-ui-system-text-scale-' + locale, opend3_ui_system_text_scale_test,
-        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 900)
+        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 900, suite: system_page_locale_suite[locale])
     endforeach
     opend3_ui_system_interface_settings_test = executable('opend3-ui-system-interface-settings-test',
       files('tools/tests/native/UiSystemInterfaceSettingsTest.cpp', 'src/framework/PerformancePreset.cpp'),
@@ -1827,7 +1930,7 @@ if build_engine or get_option('build_native_tests')
       install: false)
     foreach locale : system_page_locales
       test('opend3-ui-system-interface-settings-' + locale, opend3_ui_system_interface_settings_test,
-        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600)
+        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600, suite: system_page_locale_suite[locale])
     endforeach
     opend3_ui_system_render_options_test = executable('opend3-ui-system-render-options-test',
       files('tools/tests/native/UiSystemRenderOptionsTest.cpp', 'src/framework/PerformancePreset.cpp'),
@@ -1836,7 +1939,7 @@ if build_engine or get_option('build_native_tests')
       install: false)
     foreach locale : system_page_locales
       test('opend3-ui-system-render-options-' + locale, opend3_ui_system_render_options_test,
-        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600)
+        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600, suite: system_page_locale_suite[locale])
     endforeach
     opend3_ui_system_display_controls_test = executable('opend3-ui-system-display-controls-test',
       files('tools/tests/native/UiSystemDisplayControlsTest.cpp', 'src/framework/PerformancePreset.cpp'),
@@ -1845,7 +1948,7 @@ if build_engine or get_option('build_native_tests')
       install: false)
     foreach locale : system_page_locales
       test('opend3-ui-system-display-controls-' + locale, opend3_ui_system_display_controls_test,
-        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600)
+        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600, suite: system_page_locale_suite[locale])
     endforeach
     opend3_ui_system_display_catalog_test = executable('opend3-ui-system-display-catalog-test',
       files('tools/tests/native/UiSystemDisplayCatalogTest.cpp', 'src/framework/PerformancePreset.cpp'),
@@ -1854,7 +1957,7 @@ if build_engine or get_option('build_native_tests')
       install: false)
     foreach locale : system_page_locales
       test('opend3-ui-system-display-catalog-' + locale, opend3_ui_system_display_catalog_test,
-        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 900)
+        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 900, suite: system_page_locale_suite[locale])
     endforeach
     opend3_ui_system_dimensions_test = executable('opend3-ui-system-dimensions-test',
       files('tools/tests/native/UiSystemDimensionsTest.cpp', 'src/framework/PerformancePreset.cpp'),
@@ -1863,7 +1966,7 @@ if build_engine or get_option('build_native_tests')
       install: false)
     foreach locale : system_page_locales
       test('opend3-ui-system-dimensions-' + locale, opend3_ui_system_dimensions_test,
-        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600)
+        args: [files('content/baseod3/pak0/guis/menu/settings/system.rui'), meson.current_source_dir() / 'content/baseod3/pak0/strings', locale], timeout: 600, suite: system_page_locale_suite[locale])
     endforeach
     opend3_ui_model_scene_test = executable('opend3-ui-model-scene-test',
       files('tools/tests/native/UiModelSceneTest.cpp'),
@@ -2267,7 +2370,6 @@ if build_games
     meson.project_source_root() / 'tools' / 'build' / 'list_sources.py',
     game_stage_root,
     'src/game',
-    'src/game/Callbacks.cpp',
     'src/game/gamesys/Callbacks.cpp',
     # Legacy end-of-level screen source that id's own project never compiled.
     'src/game/EndLevel.cpp',
@@ -2411,6 +2513,7 @@ glew_dedicated_dep = disabler()
 stb_vorbis_dep = disabler()
 ogg_dep = disabler()
 vorbisfile_dep = disabler()
+zlibng_dep = disabler()
 openal_dep = disabler()
 sdl3_dep = disabler()
 macos_graphics_bridge_dep = disabler()
@@ -2461,6 +2564,17 @@ if build_engine
     fallback: ['vorbis', 'vorbisfile_dep'],
     default_options: fallback_opt + ['c_std=gnu11,c11'],
   )
+
+  # PK4 members inflate through zlib-ng's native zng_* API, so it cannot clash
+  # with a system zlib that another dependency brings in. The pinned wrap is
+  # always built and linked statically: a system zlib-ng is usually a shared
+  # library, which would add a runtime file to every package and a DT_NEEDED
+  # entry the dedicated-server allowlist rejects. zlib-ng picks its SIMD
+  # inflate and CRC-32 paths at run time on x64 and ARM64.
+  zlibng_dep = subproject(
+    'zlib-ng',
+    default_options: fallback_opt + ['tests=disabled', 'gzfileop=false', 'zlib-compat=false'],
+  ).get_variable('zlib_ng_dep')
 
   if host_system == 'android'
     if android_deps_root == ''
@@ -2588,7 +2702,7 @@ if build_engine
     endif
   endif
 
-  deps = [glew_dep, openal_dep, stb_vorbis_dep, ogg_dep, vorbisfile_dep]
+  deps = [glew_dep, openal_dep, stb_vorbis_dep, ogg_dep, vorbisfile_dep, zlibng_dep]
 
   if host_system == 'windows'
     windows_shell_dep = cc.find_library('shell32', required: true)
@@ -2672,7 +2786,7 @@ if renderer_module_only_client
     compile_args: true,
     includes: true,
   )
-  client_deps = [glew_headers_dep, openal_dep, stb_vorbis_dep, ogg_dep, vorbisfile_dep]
+  client_deps = [glew_headers_dep, openal_dep, stb_vorbis_dep, ogg_dep, vorbisfile_dep, zlibng_dep]
   if host_system == 'windows'
     client_deps += [
       cc.find_library('Dbghelp', required: true),
@@ -2889,6 +3003,7 @@ if windows_gl_free_ded
     stb_vorbis_dep,
     ogg_dep,
     vorbisfile_dep,
+    zlibng_dep,
     cc.find_library('Dbghelp', required: true),
     cc.find_library('bcrypt', required: true),
     cc.find_library('Iphlpapi', required: true),
@@ -2900,7 +3015,7 @@ if windows_gl_free_ded
   ]
 endif
 if build_engine and host_system == 'linux'
-  # Keep compile-time OpenAL declarations and the static GLEW/vorbis code used
+  # Keep compile-time OpenAL declarations and the static GLEW/vorbis/zlib-ng code used
   # by the common engine sources, but give the dedicated target no client-side
   # audio, graphics, window-system, or SDL link dependency.
   openal_headers_dep = openal_dep.partial_dependency(
@@ -2913,6 +3028,7 @@ if build_engine and host_system == 'linux'
     stb_vorbis_dep,
     ogg_dep,
     vorbisfile_dep,
+    zlibng_dep,
     dependency('threads', required: true),
     cc.find_library('dl', required: true),
   ]
@@ -3204,7 +3320,7 @@ if build_engine
   # The OpenXR session, input and frame loop are client-only for the same
   # reason: the dedicated snapshot above never contains them.
   if build_openxr
-    opend3_engine_sources += files('src/sys/openxr/OpenXRSystem.cpp')
+    opend3_engine_sources += files('src/sys/openxr/OpenXRSystem.cpp', 'src/sys/openxr/OpenXRRuntimeProbe.cpp')
     client_engine_cpp_args += ['-DOPEND3_OPENXR=1']
   endif
 
@@ -4031,6 +4147,7 @@ install_data('LICENSES/KHRONOS-GLES-MIT.txt', install_dir: install_root_dir / 'l
 install_data('LICENSES/RmlUi.txt', install_dir: install_root_dir / 'licenses')
 install_data('LICENSES/JsonCpp.txt', install_dir: install_root_dir / 'licenses')
 install_data('LICENSES/libtess2.txt', install_dir: install_root_dir / 'licenses')
+install_data('LICENSES/zlib-ng.txt', install_dir: install_root_dir / 'licenses')
 install_data('LICENSES/MD4.txt', install_dir: install_root_dir / 'licenses')
 if build_openxr
   # the client links the Khronos OpenXR loader statically

@@ -75,8 +75,17 @@ def check_frame() -> None:
     require_order(function_body(system, "static bool R_IssueRenderCommandsOnRenderThread("),
                   "if ( !R_RenderThread_Begin(", "R_ScenePackets_SealFrame();",
                   "inline reconstruction keeps previous history until retirement")
-    require_order(end, "const int previousBackEndMsec = backEnd.pc.msec;", "R_IssueRenderCommandsOnRenderThread()",
-                  "timing readback must not race the worker's counters")
+    # EndFrame reports the back-end time CompleteBackEndFrame kept on the main
+    # thread: backEnd.pc is the worker's once the frame is handed over, and
+    # CompleteBackEndFrame clears it before an inline EndFrame could read it
+    # (com_speeds' back-end column was zero on every renderer).
+    if "backEnd.pc.msec" in end:
+        raise AssertionError("timing readback must not race the worker's counters, or read them once cleared")
+    if end.count("*backEndMsec = r_completedBackEndMsec;") != 2:
+        raise AssertionError("both EndFrame paths report the completed frame's back-end time")
+    complete_frame = function_body(system, "void idRenderSystemLocal::CompleteBackEndFrame(")
+    require_order(complete_frame, "r_completedBackEndMsec = backEnd.pc.msec;", "R_PerformanceCounters();",
+                  "the back-end time is kept before the counters are cleared")
     debug = read(RENDERER / "tr_rendertools.cpp")
     for name in ("ClearDebugText", "AddDebugText", "ClearDebugLines", "AddDebugLine", "ClearDebugPolygons", "AddDebugPolygon"):
         require_sync(debug, "void RB_" + name + "(", "debug primitives shared with the backend")
@@ -204,12 +213,25 @@ def check_console() -> None:
                   "an error off the main thread unwinds before touching main-thread state")
 
 
+def check_idle_entries() -> None:
+    # The engine clears the VR frame on every frame without a headset. An
+    # unconditional join there removed all overlap in modes 1 and 2 from
+    # 6 to 23 November; a real frame, or one releasing images, still joins.
+    vr = function_body(read(RENDERER / "RenderSystem_vr.cpp"), "void idRenderSystemLocal::SetVRFrame(")
+    require_order(vr, "if ( !vrFrame.active && ( frame == NULL || ( !frame->active && !frame->releaseImages ) ) ) {",
+                  'R_RenderThread_Sync( "vr frame" );',
+                  "clearing an already clear VR frame returns before the render-thread join")
+    require_order(vr, 'R_RenderThread_Sync( "vr frame" );', "memset( &vrFrame, 0, sizeof( vrFrame ) );",
+                  "a VR frame change still joins before the backend's frame state changes")
+
+
 def main() -> int:
     check_thread()
     check_frame()
     check_world()
     check_vulkan()
     check_console()
+    check_idle_entries()
     print("renderer_render_thread_contract: ok")
     return 0
 

@@ -9,6 +9,7 @@ import importlib.util
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -171,47 +172,18 @@ def validate_source_and_build_dir_guards() -> None:
 
 
 def validate_game_libs_repo_guards() -> None:
-    game_libs_target = WORK / "openD3-GameLibs-real"
-    game_libs_link = WORK / "openD3-GameLibs-link"
+    game_libs_target = WORK / "openD3-game-real"
+    game_libs_link = WORK / "openD3-game-link"
+    game_libs_target.mkdir(parents=True, exist_ok=True)
+
+    expect_validation_error(
+        lambda: VALIDATOR.ensure_game_libs_repo({"OPEND3_GAMELIBS_REPO": str(game_libs_target)}),
+        "game source directory was not found",
+        "missing GameLibs source tree",
+    )
+    # one src/game tree builds the game module for both modes; no src/game is needed
     write_file(game_libs_target / "src" / "game" / "Game_local.cpp")
-
-    expect_validation_error(
-        lambda: VALIDATOR.ensure_game_libs_repo({"OPEND3_GAMELIBS_REPO": str(game_libs_target)}),
-        "Prey gameplay",
-        "missing Prey GameLibs source tree",
-    )
-    write_file(game_libs_target / "src" / "Prey" / "game_local.cpp")
-    expect_validation_error(
-        lambda: VALIDATOR.ensure_game_libs_repo({"OPEND3_GAMELIBS_REPO": str(game_libs_target)}),
-        "Prey engine-support",
-        "missing preyengine GameLibs source tree",
-    )
-    write_file(game_libs_target / "src" / "preyengine" / "prey_public.h")
     VALIDATOR.ensure_game_libs_repo({"OPEND3_GAMELIBS_REPO": str(game_libs_target)})
-
-    alias_args = argparse.Namespace(game_libs_repo="", build_gamelibs=True, skip_icon_sync=True)
-    original_primary = os.environ.get("OPEND3_GAMELIBS_REPO")
-    original_legacy = os.environ.get("OPEND3_GAMELIBS_REPO")
-    try:
-        os.environ.pop("OPEND3_GAMELIBS_REPO", None)
-        os.environ["OPEND3_GAMELIBS_REPO"] = str(game_libs_target)
-        alias_env = VALIDATOR.validation_env(alias_args, ROOT)
-        expected_repo = str(game_libs_target.resolve())
-        if alias_env.get("OPEND3_GAMELIBS_REPO") != expected_repo:
-            raise AssertionError("legacy GameLibs override was not canonicalized")
-        if alias_env.get("OPEND3_GAMELIBS_REPO") != expected_repo:
-            raise AssertionError("legacy GameLibs compatibility alias did not mirror the canonical path")
-        if alias_env.get("OPEND3_SKIP_ICON_SYNC") != "1":
-            raise AssertionError("canonical icon-sync switch was not set")
-    finally:
-        if original_primary is None:
-            os.environ.pop("OPEND3_GAMELIBS_REPO", None)
-        else:
-            os.environ["OPEND3_GAMELIBS_REPO"] = original_primary
-        if original_legacy is None:
-            os.environ.pop("OPEND3_GAMELIBS_REPO", None)
-        else:
-            os.environ["OPEND3_GAMELIBS_REPO"] = original_legacy
 
     try:
         os.symlink(game_libs_target, game_libs_link, target_is_directory=True)
@@ -421,12 +393,40 @@ def validate_game_module_architecture_match() -> None:
     with_host_flags(True, False, False, assert_valid_arch_set)
 
 
-def validate_split_game_module_guard() -> None:
-    game_dir = WORK / "module-split" / ".install" / "baseod3"
-    split_module = game_dir / "game_sp_x64.dll"
-    write_file(split_module)
-    if VALIDATOR.find_legacy_split_game_modules(game_dir) != [split_module]:
-        raise AssertionError("legacy split game module was not rejected")
+def validate_retired_game_module_guard() -> None:
+    """One game_<arch> module replaced game-sp/game-mp; a stage holding the old pair is stale."""
+    root = WORK / "module-retired"
+    install_root = root / ".install"
+    game_dir = install_root / "baseod3"
+    client = install_root / "openD3-client_x64.exe"
+    dedicated = install_root / "openD3-ded_x64.exe"
+    write_file(client)
+    write_file(dedicated)
+    write_file(game_dir / "game_x64.dll")
+    retired = (game_dir / "game-sp_x64.dll", game_dir / "game-mp_x64.pdb")
+    for path in retired:
+        write_file(path)
+
+    with_host_flags(
+        True,
+        False,
+        False,
+        lambda: expect_validation_error(
+            lambda: VALIDATOR.validate_staged_architecture_set(root, game_dir, [client], [dedicated]),
+            "retired split game modules",
+            "retired game-sp/game-mp modules",
+        ),
+    )
+
+    for path in retired:
+        path.unlink()
+
+    def assert_single_module_stage() -> None:
+        arches = VALIDATOR.validate_staged_architecture_set(root, game_dir, [client], [dedicated])
+        if arches != {"x64"}:
+            raise AssertionError(f"a stage with only game_x64.dll was misread: {arches!r}")
+
+    with_host_flags(True, False, False, assert_single_module_stage)
 
 
 def validate_linux_runtime_dependency_guards() -> None:
@@ -435,8 +435,8 @@ def validate_linux_runtime_dependency_guards() -> None:
     client_arm64 = root / ".install" / "openD3-client_arm64"
     dedicated_x64 = root / ".install" / "openD3-ded_x64"
     dedicated_arm64 = root / ".install" / "openD3-ded_arm64"
-    game_x64 = root / ".install" / "baseod3" / "game_x64.so"
-    game_arm64 = root / ".install" / "baseod3" / "game_arm64.so"
+    mp_x64 = root / ".install" / "baseod3" / "game_x64.so"
+    mp_arm64 = root / ".install" / "baseod3" / "game_arm64.so"
     original_readelf_output = VALIDATOR.readelf_output
     dynamic_section = ""
 
@@ -585,9 +585,25 @@ def validate_windows_pdb_architecture_match() -> None:
     for path in (
         install_root / "openD3-client_x64.pdb",
         install_root / "openD3-ded_x64.pdb",
+        install_root / "openD3-updater_x64.pdb",
+        install_root / "renderer-gl_x64.pdb",
         game_dir / "game_x64.pdb",
     ):
         write_file(path)
+
+    # The renderer modules' and the updater's symbols are required too: a crash
+    # in a renderer module is symbolized from the release's symbols archive.
+    with_host_flags(
+        True,
+        False,
+        False,
+        lambda: expect_validation_error(
+            lambda: VALIDATOR.validate_windows_symbols(root, install_root, game_dir, {"x64"}),
+            "renderer-vk_x64.pdb",
+            "missing renderer module PDB",
+        ),
+    )
+    write_file(install_root / "renderer-vk_x64.pdb")
 
     with_host_flags(
         True,
@@ -792,8 +808,7 @@ def validate_validation_wiring() -> None:
         "validate_no_staged_symlinks",
         "validate_no_staged_casefold_path_collisions",
         "validate_staged_architecture_set",
-        "find_legacy_split_game_modules",
-        "find_forbidden_staged_legacy_paths",
+        "validate_no_retired_game_modules",
         "validate_linux_client_runtime_dependencies",
         "validate_linux_dedicated_runtime_dependencies",
         "validate_windows_symbols",
@@ -829,6 +844,8 @@ def validate_validation_wiring() -> None:
     smoke_wiring_allowlist = {
         # Runtime probes require staged binaries/assets; generators feed Meson native tests.
         "airdefense_performance.py",
+        # Regenerates the reference digests in native/Bc7CodecTest.cpp; needs pip packages.
+        "bc7_reference.py",
         "checkpoint_performance.py",
         "generate_capture_resample_test.py",
         "generate_checkpoint_commit_test.py",
@@ -836,6 +853,15 @@ def validate_validation_wiring() -> None:
         "generate_checkpoint_storage_test.py",
         "generate_dict_identity_test.py",
         "generate_save_dict_test.py",
+        # Hidden listen-server smokes and hardware-bound capture harnesses: they
+        # launch the staged client, so the argument-free suite cannot run them.
+        "mp_casual_flow_smoke.py",
+        "mp_client_options_smoke.py",
+        # Generates PngFixtures.inc and runs the opend3-png-codec native test.
+        "png_codec.py",
+        "renderer_ao_reference.py",
+        "renderer_parallax_occlusion.py",
+        "renderer_pbr_showcase.py",
         # The update core's committed fixtures, and the helper test the
         # opend3-updater-helper-apply Meson test runs against the built helper.
         "update_core_fixtures.py",
@@ -861,6 +887,29 @@ def validate_validation_wiring() -> None:
         # The map database's rotation, queue and pick on a staged dedicated
         # server with bots and one client; mp_map_database_contract.py is wired.
         "mp_map_rotation_smoke.py",
+        # Bans, mutes, the chat flood window and the per-address limit on a staged
+        # dedicated server with a bot and two clients; mp_moderation.py is wired.
+        "mp_moderation_smoke.py",
+        # Identities, a returning player by identity and by ghost code, rankings,
+        # history and identity bans on a staged dedicated server with three
+        # clients; mp_identity.py is wired.
+        "mp_identity_smoke.py",
+        # Internet discovery through tools/master/opend3_master.py on loopback: a
+        # staged dedicated server and a hidden client; master_protocol.py and
+        # mp_server_discovery.py are wired.
+        "mp_master_smoke.py",
+        # A player's recording of their own view on a cheats-off dedicated server,
+        # played back by a second hidden game; mp_client_demo.py is wired.
+        "mp_client_demo_smoke.py",
+        # The demos Quake 4 1.4.2 ships, played by a hidden game; needs a Quake 4
+        # installation and the staged runtime. retail_netdemo_contract.py is wired.
+        "mp_retail_netdemo_smoke.py",
+        # Autoaction on a cheats-off dedicated server and a hidden client;
+        # mp_autoaction.py is wired.
+        "mp_autoaction_smoke.py",
+        # The modifier, arena, preset and spectator chat votes on a staged hidden
+        # listen server; mp_casual_match_flow_contract.py pins their wiring.
+        "mp_vote_extensions_smoke.py",
         # A 12-player match over a simulated small path MTU.
         "mp_path_mtu_soak.py",
         "mp_mod_admission_smoke.py",
@@ -1003,6 +1052,8 @@ def validate_validation_wiring() -> None:
         # Campaign runtime checks require user-supplied retail/expansion assets.
         "campaign_runtime.py",
         "campaign_selection_runtime.py",
+        # Controller runtime checks drive SDL virtual controllers in the staged client on retail assets.
+        "controller_runtime.py",
         "awakening_m01_cinematic.py",
         "awakening_status_runtime.py",
         "monster_hit_materials.py",
@@ -1038,6 +1089,7 @@ def validate_validation_wiring() -> None:
         # Need a staged OpenXR client, the built test runtime and retail assets.
         "openxr_vr_smoke.py",
         "openxr_vr_menu_smoke.py",
+        "openxr_vr_touch_smoke.py",
         "openxr_vr_mp_smoke.py",
         "openxr_objective_markers.py",
         # Imported by the UI harnesses that compile wrap sources; the workflows
@@ -1069,14 +1121,17 @@ def validate_validation_wiring() -> None:
         "mp_bot_pad_traffic_replay.py",
         # Need a staged OpenXR client, the built test runtime and retail assets.
         "openxr_vr_controller_profiles_smoke.py",
+        "openxr_vr_haptics_smoke.py",
         "openxr_vr_hold_closeup.py",
         "openxr_vr_playspace_smoke.py",
         "openxr_vr_stereo_cost.py",
         "openxr_vr_stereo_share_smoke.py",
         "openxr_vr_temporal_smoke.py",
+        "openxr_vr_volumetric_smoke.py",
+        "openxr_vr_wall_clearance_smoke.py",
         # Benchmark and engine-capture drivers need a staged client, a GPU and
-        # retail assets.
-        "performance_suite.py",
+        # retail assets. performance_suite.py is not here: its self-test (budgets,
+        # check and the release gate on synthetic runs) is wired.
         "ui_scope_performance.py",
         "renderer_debug_capture.py",
         "renderer_stencil_debug_capture.py",
@@ -1085,9 +1140,13 @@ def validate_validation_wiring() -> None:
         "renderer_hdr_stock_fallback.py",
         "renderer_motion_blur_qualification.py",
         "renderer_screen_space_effects_qualification.py",
+        "renderer_volumetric_fog.py",
         "renderer_volumetric_lighting.py",
+        "renderer_volumetric_motion.py",
+        "renderer_volumetric_tiers.py",
         "renderer_shared_domain_qualification.py",
         "renderer_shadow_motion_qualification.py",
+        "renderer_shadow_stencil_parity_scan.py",
         "renderer_temporal_qualification.py",
         "renderer_temporal_stability.py",
         "renderer_vulkan_descriptor_pressure.py",
@@ -1261,10 +1320,12 @@ def workflow_jobs(text: str) -> dict[str, str]:
 
 
 def validate_ci_job_scope() -> None:
-    # script-smoke runs the validator's Python checks once. Build jobs repeat
-    # them only on Windows x64 and arm64 macOS OpenGL, and none waits for the
-    # smoke job. Pull requests run Commit Validation, so Push Verification
-    # runs on pushes to main only.
+    # script-smoke runs the validator's Python checks once, in two interleaved
+    # halves. Dedicated jobs repeat them on Windows x64 (two halves) and arm64
+    # macOS beside the builds; no build job runs them or waits for any check
+    # job. One Linux x64 lane per workflow runs the 'locales' native suite.
+    # Pull requests run Commit Validation, so Push Verification runs on pushes
+    # to main only.
     push = (ROOT / ".github" / "workflows" / "push-verification.yml").read_text(encoding="utf-8")
     commit = (ROOT / ".github" / "workflows" / "commit-validation.yml").read_text(encoding="utf-8")
     if "\non:\n  push:\n    branches:\n      - main\n  workflow_dispatch:\n" not in push:
@@ -1276,36 +1337,140 @@ def validate_ci_job_scope() -> None:
     commit_jobs = workflow_jobs(commit)
     for workflow, jobs in (("push", push_jobs), ("commit", commit_jobs)):
         for name, body in jobs.items():
-            if "needs: script-smoke" in body:
-                raise AssertionError(f"{workflow} job {name} waits for script-smoke")
+            if re.search(r"^    needs:", body, re.MULTILINE):
+                raise AssertionError(f"{workflow} job {name} waits for another job")
+            if "python_tests" in body:
+                raise AssertionError(f"{workflow} job {name} still selects Python checks per matrix entry")
 
     skip = "--skip-python-tests"
-    full_suite = {("push", "windows-build"), ("commit", "windows-x64")}
-    skipped = {("push", "windows-arm64-build"), ("commit", "linux-arm64"), ("commit", "windows-arm64"),
-               ("commit", "linux-sanitizer"), ("commit", "linux-wayland")}
-    for workflow, name in full_suite | skipped:
-        body = (push_jobs if workflow == "push" else commit_jobs)[name]
-        if ((workflow, name) in skipped) != (skip in body):
-            raise AssertionError(f"{workflow} job {name} has the wrong Python check scope")
-    for workflow, name, entry in (("push", "posix-builds", "name: macOS OpenGL Push Verification"),
-                                  ("commit", "macos-arm64", "bridge_label: OpenGL")):
-        body = (push_jobs if workflow == "push" else commit_jobs)[name]
-        if body.count("python_tests: true") != 1:
-            raise AssertionError(f"{workflow} job {name} must run the Python checks in exactly one entry")
-        entry_start = body.index(entry)
-        entry_end = body.find("\n          - ", entry_start)
-        if "python_tests: true" not in body[entry_start:entry_end if entry_end != -1 else len(body)]:
-            raise AssertionError(f"{workflow} job {name} runs the Python checks outside its {entry!r} entry")
-        if 'if [[ "${{ matrix.python_tests }}" != "true" ]]; then' not in body or skip not in body:
-            raise AssertionError(f"{workflow} job {name} does not skip Python checks for the other entries")
-
+    builds = {
+        "push": ("posix-builds", "windows-build", "windows-arm64-build"),
+        "commit": ("windows-x64", "linux-arm64", "windows-arm64", "linux-sanitizer", "linux-wayland", "macos-arm64"),
+    }
+    checks = {
+        "push": {"windows-python-checks": 2, "macos-python-checks": 1},
+        "commit": {"windows-x64-python-checks": 2, "macos-arm64-python-checks": 1},
+    }
     for workflow, jobs in (("push", push_jobs), ("commit", commit_jobs)):
+        expected = {"script-smoke", *builds[workflow], *checks[workflow]}
+        if set(jobs) != expected:
+            raise AssertionError(f"{workflow} jobs changed: {sorted(set(jobs) ^ expected)}; update this scope check")
+        for name in builds[workflow]:
+            if skip not in jobs[name]:
+                raise AssertionError(f"{workflow} build job {name} runs the Python checks")
+        for name, shards in checks[workflow].items():
+            body = jobs[name]
+            if skip in body or "--skip-build" not in body or "--fail-on-dirty" not in body:
+                raise AssertionError(f"{workflow} job {name} must run only the Python checks")
+            runner = "runs-on: windows-" if name.startswith("windows") else "runs-on: macos-15\n"
+            if runner not in body:
+                raise AssertionError(f"{workflow} job {name} runs on the wrong toolchain")
+            sharded = "--python-shard ${{ matrix.shard }}/2" in body and "shard: [1, 2]" in body
+            if sharded != (shards == 2) or (shards == 1 and "--python-shard" in body):
+                raise AssertionError(f"{workflow} job {name} must run {shards} shard(s) of the Python checks")
+
         smoke = jobs["script-smoke"]
+        if ("shard: [1, 2]" not in smoke or "OPEND3_SMOKE_SHARD: ${{ matrix.shard }}/2" not in smoke
+                or "run_parallel_commands.py --shard \"${OPEND3_SMOKE_SHARD}\" <<'OPEND3_CHECKS'" not in smoke):
+            raise AssertionError(f"{workflow} script-smoke must split its checks into two halves")
+        # GitHub evaluates a run block that holds an expression as one
+        # expression, and refuses the workflow past 21000 characters.
+        for job_name, job_body in jobs.items():
+            for block in re.findall(r"run: \|\n((?:          .*\n|\n)+)", job_body + "\n"):
+                if len(block) > 20000 and "${{" in block:
+                    raise AssertionError(f"{workflow} job {job_name} has an expression in a run block over 20000 characters")
         commands = [line.strip() for line in smoke.splitlines() if line.strip().startswith("python tools/")]
         repeated = sorted({command for command in commands if commands.count(command) > 1})
         if repeated:
             raise AssertionError(f"{workflow} script-smoke repeats {repeated}")
 
+    # The 'locales' suite runs on exactly one Linux x64 lane per workflow.
+    locale_skip = "--skip-test-suite locales"
+    posix = push_jobs["posix-builds"]
+    if posix.count("native_locales: true") != 1:
+        raise AssertionError("push must run the locales suite in exactly one matrix entry")
+    entry = posix.index("          - name: Linux Push Verification\n")
+    entry_end = posix.find("\n          - ", entry + 1)
+    if "native_locales: true" not in posix[entry:entry_end]:
+        raise AssertionError("push runs the locales suite outside the Linux x64 entry")
+    if 'if [[ "${{ matrix.native_locales }}" != "true" ]]; then' not in posix or locale_skip not in posix:
+        raise AssertionError("push posix-builds does not skip the locales suite elsewhere")
+    for name in ("windows-build", "windows-arm64-build"):
+        if locale_skip not in push_jobs[name]:
+            raise AssertionError(f"push job {name} runs the locales suite")
+    wayland = commit_jobs["linux-wayland"]
+    if wayland.count('native_locales: "1"') != 1:
+        raise AssertionError("commit must run the locales suite in exactly one Wayland entry")
+    clang = wayland.index("artifact_suffix: x64-clang-no-libdecor-wayland-only\n")
+    if 'native_locales: "1"' not in wayland[clang:wayland.find("\n          - ", clang)]:
+        raise AssertionError("commit runs the locales suite outside the x64 Clang Wayland entry")
+    if 'if [ "${{ matrix.native_locales }}" != "1" ]; then' not in wayland or locale_skip not in wayland:
+        raise AssertionError("commit linux-wayland does not skip the locales suite elsewhere")
+    for name in ("windows-x64", "linux-arm64", "windows-arm64", "linux-sanitizer", "macos-arm64"):
+        if locale_skip not in commit_jobs[name]:
+            raise AssertionError(f"commit job {name} runs the locales suite")
+
+
+def validate_check_shards_and_suites() -> None:
+    # Shards of the Python checks are disjoint and together run every check.
+    original_captured = VALIDATOR.run_python_check_captured
+    runs: dict[int, list[str]] = {}
+
+    def recorder(index: int):
+        def fake_captured(test_script, test_args, root, env):
+            runs[index].append(f"{Path(test_script).name} {' '.join(test_args)}")
+            return 0, "", 0.0
+        return fake_captured
+
+    try:
+        everything: list[str] = []
+        runs[0] = everything
+        VALIDATOR.run_python_check_captured = recorder(0)
+        VALIDATOR.run_python_tests(argparse.Namespace(dry_run=False, python_jobs=2), ROOT, {})
+        for index in (1, 2, 3):
+            runs[index] = []
+            VALIDATOR.run_python_check_captured = recorder(index)
+            VALIDATOR.run_python_tests(
+                argparse.Namespace(dry_run=False, python_jobs=2, python_shard=(index, 3)), ROOT, {}
+            )
+    finally:
+        VALIDATOR.run_python_check_captured = original_captured
+    repeated = sorted({check for check in everything if everything.count(check) > 1})
+    if repeated:
+        raise AssertionError(f"the validator lists Python checks more than once: {repeated}")
+    sharded = runs[1] + runs[2] + runs[3]
+    if sorted(sharded) != sorted(everything) or len(set(sharded)) != len(sharded):
+        raise AssertionError("Python check shards must be disjoint and cover every check")
+    if min(len(runs[i]) for i in (1, 2, 3)) < len(everything) // 3:
+        raise AssertionError("Python check shards are unbalanced")
+
+    for bad in ("0/2", "3/2", "2", "a/b"):
+        try:
+            VALIDATOR.shard_spec(bad)
+        except argparse.ArgumentTypeError:
+            continue
+        raise AssertionError(f"shard specification {bad!r} was accepted")
+
+    parsed = VALIDATOR.parse_args(["push", "--skip-test-suite", "locales", "--skip-test-suite", "slow"])
+    if VALIDATOR.suite_filter_args(parsed) != ["--no-suite", "locales", "--no-suite", "slow"]:
+        raise AssertionError("--skip-test-suite must reach meson test as --no-suite")
+    if VALIDATOR.suite_filter_args(argparse.Namespace()) != []:
+        raise AssertionError("native tests must run every suite by default")
+
+    # The script-smoke runner shards its command list the same way.
+    runner = ROOT / "tools" / "validation" / "run_parallel_commands.py"
+    lines = "".join(f"python -c \"print('shard-check-{n}')\"\n" for n in range(5))
+    seen: list[str] = []
+    for shard in ("1/2", "2/2"):
+        completed = subprocess.run(
+            [sys.executable, str(runner), "--jobs", "2", "--shard", shard],
+            input=lines, capture_output=True, text=True, check=False,
+        )
+        if completed.returncode != 0:
+            raise AssertionError(f"run_parallel_commands.py --shard {shard} failed: {completed.stdout}{completed.stderr}")
+        seen += re.findall(r"^shard-check-(\d)$", completed.stdout, re.MULTILINE)
+    if sorted(seen) != [str(n) for n in range(5)]:
+        raise AssertionError(f"run_parallel_commands.py shards ran {seen}, not each command once")
 
 def main() -> None:
     shutil.rmtree(WORK, ignore_errors=True)
@@ -1319,7 +1484,7 @@ def main() -> None:
         validate_engine_architecture_mismatch()
         validate_game_module_suffix_guard()
         validate_game_module_architecture_match()
-        validate_split_game_module_guard()
+        validate_retired_game_module_guard()
         validate_linux_runtime_dependency_guards()
         validate_windows_pdb_architecture_match()
         validate_windows_unified_staged_payload()
@@ -1327,6 +1492,7 @@ def main() -> None:
         validate_validation_wiring()
         validate_workflow_wrap_paths()
         validate_ci_job_scope()
+        validate_check_shards_and_suites()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
     print("validation_hardening: ok")

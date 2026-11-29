@@ -488,6 +488,10 @@ extern idFileSystem *		fileSystem;
 // a failure at once.
 void						FS_RaiseDeferredContentPackFailure( void );
 
+// openD3 MP-22: every pack on the search path as "<game dir>/<pack>:<checksum>",
+// in search order, for a demo to record what its game data came from.
+void						FS_ListLoadedPacks( idStrList &entries );
+
 /*
 ================================================
 idFileLocal is a FileStream wrapper that automatically closes a file when the

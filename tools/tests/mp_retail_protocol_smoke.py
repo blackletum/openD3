@@ -114,7 +114,7 @@ def main() -> int:
     verify_runtime_is_current(runtime)
     paths = {
         "engine": runtime / f"openD3-client_x64{SUFFIX}", "dedicated": runtime / f"openD3-ded_x64{SUFFIX}",
-        "game_mp": runtime / "baseod3/game-mp_x64.dll", "pak0": runtime / "baseod3/pak0.pk4",
+        "game_mp": runtime / "baseod3/game_x64.dll", "pak0": runtime / "baseod3/pak0.pk4",
         "pak1": runtime / "baseod3/pak1.pk4",
     }
     retail_paths = {"Quake4Ded.exe": retail / "Quake4Ded.exe", "Quake4.exe": retail / "Quake4.exe",

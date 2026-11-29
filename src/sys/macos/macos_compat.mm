@@ -554,8 +554,8 @@ static void Sys_CollectMacOSAppBundleRuntimeIssues( const idStr &resourceDirecto
 		return;
 	}
 
-	Sys_AppendMacOSPackageRootIssue( missingEntries, architectureModuleIssues.c_str(), "architecture-specific module unavailable" );
-	Sys_AppendMacOSPackageRootIssue( missingEntries, universalModuleIssues.c_str(), "universal2 module unavailable" );
+	Sys_AppendMacOSPackageRootIssue( missingEntries, architectureModuleIssues.c_str(), "architecture-specific game module unavailable" );
+	Sys_AppendMacOSPackageRootIssue( missingEntries, universalModuleIssues.c_str(), "universal2 game module unavailable" );
 }
 
 static bool Sys_MacOSAppBundleHasEmbeddedRuntimeMarker( const idStr &resourceDirectory, const idStr &frameworkDirectory ) {
@@ -598,16 +598,16 @@ static void Sys_ErrorIfMacOSAppBundlePackageRootIncomplete( const idStr &appDire
 	const char *arch = Sys_MacOSPackageRuntimeArchSuffix();
 	char clientEntry[64];
 	char dedicatedEntry[64];
-	char gameModuleEntry[96];
+	char moduleEntry[96];
 
 	idStr::snPrintf( clientEntry, sizeof( clientEntry ), "openD3-client_%s", arch );
 	idStr::snPrintf( dedicatedEntry, sizeof( dedicatedEntry ), "openD3-ded_%s", arch );
-	idStr::snPrintf( gameModuleEntry, sizeof( gameModuleEntry ), "%s/game_%s.dylib", OPEND3_GAMEDIR, arch );
+	idStr::snPrintf( moduleEntry, sizeof( moduleEntry ), "%s/game_%s.dylib", OPEND3_GAMEDIR, arch );
 
 	Sys_RequireMacOSPackageRootDirectory( packageDirectory, OPEND3_GAMEDIR, missingEntries );
 	Sys_RequireMacOSPackageRootExecutable( packageDirectory, clientEntry, missingEntries );
 	Sys_RequireMacOSPackageRootExecutable( packageDirectory, dedicatedEntry, missingEntries );
-	Sys_RequireMacOSPackageRootExecutable( packageDirectory, gameModuleEntry, missingEntries );
+	Sys_RequireMacOSPackageRootExecutable( packageDirectory, moduleEntry, missingEntries );
 
 	if ( missingEntries.Length() == 0 ) {
 		return;

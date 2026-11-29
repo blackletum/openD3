@@ -59,7 +59,7 @@ def main():
                'testWeaponScope weapon_railgun', 'waitMsec 1500',
                'testWeaponScope', 'screenshot "screenshots/railgun-selected.tga"']
     capture.SCENARIOS['scope-performance'] = ('game/airdefense1', stages)
-    runtime_files = ('openD3-client_x64.exe', 'baseod3/game-sp_x64.dll', 'baseod3/pak0.pk4',
+    runtime_files = ('openD3-client_x64.exe', 'baseod3/game_x64.dll', 'baseod3/pak0.pk4',
                      f'renderer-{"gl" if args.renderer == "gl" else "vk"}_x64.dll')
     identity = {name: capture.digest(args.runtime / name) for name in runtime_files}
     result = capture.run(args, 'scope-performance')

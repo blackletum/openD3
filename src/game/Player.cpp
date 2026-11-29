@@ -6307,6 +6307,9 @@ void idPlayer::Think( void ) {
 	buttonMask &= usercmd.buttons;
 	usercmd.buttons &= ~buttonMask;
 
+	// openD3: a scripted run's aim and button presses (gamesys/SysCmds.cpp)
+	OpenD3_HarnessUsercmd( this, usercmd );
+
 	// openD3: the weapon wheel holds the gun while it is held, and an attack
 	// pressed meanwhile stays off until it is let go (docs/dev/weapon-wheel.md)
 	if ( WeaponWheelHeld() ) {
@@ -6953,6 +6956,9 @@ void idPlayer::Damage( idEntity *inflictor, idEntity *attacker, const idVec3 &di
 		gameLocal.Printf( "client:%i health:%i damage:%i armor:%i\n", 
 			entityNumber, health, damage, armorSave );
 	}
+
+	// openD3: the playthrough helpers log each hit on the player
+	OpenD3_NotePlayerDamage( this, inflictor, attacker, damageDefName, damage );
 
 	// move the world direction vector to local coordinates
 	damage_from = dir;

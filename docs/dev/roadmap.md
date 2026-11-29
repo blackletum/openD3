@@ -42,7 +42,7 @@ roadmap.
 | Category | Items | Main remaining work |
 | --- | ---: | --- |
 | [Upstream sync (SYNC)](#upstream-sync) | 1 | Merge through `5440073e8` |
-| [Play evidence (PLAY)](#play-evidence) | 3 | The campaign past its first cinematic, Resurrection of Evil, a real match |
+| [Play evidence (PLAY)](#play-evidence) | 2 | Resurrection of Evil, a real match |
 | [Game library and API (GAME)](#game-library-and-api) | 12 | Interpolation, stamped saves, the services the engine asks for |
 | [Interface and settings (MENU)](#interface-and-settings) | 9 | On-screen keyboard, settings with no row, the HUD |
 | [Rendering and performance (GFX)](#rendering-and-performance) | 6 | A measurement harness, Vulkan on Doom 3, the default renderer |
@@ -51,8 +51,8 @@ roadmap.
 
 ## Priorities and sequence
 
-1. **Evidence first** (P0): CI (QA-01) running the [test set](testing.md), a
-   way to drive maps for measurements and playthroughs (GFX-03, PLAY-01).
+1. **Evidence first** (P0): CI (QA-01) running the [test set](testing.md),
+   and a way to drive maps for measurements (GFX-03).
 2. **Gaps a player meets** (P1): the menus that cannot be reached without a
    keyboard (MENU-01), settings that exist only as CVars (MENU-02 to
    MENU-04), saves that survive a new build (GAME-02), smooth motion above
@@ -88,13 +88,6 @@ Upstream syncs (SYNC) continue throughout; each one is checked against
 
 ## Play evidence
 
-- **PLAY-01** Play the campaign past its first cinematic. *P0, Game and
-  Process; upstream Q4-02.* "Verified" covers no combat, AI, video discs,
-  level transitions or saves across a level change. Upstream drives its own
-  audit with a kill-hostiles command in its SDK-licensed game. Done when a
-  GPL kill-hostiles (or equivalent) command exists in both game trees and a
-  recorded run takes the 27-map chain through its level changes, with
-  combat, a video disc and a save and load across a level change.
 - **PLAY-02** Play Resurrection of Evil. *P1.* Open item 1. Done when, with a
   complete RoE install, the expansion's menu parses and its maps are played:
   the grabber, the artifact's slow motion, and the 16-seat scoreboards in
@@ -233,7 +226,9 @@ settings exist only as CVars because no page names them.
 - **GFX-03** Measure Doom 3. *P0, Game and Process; upstream FPS-01, FPS-09.*
   `tools/tests/performance_suite.py` drives its scenarios with
   `g_autoExecAfterMapLoad` and `benchmarkViewSweep`, which exist only in
-  upstream's game, and its baselines name Quake 4 maps. Done when GPL
+  upstream's game, and its baselines name Quake 4 maps. Both game trees now
+  run a config as each map starts (`opend3_mapExec`, written for the
+  campaign run; see "Verified"), which can take the first one's place. Done when GPL
   equivalents exist in both trees, Doom 3 scenarios and GL and Vulkan
   budgets are declared on one reference machine, and the presets (Enhanced
   maps point lights for Doom 3 and was never re-timed), the Steam Deck and

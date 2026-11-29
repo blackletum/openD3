@@ -152,7 +152,9 @@ PENDING_TESTS = {
         "roadmap PLAT-03: adapted to openD3, and fails on two defects in the Android host: `PackageStorage.java` requires `pak1.pk4`, which openD3 does not ship, and `LauncherActivity.java` calls `openD3Activity.headsetBuild()`, which upstream's Quest change added and the renamed activity lacks"
     ),
     "campaign_runtime.py": (
-        "roadmap PLAY-01, under way in another session"
+        "the campaign run of roadmap PLAY-01 (closed; see \"Verified\" in the rebase record): "
+        "one launch plays all 27 maps in about 22 minutes with a window parked off the desktop, "
+        "so it is run by hand, not by a profile"
     ),
     "content_pack_release_tests.py": (
         "roadmap PLAT-04: tests the release packager, installer and update archives, which still expect upstream's `pak1.pk4` light-grid pack and GitHub release workflow"

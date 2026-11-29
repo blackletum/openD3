@@ -2287,6 +2287,1039 @@ void Cmd_TestId_f( const idCmdArgs &args ) {
 }
 
 /*
+===============================================================================
+
+	openD3 playthrough helpers
+
+	openD3's own commands for driving Doom 3's campaign from a script
+	(tools/tests/campaign_runtime.py and docs/dev/doom3-rebase.md, "Verified"):
+	the player's state, the live AI and a way to fight it, each map's own
+	exit, the PDA, and a config the game runs as each map starts. They work
+	in single player only.
+
+===============================================================================
+*/
+
+static idCVar opend3_mapExec( "opend3_mapExec", "", CVAR_GAME,
+	"a config the game runs as each single-player map starts: a prefix runs <prefix><map>.cfg, or <prefix><map>_load.cfg after a savegame is restored; a name ending in .cfg runs that file at every start" );
+static idCVar opend3_autoFight( "opend3_autoFight", "0", CVAR_GAME | CVAR_BOOL,
+	"single player: turn to the nearest hostile AI in sight and hold attack, for scripted runs" );
+static idCVar opend3_logCombat( "opend3_logCombat", "0", CVAR_GAME | CVAR_BOOL,
+	"logs AI that appear, take a new state, move command or enemy, or die, and hits on the player, for scripted runs" );
+
+static idStr	opend3PendingExec;		// run on the first frame that has a local player
+static int		opend3PressDelay;		// frames until a scripted press of the attack button
+static int		opend3PressFrames;		// frames the press is held
+
+struct opend3AITrack_t {
+	int			spawnId;				// 0: not tracked
+	bool		hidden;
+	int			health;
+	idStr		state;
+	idStr		move;
+	idStr		enemy;
+};
+static opend3AITrack_t opend3AITracks[ MAX_GENTITIES ];
+static bool		opend3TracksPrimed;		// the AI present at a map start are not reported as spawned
+
+/*
+================
+OpenD3_MapName
+
+"game/mars_city1" for maps/game/mars_city1.map
+================
+*/
+static idStr OpenD3_NormalizeMapName( const char *map ) {
+	idStr name = map;
+	name.BackSlashesToSlashes();
+	name.StripFileExtension();
+	if ( name.Icmpn( "maps/", 5 ) == 0 ) {
+		name = name.Right( name.Length() - 5 );
+	}
+	return name;
+}
+
+static idStr OpenD3_MapName( void ) {
+	return OpenD3_NormalizeMapName( gameLocal.GetMapName() );
+}
+
+static bool OpenD3_OnMap( const char *expected ) {
+	const idStr want = OpenD3_NormalizeMapName( expected );
+	const idStr have = OpenD3_MapName();
+	if ( !want.Icmp( have ) ) {
+		return true;
+	}
+	idStr haveBase = have;
+	haveBase.StripPath();
+	return want.Find( '/' ) < 0 && !want.Icmp( haveBase );
+}
+
+static idPlayer *OpenD3_Player( void ) {
+	idPlayer *player = gameLocal.GetLocalPlayer();
+	if ( player == NULL || gameLocal.isMultiplayer ) {
+		gameLocal.Printf( "the openD3 playthrough helpers need a single-player game\n" );
+		return NULL;
+	}
+	return player;
+}
+
+static bool OpenD3_IsHostile( const idPlayer *player, const idAI *ai ) {
+	return ai->team != player->team;
+}
+
+static float OpenD3_Distance( const idEntity *a, const idEntity *b ) {
+	return ( a->GetPhysics()->GetOrigin() - b->GetPhysics()->GetOrigin() ).Length();
+}
+
+/*
+================
+OpenD3_NearestHostile
+
+The nearest live, shown hostile AI within range, optionally only one the
+player can see.
+================
+*/
+static idAI *OpenD3_NearestHostile( idPlayer *player, bool inSight, float range ) {
+	idAI *best = NULL;
+	float bestDist = range;
+	for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+		if ( !ent->IsType( idAI::Type ) ) {
+			continue;
+		}
+		idAI *ai = static_cast<idAI *>( ent );
+		if ( ai->health <= 0 || ai->IsHidden() || !OpenD3_IsHostile( player, ai ) ) {
+			continue;
+		}
+		const float dist = OpenD3_Distance( player, ai );
+		if ( dist >= bestDist ) {
+			continue;
+		}
+		if ( inSight && !player->CanSee( ai, false ) ) {
+			continue;
+		}
+		best = ai;
+		bestDist = dist;
+	}
+	return best;
+}
+
+/*
+================
+OpenD3_NoteMapStart
+
+Game_local.cpp, as a map is spawned or a savegame restored.
+================
+*/
+void OpenD3_NoteMapStart( bool restored ) {
+	opend3PendingExec.Clear();
+	opend3PressDelay = 0;
+	opend3PressFrames = 0;
+	for ( int i = 0; i < MAX_GENTITIES; i++ ) {
+		opend3AITracks[ i ].spawnId = 0;
+	}
+	opend3TracksPrimed = false;
+	if ( gameLocal.isMultiplayer ) {
+		return;
+	}
+	const idStr map = OpenD3_MapName();
+	gameLocal.Printf( "OPEND3_MAP_START map=%s restored=%d\n", map.c_str(), restored ? 1 : 0 );
+	const char *value = opend3_mapExec.GetString();
+	if ( value[ 0 ] == '\0' ) {
+		return;
+	}
+	idStr cfg = value;
+	if ( cfg.Length() < 4 || cfg.Right( 4 ).Icmp( ".cfg" ) != 0 ) {
+		idStr base = map;
+		base.StripPath();
+		cfg += base;
+		if ( restored ) {
+			cfg += "_load";
+		}
+		cfg += ".cfg";
+	}
+	opend3PendingExec = cfg;
+}
+
+/*
+================
+OpenD3_PollCombat
+
+opend3_logCombat: what changed in each AI since the last frame.
+================
+*/
+static void OpenD3_PollCombat( idPlayer *player ) {
+	for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+		if ( !ent->IsType( idAI::Type ) ) {
+			continue;
+		}
+		idAI *ai = static_cast<idAI *>( ent );
+		opend3AITrack_t &track = opend3AITracks[ ai->entityNumber ];
+		const int spawnId = gameLocal.GetSpawnId( ai );
+		const bool hidden = ai->IsHidden();
+		const char *state = ai->OpenD3StateName();
+		const char *move = ai->OpenD3MoveName();
+		const idActor *enemy = ai->GetEnemy();
+		const char *enemyName = enemy ? enemy->name.c_str() : "none";
+		const idVec3 &org = ai->GetPhysics()->GetOrigin();
+		const float dist = OpenD3_Distance( player, ai );
+		if ( track.spawnId != spawnId ) {
+			const bool first = !opend3TracksPrimed;
+			track.spawnId = spawnId;
+			track.hidden = hidden;
+			track.health = ai->health;
+			track.state = state;
+			track.move = move;
+			track.enemy = enemyName;
+			if ( !first && !hidden ) {
+				gameLocal.Printf( "OPEND3_AI spawned %s def=%s health=%d pos=(%.0f %.0f %.0f) dist=%.0f\n",
+					ai->name.c_str(), ai->GetEntityDefName(), ai->health, org.x, org.y, org.z, dist );
+			}
+			continue;
+		}
+		if ( track.hidden && !hidden ) {
+			gameLocal.Printf( "OPEND3_AI shown %s def=%s pos=(%.0f %.0f %.0f) dist=%.0f\n",
+				ai->name.c_str(), ai->GetEntityDefName(), org.x, org.y, org.z, dist );
+		}
+		track.hidden = hidden;
+		if ( ai->health < track.health && track.health > 0 ) {
+			gameLocal.Printf( "OPEND3_AI hurt %s health=%d->%d\n", ai->name.c_str(), track.health, ai->health );
+		}
+		track.health = ai->health;
+		if ( ai->health <= 0 ) {
+			continue;
+		}
+		if ( track.state.Icmp( state ) ) {
+			if ( track.state.Icmp( "none" ) ) {
+				gameLocal.Printf( "OPEND3_AI state %s %s->%s\n", ai->name.c_str(), track.state.c_str(), state );
+			}
+			track.state = state;
+		}
+		if ( track.enemy.Icmp( enemyName ) ) {
+			gameLocal.Printf( "OPEND3_AI enemy %s %s->%s dist=%.0f\n", ai->name.c_str(), track.enemy.c_str(), enemyName, dist );
+			track.enemy = enemyName;
+		}
+		if ( track.move.Icmp( move ) ) {
+			gameLocal.Printf( "OPEND3_AI move %s %s->%s pos=(%.0f %.0f %.0f) dist=%.0f\n",
+				ai->name.c_str(), track.move.c_str(), move, org.x, org.y, org.z, dist );
+			track.move = move;
+		}
+	}
+	opend3TracksPrimed = true;
+}
+
+/*
+================
+OpenD3_RunFrame
+
+Game_local.cpp, at the start of every game frame.
+================
+*/
+void OpenD3_RunFrame( void ) {
+	if ( gameLocal.isMultiplayer ) {
+		return;
+	}
+	idPlayer *player = gameLocal.GetLocalPlayer();
+	if ( player == NULL ) {
+		return;
+	}
+	if ( opend3PendingExec.Length() ) {
+		gameLocal.Printf( "OPEND3_MAP_EXEC %s\n", opend3PendingExec.c_str() );
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "exec %s\n", opend3PendingExec.c_str() ) );
+		opend3PendingExec.Clear();
+	}
+	if ( opend3_logCombat.GetBool() ) {
+		OpenD3_PollCombat( player );
+	}
+}
+
+/*
+================
+OpenD3_HarnessUsercmd
+
+Player.cpp, after the player takes its usercmd: a scripted press of the
+attack button (opend3_exit press), or opend3_autoFight's aim and fire.
+================
+*/
+void OpenD3_HarnessUsercmd( idPlayer *player, usercmd_t &cmd ) {
+	if ( gameLocal.isMultiplayer || player->entityNumber != gameLocal.localClientNum ) {
+		return;
+	}
+	if ( opend3PressDelay > 0 ) {
+		opend3PressDelay--;
+		cmd.buttons &= ~BUTTON_ATTACK;
+		return;
+	}
+	if ( opend3PressFrames > 0 ) {
+		opend3PressFrames--;
+		cmd.buttons |= BUTTON_ATTACK;
+		return;
+	}
+	if ( !opend3_autoFight.GetBool() || gameLocal.inCinematic || player->objectiveSystemOpen || player->health <= 0 ) {
+		return;
+	}
+	idAI *target = OpenD3_NearestHostile( player, true, 3072.0f );
+	if ( target == NULL ) {
+		return;
+	}
+	idVec3 dir = target->GetPhysics()->GetAbsBounds().GetCenter() - player->GetEyePosition();
+	idAngles angles = dir.ToAngles();
+	angles.roll = 0.0f;
+	angles.Normalize180();
+	player->SetViewAngles( angles );
+	cmd.buttons |= BUTTON_ATTACK;
+}
+
+/*
+================
+OpenD3_NotePlayerDamage
+
+Player.cpp, for each damage the player takes, before god mode or armour
+is applied to the health.
+================
+*/
+void OpenD3_NotePlayerDamage( idPlayer *player, idEntity *inflictor, idEntity *attacker, const char *damageDefName, int damage ) {
+	if ( !opend3_logCombat.GetBool() || gameLocal.isMultiplayer ) {
+		return;
+	}
+	gameLocal.Printf( "OPEND3_HIT player by %s (%s) with %s damage=%d god=%d health=%d\n",
+		attacker ? attacker->name.c_str() : "world", attacker ? attacker->GetEntityDefName() : "-",
+		damageDefName, damage, player->godmode ? 1 : 0, player->health );
+}
+
+/*
+================
+OpenD3_NoteAIKilled
+
+AI.cpp, as an AI dies.
+================
+*/
+void OpenD3_NoteAIKilled( idAI *ai, idEntity *inflictor, idEntity *attacker ) {
+	if ( !opend3_logCombat.GetBool() || gameLocal.isMultiplayer ) {
+		return;
+	}
+	gameLocal.Printf( "OPEND3_AI died %s def=%s by %s inflictor=%s\n", ai->name.c_str(), ai->GetEntityDefName(),
+		attacker ? attacker->name.c_str() : "world", inflictor ? inflictor->name.c_str() : "none" );
+}
+
+/*
+================
+OpenD3_Status_f
+
+opend3_status: one line of the player's state.
+================
+*/
+static void OpenD3_Status_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	idStr weapons;
+	for ( int i = 0; i < MAX_WEAPONS; i++ ) {
+		if ( !( player->inventory.weapons & ( 1 << i ) ) ) {
+			continue;
+		}
+		const char *def = player->spawnArgs.GetString( va( "def_weapon%d", i ) );
+		if ( def[ 0 ] ) {
+			if ( weapons.Length() ) {
+				weapons += ",";
+			}
+			weapons += def;
+		}
+	}
+	idStr ammo;
+	for ( int i = 1; i < AMMO_NUMTYPES; i++ ) {
+		if ( player->inventory.ammo[ i ] > 0 ) {
+			if ( ammo.Length() ) {
+				ammo += ",";
+			}
+			ammo += idWeapon::GetAmmoNameForNum( i );
+			ammo += "=";
+			ammo += player->inventory.ammo[ i ];
+		}
+	}
+	const idWeapon *weapon = player->weapon.GetEntity();
+	const idVec3 &org = player->GetPhysics()->GetOrigin();
+	gameLocal.Printf( "OPEND3_STATUS map=%s time=%.1f health=%d armor=%d weaponAmmo=%s clip=%d weapons=%s ammo=%s pdas=%d videos=%d emails=%d items=%d god=%d noclip=%d cinematic=%d pda=%d pos=(%.0f %.0f %.0f) yaw=%.1f\n",
+		OpenD3_MapName().c_str(), MS2SEC( gameLocal.time ), player->health, player->inventory.armor,
+		weapon ? idWeapon::GetAmmoNameForNum( weapon->GetAmmoType() ) : "none", weapon ? weapon->AmmoInClip() : 0,
+		weapons.Length() ? weapons.c_str() : "none", ammo.Length() ? ammo.c_str() : "none",
+		player->inventory.pdas.Num(), player->inventory.videos.Num(), player->inventory.emails.Num(), player->inventory.items.Num(),
+		player->godmode ? 1 : 0, player->noclip ? 1 : 0, gameLocal.inCinematic ? 1 : 0, player->objectiveSystemOpen ? 1 : 0,
+		org.x, org.y, org.z, player->viewAngles.yaw );
+}
+
+/*
+================
+OpenD3_ListAI_f
+
+opend3_listAI [hostile|live] [radius]: every AI, or only live hostile ones,
+with its state and where it stands.
+================
+*/
+static void OpenD3_ListAI_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	bool onlyHostile = false;
+	bool onlyLive = false;
+	float radius = idMath::INFINITY;
+	for ( int i = 1; i < args.Argc(); i++ ) {
+		if ( !idStr::Icmp( args.Argv( i ), "hostile" ) ) {
+			onlyHostile = onlyLive = true;
+		} else if ( !idStr::Icmp( args.Argv( i ), "live" ) ) {
+			onlyLive = true;
+		} else {
+			radius = atof( args.Argv( i ) );
+		}
+	}
+	int total = 0, hostile = 0, live = 0, hidden = 0, awake = 0, dead = 0, listed = 0;
+	for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+		if ( !ent->IsType( idAI::Type ) ) {
+			continue;
+		}
+		idAI *ai = static_cast<idAI *>( ent );
+		const bool isHostile = OpenD3_IsHostile( player, ai );
+		const bool isLive = ai->health > 0;
+		total++;
+		hostile += isHostile ? 1 : 0;
+		dead += isLive ? 0 : 1;
+		if ( isLive && isHostile ) {
+			live++;
+			hidden += ai->IsHidden() ? 1 : 0;
+			awake += ( !ai->IsHidden() && ai->OpenD3Activated() ) ? 1 : 0;
+		}
+		const float dist = OpenD3_Distance( player, ai );
+		if ( ( onlyHostile && !isHostile ) || ( onlyLive && !isLive ) || dist > radius ) {
+			continue;
+		}
+		idStr text;
+		ai->OpenD3Describe( text );
+		const idVec3 &org = ai->GetPhysics()->GetOrigin();
+		gameLocal.Printf( "OPEND3_AI_LIST %d %s def=%s team=%d health=%d hidden=%d %s pos=(%.0f %.0f %.0f) dist=%.0f sight=%d\n",
+			ai->entityNumber, ai->name.c_str(), ai->GetEntityDefName(), ai->team, ai->health, ai->IsHidden() ? 1 : 0,
+			text.c_str(), org.x, org.y, org.z, dist, ( !ai->IsHidden() && player->CanSee( ai, false ) ) ? 1 : 0 );
+		listed++;
+	}
+	gameLocal.Printf( "OPEND3_AI_SUMMARY map=%s total=%d hostile=%d liveHostile=%d hiddenHostile=%d awakeHostile=%d dead=%d listed=%d\n",
+		OpenD3_MapName().c_str(), total, hostile, live, hidden, awake, dead, listed );
+}
+
+/*
+================
+OpenD3_WakeHostiles_f
+
+opend3_wakeHostiles [count] [radius]: activates the nearest hostile AI that
+are hidden or not yet activated, as the trigger that targets them would.
+Bosses are left to their maps.
+================
+*/
+static void OpenD3_WakeHostiles_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	const int count = args.Argc() > 1 ? atoi( args.Argv( 1 ) ) : 3;
+	const float radius = args.Argc() > 2 ? atof( args.Argv( 2 ) ) : 3072.0f;
+	idList<idAI *> woken;
+	while ( woken.Num() < count ) {
+		idAI *best = NULL;
+		float bestDist = radius;
+		for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+			if ( !ent->IsType( idAI::Type ) ) {
+				continue;
+			}
+			idAI *ai = static_cast<idAI *>( ent );
+			if ( ai->health <= 0 || !OpenD3_IsHostile( player, ai ) || ai->OpenD3Activated() || woken.FindIndex( ai ) >= 0 ) {
+				continue;
+			}
+			if ( !idStr::Icmpn( ai->GetEntityDefName(), "monster_boss", 12 ) ) {
+				continue;
+			}
+			const float dist = OpenD3_Distance( player, ai );
+			if ( dist < bestDist ) {
+				best = ai;
+				bestDist = dist;
+			}
+		}
+		if ( best == NULL ) {
+			if ( woken.Num() == 0 ) {
+				gameLocal.Printf( "OPEND3_AI_WAKE none within %.0f\n", radius );
+			}
+			return;
+		}
+		gameLocal.Printf( "OPEND3_AI_WAKE %s def=%s hidden=%d dist=%.0f\n", best->name.c_str(), best->GetEntityDefName(), best->IsHidden() ? 1 : 0, bestDist );
+		woken.Append( best );
+		best->Signal( SIG_TRIGGER );
+		best->ProcessEvent( &EV_Activate, player );
+	}
+}
+
+/*
+================
+OpenD3_KillHostiles_f
+
+opend3_killHostiles [radius] [all] [force]: kills the live, shown hostile AI
+(all: the hidden ones too) with the player as the attacker, through the
+ordinary damage path, so their deaths run as a kill in play would: death
+animations, ragdolls, drops and whatever their death targets. A monster
+that takes no damage is left alive unless force is given, which kills it
+outright.
+================
+*/
+static void OpenD3_KillHostiles_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	float radius = idMath::INFINITY;
+	bool all = false;
+	bool force = false;
+	for ( int i = 1; i < args.Argc(); i++ ) {
+		if ( !idStr::Icmp( args.Argv( i ), "all" ) ) {
+			all = true;
+		} else if ( !idStr::Icmp( args.Argv( i ), "force" ) ) {
+			force = true;
+		} else {
+			radius = atof( args.Argv( i ) );
+		}
+	}
+	int killed = 0, survived = 0;
+	for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+		if ( !ent->IsType( idAI::Type ) ) {
+			continue;
+		}
+		idAI *ai = static_cast<idAI *>( ent );
+		if ( ai->health <= 0 || !OpenD3_IsHostile( player, ai ) || ( ai->IsHidden() && !all ) || OpenD3_Distance( player, ai ) > radius ) {
+			continue;
+		}
+		const int before = ai->health;
+		idVec3 dir = ai->GetPhysics()->GetOrigin() - player->GetPhysics()->GetOrigin();
+		if ( dir.Normalize() == 0.0f ) {
+			dir.Set( 0.0f, 0.0f, 1.0f );
+		}
+		const char *method = "damage";
+		if ( ai->fl.takedamage ) {
+			ai->Damage( player, player, dir, "damage_triggerhurt_1000", ai->health / 1000 + 2, INVALID_JOINT );
+		}
+		if ( ai->health > 0 && force ) {
+			method = "force";
+			ai->health = 0;
+			static_cast<idEntity *>( ai )->Killed( player, player, before, dir, INVALID_JOINT );
+		}
+		if ( ai->health > 0 ) {
+			method = ai->fl.takedamage ? "survived" : "takes_no_damage";
+			survived++;
+		} else {
+			killed++;
+		}
+		gameLocal.Printf( "OPEND3_AI_KILL %s def=%s health=%d->%d %s\n", ai->name.c_str(), ai->GetEntityDefName(), before, ai->health, method );
+	}
+	gameLocal.Printf( "OPEND3_AI_KILLED map=%s killed=%d survived=%d\n", OpenD3_MapName().c_str(), killed, survived );
+}
+
+/*
+================
+OpenD3 exits
+
+A level ends when its idTarget_EndLevel is activated. What activates it is
+traced back through the entities whose targets lead to it, to the first one
+a player uses: a GUI panel (the guis/transfer/exit_*.gui of most maps), or
+else a trigger volume.
+================
+*/
+struct opend3Exit_t {
+	idEntity *	end;
+	idEntity *	root;
+	bool		gui;
+	idStr		chain;
+};
+
+static bool OpenD3_HasGui( idEntity *ent ) {
+	if ( !ent->spawnArgs.GetString( "gui", NULL ) && !ent->spawnArgs.GetString( "gui2", NULL ) && !ent->spawnArgs.GetString( "gui3", NULL ) ) {
+		return false;
+	}
+	const modelSurface_t *surfaces[ MAX_RENDERENTITY_GUI ];
+	int guiSurfaces = 0;
+	return FindEntityGUIs( ent, surfaces, MAX_RENDERENTITY_GUI, guiSurfaces );
+}
+
+static void OpenD3_TraceExit( idEntity *end, opend3Exit_t &route ) {
+	idList<idEntity *> visited;
+	idList<idEntity *> frontier;
+	idList<idStr> paths;
+	idEntity *triggerRoot = NULL;
+	idStr triggerPath;
+	route.end = end;
+	route.root = NULL;
+	route.gui = false;
+	route.chain = end->name;
+	visited.Append( end );
+	frontier.Append( end );
+	paths.Append( end->name );
+	for ( int depth = 0; depth < 8 && frontier.Num() && route.root == NULL; depth++ ) {
+		idList<idEntity *> next;
+		idList<idStr> nextPaths;
+		for ( int f = 0; f < frontier.Num() && route.root == NULL; f++ ) {
+			for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+				if ( visited.FindIndex( ent ) >= 0 ) {
+					continue;
+				}
+				bool targetsIt = false;
+				for ( int t = 0; t < ent->targets.Num(); t++ ) {
+					if ( ent->targets[ t ].GetEntity() == frontier[ f ] ) {
+						targetsIt = true;
+						break;
+					}
+				}
+				if ( !targetsIt ) {
+					continue;
+				}
+				visited.Append( ent );
+				idStr path = ent->name + " > " + paths[ f ];
+				if ( OpenD3_HasGui( ent ) ) {
+					route.root = ent;
+					route.gui = true;
+					route.chain = path;
+					break;
+				}
+				if ( triggerRoot == NULL && ent->IsType( idTrigger_Multi::Type ) ) {
+					triggerRoot = ent;
+					triggerPath = path;
+				}
+				next.Append( ent );
+				nextPaths.Append( path );
+			}
+		}
+		frontier = next;
+		paths = nextPaths;
+	}
+	if ( route.root == NULL && triggerRoot != NULL ) {
+		route.root = triggerRoot;
+		route.chain = triggerPath;
+	}
+}
+
+static bool OpenD3_FindExit( const char *endName, opend3Exit_t &best ) {
+	bool found = false;
+	int bestScore = -1;
+	for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+		if ( !ent->IsType( idTarget_EndLevel::Type ) ) {
+			continue;
+		}
+		if ( endName && endName[ 0 ] && ent->name.Icmp( endName ) ) {
+			continue;
+		}
+		opend3Exit_t route;
+		OpenD3_TraceExit( ent, route );
+		const int score = ( route.gui ? 4 : route.root ? 2 : 0 ) + ( ent->spawnArgs.GetBool( "endOfGame" ) ? 1 : 0 );
+		if ( score > bestScore ) {
+			best = route;
+			bestScore = score;
+			found = true;
+		}
+	}
+	return found;
+}
+
+static void OpenD3_PrintExit( const char *tag, const opend3Exit_t &route ) {
+	const char *next = route.end->spawnArgs.GetBool( "endOfGame" ) ? "endOfGame" : route.end->spawnArgs.GetString( "nextMap", "none" );
+	gameLocal.Printf( "%s map=%s end=%s next=%s root=%s kind=%s chain=%s\n", tag, OpenD3_MapName().c_str(), route.end->name.c_str(), next,
+		route.root ? route.root->name.c_str() : "none", route.gui ? "gui" : route.root ? "trigger" : "none", route.chain.c_str() );
+}
+
+/*
+================
+OpenD3_GoToExit
+
+Stands the player in front of the exit's panel facing it, as nextGUI does
+(in noclip, so a panel above the floor can be reached), or in the middle of
+its trigger.
+================
+*/
+static bool OpenD3_GoToExit( idPlayer *player, const opend3Exit_t &route ) {
+	if ( route.root == NULL ) {
+		return false;
+	}
+	if ( route.gui ) {
+		const modelSurface_t *surfaces[ MAX_RENDERENTITY_GUI ];
+		int guiSurfaces = 0;
+		FindEntityGUIs( route.root, surfaces, MAX_RENDERENTITY_GUI, guiSurfaces );
+		const modelSurface_t *surface = NULL;
+		for ( int i = 0; i < guiSurfaces; i++ ) {
+			if ( surfaces[ i ]->geometry && surfaces[ i ]->shader->GetEntityGui() == 1 ) {
+				surface = surfaces[ i ];
+				break;
+			}
+		}
+		for ( int i = 0; i < guiSurfaces && surface == NULL; i++ ) {
+			if ( surfaces[ i ]->geometry ) {
+				surface = surfaces[ i ];
+			}
+		}
+		if ( surface == NULL || surface->geometry->facePlanes == NULL ) {
+			return false;
+		}
+		const renderEntity_t *renderEnt = route.root->GetRenderEntity();
+		idMat4 modelMatrix( renderEnt->axis, renderEnt->origin );
+		idVec3 normal = surface->geometry->facePlanes[ 0 ].Normal() * renderEnt->axis;
+		idVec3 center = surface->geometry->bounds.GetCenter() * modelMatrix;
+		idVec3 origin = center + normal * 32.0f;
+		origin.z -= player->EyeHeight();
+		normal *= -1.0f;
+		player->noclip = true;
+		player->Teleport( origin, normal.ToAngles(), NULL );
+	} else {
+		idVec3 origin = route.root->GetPhysics()->GetAbsBounds().GetCenter();
+		player->noclip = false;
+		player->Teleport( origin, player->viewAngles, NULL );
+	}
+	return true;
+}
+
+/*
+================
+OpenD3_Exit_f
+
+opend3_exit [info|go|press|use] [map] [endlevel]: reports the map's exit
+and how it is reached, stands the player at it, presses its panel with the
+attack button as a player would (go first), or uses it directly: the
+panel's own command (activate), the trigger's activation, or with neither
+the end-level entity itself. With a map, it does nothing on any other map.
+================
+*/
+static void OpenD3_Exit_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	const char *mode = args.Argc() > 1 ? args.Argv( 1 ) : "info";
+	if ( args.Argc() > 2 && !OpenD3_OnMap( args.Argv( 2 ) ) ) {
+		gameLocal.Printf( "OPEND3_EXIT skipped %s: on %s, not %s\n", mode, OpenD3_MapName().c_str(), args.Argv( 2 ) );
+		return;
+	}
+	if ( !idStr::Icmp( mode, "info" ) ) {
+		int count = 0;
+		for ( idEntity *ent = gameLocal.spawnedEntities.Next(); ent != NULL; ent = ent->spawnNode.Next() ) {
+			if ( ent->IsType( idTarget_EndLevel::Type ) ) {
+				opend3Exit_t route;
+				OpenD3_TraceExit( ent, route );
+				OpenD3_PrintExit( "OPEND3_EXIT_INFO", route );
+				count++;
+			}
+		}
+		if ( count == 0 ) {
+			gameLocal.Printf( "OPEND3_EXIT_INFO map=%s none\n", OpenD3_MapName().c_str() );
+		}
+		return;
+	}
+	opend3Exit_t route;
+	if ( !OpenD3_FindExit( args.Argc() > 3 ? args.Argv( 3 ) : NULL, route ) ) {
+		gameLocal.Printf( "OPEND3_EXIT map=%s has no end-level entity\n", OpenD3_MapName().c_str() );
+		return;
+	}
+	if ( gameLocal.inCinematic ) {
+		gameLocal.Printf( "OPEND3_EXIT map=%s a cinematic is playing; skip it first\n", OpenD3_MapName().c_str() );
+		return;
+	}
+	if ( !idStr::Icmp( mode, "go" ) || !idStr::Icmp( mode, "press" ) ) {
+		if ( !OpenD3_GoToExit( player, route ) ) {
+			OpenD3_PrintExit( "OPEND3_EXIT_GO failed", route );
+			return;
+		}
+		OpenD3_PrintExit( "OPEND3_EXIT_GO", route );
+		if ( !idStr::Icmp( mode, "press" ) && route.gui ) {
+			opend3PressDelay = 15;
+			opend3PressFrames = 4;
+		}
+		return;
+	}
+	if ( !idStr::Icmp( mode, "use" ) ) {
+		if ( route.gui ) {
+			OpenD3_PrintExit( "OPEND3_EXIT_USE via=gui_command", route );
+			player->HandleGuiCommands( route.root, "activate" );
+		} else if ( route.root ) {
+			OpenD3_PrintExit( "OPEND3_EXIT_USE via=trigger", route );
+			route.root->Signal( SIG_TRIGGER );
+			route.root->ProcessEvent( &EV_Activate, player );
+		} else {
+			OpenD3_PrintExit( "OPEND3_EXIT_USE via=end_level", route );
+			route.end->Signal( SIG_TRIGGER );
+			route.end->ProcessEvent( &EV_Activate, player );
+		}
+		return;
+	}
+	gameLocal.Printf( "usage: opend3_exit [info|go|press|use] [map] [endlevel]\n" );
+}
+
+/*
+================
+OpenD3_Weapon_f
+
+opend3_weapon <slot|weapon def>: selects a weapon the player owns, as its
+key does (the map may forbid weapons, as Mars City does).
+================
+*/
+static void OpenD3_Weapon_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	if ( args.Argc() != 2 ) {
+		gameLocal.Printf( "usage: opend3_weapon <slot|weapon def>\n" );
+		return;
+	}
+	const char *name = args.Argv( 1 );
+	const int slot = ( name[ 0 ] >= '0' && name[ 0 ] <= '9' ) ? atoi( name ) : player->SlotForWeapon( name );
+	if ( slot < 0 || slot >= MAX_WEAPONS || !( player->inventory.weapons & ( 1 << slot ) ) ) {
+		gameLocal.Printf( "OPEND3_WEAPON %s: not owned\n", name );
+		return;
+	}
+	gameLocal.Printf( "OPEND3_WEAPON select slot=%d def=%s\n", slot, player->spawnArgs.GetString( va( "def_weapon%d", slot ) ) );
+	player->SelectWeapon( slot, false );
+}
+
+/*
+================
+OpenD3_SkipCinematic_f
+
+opend3_skipCinematic: skips a playing cinematic, as Escape does.
+================
+*/
+static void OpenD3_SkipCinematic_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	if ( !gameLocal.inCinematic ) {
+		gameLocal.Printf( "OPEND3_CINEMATIC none map=%s\n", OpenD3_MapName().c_str() );
+		return;
+	}
+	gameLocal.Printf( "OPEND3_CINEMATIC skip map=%s time=%.1f\n", OpenD3_MapName().c_str(), MS2SEC( gameLocal.time ) );
+	player->SkipCinematic();
+}
+
+/*
+================
+OpenD3_OnMap_f
+
+opend3_onMap <map> <command...>: runs the command only on that map.
+================
+*/
+static void OpenD3_OnMap_f( const idCmdArgs &args ) {
+	if ( args.Argc() < 3 ) {
+		gameLocal.Printf( "usage: opend3_onMap <map> <command...>\n" );
+		return;
+	}
+	if ( !OpenD3_OnMap( args.Argv( 1 ) ) ) {
+		gameLocal.Printf( "OPEND3_ONMAP skipped on %s: %s\n", OpenD3_MapName().c_str(), args.Args( 2, -1 ) );
+		return;
+	}
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "%s\n", args.Args( 2, -1 ) ) );
+}
+
+/*
+================
+OpenD3_Wait_f
+
+opend3_waitExit <msec> [map] and opend3_waitCinematic <msec>: hold the rest of
+the command buffer, one frame at a time, until the map changes (waitExit)
+or no cinematic is playing (waitCinematic), or the time runs out. A config
+that leaves its map with waitExit therefore drains at once on the next one.
+================
+*/
+static void OpenD3_Wait( const idCmdArgs &args, bool forExit ) {
+	const char *command = forExit ? "opend3_waitExit" : "opend3_waitCinematic";
+	if ( args.Argc() < 2 ) {
+		gameLocal.Printf( "usage: %s <msec>\n", command );
+		return;
+	}
+	const int now = sys->Milliseconds();
+	int deadline;
+	idStr map;
+	if ( !idStr::Icmp( args.Argv( 1 ), "until" ) && args.Argc() > 2 ) {
+		// the command's own reinsertion: until <deadline> [map]
+		deadline = atoi( args.Argv( 2 ) );
+		map = args.Argc() > 3 ? args.Argv( 3 ) : "";
+	} else {
+		deadline = now + atoi( args.Argv( 1 ) );
+		// waitExit on a named map does not wait on any other: a config's
+		// leftover steps drain at once on the next map
+		map = ( forExit && args.Argc() > 2 ) ? OpenD3_NormalizeMapName( args.Argv( 2 ) ) : OpenD3_MapName();
+		gameLocal.Printf( "OPEND3_WAIT %s %s map=%s\n", forExit ? "exit" : "cinematic", args.Argv( 1 ), map.c_str() );
+	}
+	const bool waiting = forExit ? ( gameLocal.GetLocalPlayer() == NULL || !OpenD3_MapName().Icmp( map ) ) : gameLocal.inCinematic;
+	if ( !waiting ) {
+		return;
+	}
+	if ( now >= deadline ) {
+		gameLocal.Printf( "OPEND3_WAIT %s timed out map=%s\n", forExit ? "exit" : "cinematic", OpenD3_MapName().c_str() );
+		return;
+	}
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "wait\n%s until %d %s\n", command, deadline, map.c_str() ) );
+}
+
+static void OpenD3_WaitExit_f( const idCmdArgs &args ) {
+	OpenD3_Wait( args, true );
+}
+
+static void OpenD3_WaitCinematic_f( const idCmdArgs &args ) {
+	OpenD3_Wait( args, false );
+}
+
+/*
+================
+OpenD3_QuitAfterExit_f
+
+opend3_quitAfterExit <msec> [map]: quits once the map has changed, or when
+the time runs out. Unlike opend3_waitExit it holds nothing: it queues itself
+behind whatever else is buffered, so a command the game appends meanwhile
+(Doom 3's skipped credits append "disconnect") runs first.
+================
+*/
+static void OpenD3_QuitAfterExit_f( const idCmdArgs &args ) {
+	if ( args.Argc() < 2 ) {
+		gameLocal.Printf( "usage: opend3_quitAfterExit <msec> [map]\n" );
+		return;
+	}
+	const int now = sys->Milliseconds();
+	int deadline;
+	idStr map;
+	if ( !idStr::Icmp( args.Argv( 1 ), "until" ) && args.Argc() > 2 ) {
+		deadline = atoi( args.Argv( 2 ) );
+		map = args.Argc() > 3 ? args.Argv( 3 ) : "";
+	} else {
+		deadline = now + atoi( args.Argv( 1 ) );
+		map = args.Argc() > 2 ? OpenD3_NormalizeMapName( args.Argv( 2 ) ) : OpenD3_MapName();
+		gameLocal.Printf( "OPEND3_WAIT quit %s map=%s\n", args.Argv( 1 ), map.c_str() );
+	}
+	const bool left = gameLocal.GetLocalPlayer() == NULL || OpenD3_MapName().Icmp( map ) != 0;
+	if ( left || now >= deadline ) {
+		gameLocal.Printf( "OPEND3_WAIT quit %s map=%s\n", left ? "after the map ended" : "timed out", OpenD3_MapName().c_str() );
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "quit\n" );
+		return;
+	}
+	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "wait\nopend3_quitAfterExit until %d %s\n", deadline, map.c_str() ) );
+}
+
+/*
+================
+OpenD3_Once_f
+
+opend3_once <cvar> <command...>: runs the command now, unless the cvar is
+already set, and sets it, so a config that a map runs again (after a
+savegame of an earlier map is loaded) does not repeat it.
+================
+*/
+static void OpenD3_Once_f( const idCmdArgs &args ) {
+	if ( args.Argc() < 3 ) {
+		gameLocal.Printf( "usage: opend3_once <cvar> <command...>\n" );
+		return;
+	}
+	if ( cvarSystem->GetCVarBool( args.Argv( 1 ) ) ) {
+		gameLocal.Printf( "OPEND3_ONCE skipped %s: %s\n", args.Argv( 1 ), args.Args( 2, -1 ) );
+		return;
+	}
+	cvarSystem->SetCVarString( args.Argv( 1 ), "1" );
+	gameLocal.Printf( "OPEND3_ONCE %s: %s\n", args.Argv( 1 ), args.Args( 2, -1 ) );
+	cmdSystem->BufferCommandText( CMD_EXEC_INSERT, va( "%s\n", args.Args( 2, -1 ) ) );
+}
+
+/*
+================
+OpenD3_Pda_f
+
+opend3_pda open|close|report|click <x> <y>|get <name>: opens and closes the
+PDA as its key does, clicks it as the mouse would at a point of its
+640x480 canvas, and reports what it holds and shows.
+================
+*/
+static void OpenD3_PdaRunCommand( idPlayer *player, const char *command, idStr &commands ) {
+	if ( command == NULL || command[ 0 ] == '\0' ) {
+		return;
+	}
+	if ( commands.Length() ) {
+		commands += " | ";
+	}
+	commands += command;
+	player->HandleGuiCommands( player, command );
+}
+
+static void OpenD3_Pda_f( const idCmdArgs &args ) {
+	idPlayer *player = OpenD3_Player();
+	if ( player == NULL ) {
+		return;
+	}
+	idUserInterface *gui = player->objectiveSystem;
+	const char *mode = args.Argc() > 1 ? args.Argv( 1 ) : "report";
+	if ( gui == NULL ) {
+		gameLocal.Printf( "OPEND3_PDA none\n" );
+		return;
+	}
+	if ( !idStr::Icmp( mode, "open" ) || !idStr::Icmp( mode, "close" ) ) {
+		const bool open = !idStr::Icmp( mode, "open" );
+		if ( player->IsTipVisible() ) {
+			player->HideTip();
+		}
+		if ( player->objectiveSystemOpen != open ) {
+			player->TogglePDA();
+		}
+		gameLocal.Printf( "OPEND3_PDA %s open=%d pdas=%d\n", mode, player->objectiveSystemOpen ? 1 : 0, player->inventory.pdas.Num() );
+		return;
+	}
+	if ( !idStr::Icmp( mode, "click" ) && args.Argc() == 4 ) {
+		if ( !player->objectiveSystemOpen ) {
+			gameLocal.Printf( "OPEND3_PDA click: the PDA is closed\n" );
+			return;
+		}
+		const float x = atof( args.Argv( 2 ) );
+		const float y = atof( args.Argv( 3 ) );
+		idStr commands;
+		gui->SetCursor( x, y );
+		sysEvent_t ev = sys->GenerateMouseMoveEvent( 0, 0 );
+		OpenD3_PdaRunCommand( player, gui->HandleEvent( &ev, gameLocal.time ), commands );
+		ev = sys->GenerateMouseButtonEvent( 1, true );
+		OpenD3_PdaRunCommand( player, gui->HandleEvent( &ev, gameLocal.time ), commands );
+		ev = sys->GenerateMouseButtonEvent( 1, false );
+		OpenD3_PdaRunCommand( player, gui->HandleEvent( &ev, gameLocal.time ), commands );
+		gameLocal.Printf( "OPEND3_PDA click %.0f %.0f cursor=(%.0f %.0f) cmd=%s\n", x, y, gui->CursorX(), gui->CursorY(), commands.Length() ? commands.c_str() : "none" );
+		return;
+	}
+	if ( !idStr::Icmp( mode, "get" ) && args.Argc() == 3 ) {
+		idStr value;
+		const char *name = args.Argv( 2 );
+		if ( idStr::FindText( name, "::" ) >= 0 ) {
+			if ( !gui->GetPresentationValue( name, value ) ) {
+				value = "<none>";
+			}
+		} else {
+			value = gui->GetStateString( name, "<unset>" );
+		}
+		gameLocal.Printf( "OPEND3_PDA get %s=%s\n", name, value.c_str() );
+		return;
+	}
+	if ( !idStr::Icmp( mode, "report" ) ) {
+		idStr pdas, videos;
+		for ( int i = 0; i < player->inventory.pdas.Num(); i++ ) {
+			pdas += i ? "," : "";
+			pdas += player->inventory.pdas[ i ];
+		}
+		for ( int i = 0; i < player->inventory.videos.Num(); i++ ) {
+			videos += i ? "," : "";
+			videos += player->inventory.videos[ i ];
+		}
+		gameLocal.Printf( "OPEND3_PDA report open=%d tip=%d pdas=%s videos=%s emails=%d sel=(pda %d video %d email %d audio %d) personal=%s video=\"%s\" audio=\"%s\" cursor=(%.0f %.0f)\n",
+			player->objectiveSystemOpen ? 1 : 0, player->IsTipVisible() ? 1 : 0,
+			pdas.Length() ? pdas.c_str() : "none", videos.Length() ? videos.c_str() : "none", player->inventory.emails.Num(),
+			gui->State().GetInt( "listPDA_sel_0" ), gui->State().GetInt( "listPDAVideo_sel_0" ), gui->State().GetInt( "listPDAEmail_sel_0" ),
+			gui->State().GetInt( "listPDAAudio_sel_0" ), gui->GetStateString( "pda_personal", "?" ),
+			gui->GetStateString( "PDAVideoTitle" ), gui->GetStateString( "PDAAudioTitle" ), gui->CursorX(), gui->CursorY() );
+		return;
+	}
+	gameLocal.Printf( "usage: opend3_pda open|close|report|click <x> <y>|get <name>\n" );
+}
+
+/*
 =================
 idGameLocal::InitConsoleCommands
 
@@ -2396,6 +3429,21 @@ void idGameLocal::InitConsoleCommands( void ) {
 	// localization help commands
 	cmdSystem->AddCommand( "nextGUI",				Cmd_NextGUI_f,				CMD_FL_GAME|CMD_FL_CHEAT,	"teleport the player to the next func_static with a gui" );
 	cmdSystem->AddCommand( "testid",				Cmd_TestId_f,				CMD_FL_GAME|CMD_FL_CHEAT,	"output the string for the specified id." );
+
+	// openD3: the playthrough helpers
+	cmdSystem->AddCommand( "opend3_status",			OpenD3_Status_f,			CMD_FL_GAME|CMD_FL_CHEAT,	"prints the player's health, armour, weapons, ammunition, PDA contents, place and state" );
+	cmdSystem->AddCommand( "opend3_listAI",			OpenD3_ListAI_f,			CMD_FL_GAME|CMD_FL_CHEAT,	"lists the AI with team, health, script state, move, enemy and distance: [hostile|live] [radius]" );
+	cmdSystem->AddCommand( "opend3_wakeHostiles",	OpenD3_WakeHostiles_f,		CMD_FL_GAME|CMD_FL_CHEAT,	"activates the nearest hostile AI that wait for their trigger: [count] [radius]" );
+	cmdSystem->AddCommand( "opend3_killHostiles",	OpenD3_KillHostiles_f,		CMD_FL_GAME|CMD_FL_CHEAT,	"kills the live hostile AI with the player as the attacker: [radius] [all] [force]" );
+	cmdSystem->AddCommand( "opend3_exit",			OpenD3_Exit_f,				CMD_FL_GAME|CMD_FL_CHEAT,	"reports the map's exit, stands the player at it, presses or uses it: [info|go|press|use] [map] [endlevel]" );
+	cmdSystem->AddCommand( "opend3_skipCinematic",	OpenD3_SkipCinematic_f,		CMD_FL_GAME|CMD_FL_CHEAT,	"skips a playing cinematic, as Escape does" );
+	cmdSystem->AddCommand( "opend3_onMap",			OpenD3_OnMap_f,				CMD_FL_GAME,				"runs a command only on the given map: <map> <command...>" );
+	cmdSystem->AddCommand( "opend3_waitExit",		OpenD3_WaitExit_f,			CMD_FL_GAME,				"holds the command buffer until the map changes: <msec> [map]" );
+	cmdSystem->AddCommand( "opend3_waitCinematic",	OpenD3_WaitCinematic_f,		CMD_FL_GAME,				"holds the command buffer while a cinematic plays: <msec>" );
+	cmdSystem->AddCommand( "opend3_once",			OpenD3_Once_f,				CMD_FL_GAME,				"runs a command unless the cvar is set, and sets it: <cvar> <command...>" );
+	cmdSystem->AddCommand( "opend3_weapon",			OpenD3_Weapon_f,			CMD_FL_GAME|CMD_FL_CHEAT,	"selects an owned weapon as its key does: <slot|weapon def>" );
+	cmdSystem->AddCommand( "opend3_quitAfterExit",	OpenD3_QuitAfterExit_f,		CMD_FL_GAME,				"quits once the map has changed, holding nothing meanwhile: <msec> [map]" );
+	cmdSystem->AddCommand( "opend3_pda",			OpenD3_Pda_f,				CMD_FL_GAME|CMD_FL_CHEAT,	"opens, closes, clicks and reports the PDA: open|close|report|click <x> <y>|get <name>" );
 }
 
 /*

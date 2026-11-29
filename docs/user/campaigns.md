@@ -2,7 +2,7 @@
 
 > **Development documentation:** openD3 has no release yet. This page follows the current source tree. See [release status](release-status.md) for what has been run and what has not.
 
-openD3 builds a game module for each campaign: one for Doom 3 and one for its expansion, Resurrection of Evil. Doom 3's first level loads and plays its opening; nothing beyond that has been played yet. Resurrection of Evil's module loads, but no expansion level has been run.
+openD3 builds a game module for each campaign: one for Doom 3 and one for its expansion, Resurrection of Evil. A scripted test run has taken Doom 3's campaign through all 27 levels, from the intro to the end of the game, leaving each level by its own exit; the levels have not yet been played through by a person. Resurrection of Evil's module loads, but no expansion level has been run.
 
 ## Doom 3
 
@@ -12,13 +12,15 @@ Start the first level directly from the command line:
 openD3-client_x64 +map game/mars_city1
 ```
 
-`game/mars_city1` loads, plays the intro cinematic with its in-world screens and writes its autosave. That is as far as testing has gone: combat, the PDA, level changes and the rest of the campaign have not been played on openD3.
+`game/mars_city1` loads, plays the intro cinematic to its end with its in-world screens and writes its autosave. In the scripted run the PDA then opened, played a video disc and showed its email, and each later level was reached through the previous level's own exit, with the player's weapons and ammunition carried over (until Hell takes the weapons, as the game intends). The run ended with the game's own ending and credits, then returned to the main menu.
 
-Doom 3's own main menu also starts and plays the intro video. Starting a new game from that menu has not been checked.
+The run did not walk the levels: the player was moved to each level's exit and used it, and the monsters it fought were the ones nearest the start, woken where they stood or spawned beside the player, with god mode on. See [release status](release-status.md) for what that covers.
+
+Doom 3's own main menu also starts and plays the intro video, and NEW GAME on openD3's title screen starts `game/mars_city1`.
 
 ## Levels
 
-The campaign's levels in order, with the name to give `map`. Only the first has been loaded.
+The campaign's levels in order, with the name to give `map`. Each one follows from the one before it through that level's own exit.
 
 | Level | Map |
 | --- | --- |
@@ -32,7 +34,7 @@ The campaign's levels in order, with the name to give `map`. Only the first has 
 | Alpha Labs Sector 4 | `game/alphalabs4` |
 | EnPro Plant | `game/enpro` |
 | Communications Transfer | `game/commoutside` |
-| Communications | `game/communications` |
+| Communications | `game/comm1` |
 | Monorail Skybridge | `game/recycling1` |
 | Recycling Sector 2 | `game/recycling2` |
 | Monorail | `game/monorail` |
@@ -74,7 +76,7 @@ You need the expansion's own data in `d3xp/` beside `base/`. openD3 does not inc
 
 - Doom 3's saves go under `baseod3/` in your save folder; see [Client Settings](client-settings.md#where-settings-are-saved).
 - A save loads only in the build that wrote it. openD3 does not yet stamp saves with a version it can check, so a save from another build is not accepted. Expect to start again after updating.
-- Saving and loading work in the same build. This has been tried from the console on two levels, `game/alphalabs1` and the opening of `game/mars_city1`. Loading from the menus, autosaves and quicksaves have not been tried yet.
+- Saving and loading work in the same build. This has been tried from the console on `game/alphalabs1` and the opening of `game/mars_city1`, and across a level change: a save made on Mars City Underground loaded after moving on to `game/mars_city2`, and Alpha Labs Sector 1's level-start autosave loaded from Alpha Labs Sector 2. Every level writes its start autosave. Loading from the menus and quicksaves have not been tried yet.
 - A save that is damaged or cut short is refused with a message, and the game you are playing carries on. If a save passes that check and still cannot be restored, you are returned to the main menu with a LOAD FAILED message.
 
 ## Console use

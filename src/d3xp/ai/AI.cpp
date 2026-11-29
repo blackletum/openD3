@@ -1083,6 +1083,45 @@ void idAI::List_f( const idCmdArgs &args ) {
 }
 
 /*
+=====================
+idAI::OpenD3Describe
+
+openD3: what the playthrough helpers (gamesys/SysCmds.cpp) report about an
+AI: its script state, its move command and status, whether it has been
+activated or has died, and its enemy.
+=====================
+*/
+void idAI::OpenD3Describe( idStr &text ) const {
+	static const char * const moveStatuses[] = {
+		"done", "moving", "waiting", "dest_not_found", "dest_unreachable", "blocked_by_wall",
+		"blocked_by_object", "blocked_by_enemy", "blocked_by_monster"
+	};
+	const int status = move.moveStatus;
+	const idActor *enemyActor = enemy.GetEntity();
+	text = va( "state=%s move=%s status=%s activated=%d dead=%d enemy=%s",
+		OpenD3StateName(), OpenD3MoveName(),
+		( status >= 0 && status < (int)( sizeof( moveStatuses ) / sizeof( moveStatuses[0] ) ) ) ? moveStatuses[ status ] : "?",
+		OpenD3Activated() ? 1 : 0, AI_DEAD ? 1 : 0, enemyActor ? enemyActor->name.c_str() : "none" );
+}
+
+bool idAI::OpenD3Activated( void ) const {
+	return AI_ACTIVATED;
+}
+
+const char *idAI::OpenD3StateName( void ) const {
+	return state ? state->Name() : "none";
+}
+
+const char *idAI::OpenD3MoveName( void ) const {
+	static const char * const moveCommands[] = {
+		"none", "face_enemy", "face_entity", "to_enemy", "to_enemyheight", "to_entity", "out_of_range",
+		"to_attack_position", "to_cover", "to_position", "to_position_direct", "slide_to_position", "wander"
+	};
+	const int command = move.moveCommand;
+	return ( command >= 0 && command < (int)( sizeof( moveCommands ) / sizeof( moveCommands[0] ) ) ) ? moveCommands[ command ] : "?";
+}
+
+/*
 ================
 idAI::DormantBegin
 
@@ -3431,6 +3470,9 @@ void idAI::Killed( idEntity *inflictor, idEntity *attacker, int damage, const id
 		AI_DAMAGE = true;
 		return;
 	}
+
+	// openD3: the playthrough helpers log each death and its killer
+	OpenD3_NoteAIKilled( this, inflictor, attacker );
 
 	// stop all voice sounds
 	StopSound( SND_CHANNEL_VOICE, false );

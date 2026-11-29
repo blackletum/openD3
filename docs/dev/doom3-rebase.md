@@ -400,9 +400,10 @@ release of Doom 3 (1.3.1 packs):
   one hidden-window client on `game/alphalabs1` passes every scenario of
   `controller_runtime.py`: openD3's four button layouts and both resets,
   controller hand-over, twin devices, the battery notices, the stick turn
-  rates (157.7 degrees a second at full stick against 157.5, the Dynamic
-  preset 356.3 against 357.5), the gyro (quarter turns within 1.3 degrees)
-  and the pause when the pad in use is lost. The turn-rate and gyro figures
+  rates (157.7 and 159.1 degrees a second at full stick in two runs, against
+  157.5; the Dynamic preset 356.3 and 361.9, against 357.5), the gyro
+  (quarter turns within 1.5 degrees) and the pause when the pad in use is
+  lost. The turn-rate and gyro figures
   are measured against real time, so they need a machine with no other
   client running.
 - The VS Code tasks and launches. The default build task compiles `builddir`

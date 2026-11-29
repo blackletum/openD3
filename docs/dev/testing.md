@@ -134,7 +134,7 @@ SYSTEM rows) are gone; see "Retired".
 `controller_runtime.py`'s turn-rate and gyro scenarios measure against real
 time, so run them on a machine with no other openD3 client busy: on 29
 November they came out up to 9% off while another session's client was
-running, and within 1% of the expected rates without it.
+running, and within 1.3% in two runs without it.
 
 ## Pending
 

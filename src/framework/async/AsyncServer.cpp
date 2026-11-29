@@ -659,7 +659,7 @@ void idAsyncServer::ExecuteMapChange( void ) {
 
 #if OPEND3_ENABLE_BOTS
 	// OPEND3-GATED(D9): the upstream bot lifecycle carries metadata through
-	// callbacks that do not exist in Prey's v7 game contract.
+	// callbacks that do not exist in Doom 3's v8 game contract.
 	bool	botClient[MAX_ASYNC_CLIENTS];
 	idStr	botClientName[MAX_ASYNC_CLIENTS];
 
@@ -1751,7 +1751,7 @@ bool idAsyncServer::LocalClientSendVoiceMessage( const idBitMsg &msg ) {
 	if ( localClientNum < 0 || localClientNum >= MAX_ASYNC_CLIENTS ||
 		clients[localClientNum].clientState != SCS_INGAME || msg.GetSize() <= 0 || msg.GetSize() > 384 ) return false;
 #if defined( OPEND3 )
-	// OPEND3-GATED(D9): Prey's v7 idGame has no voice recipients.
+	// OPEND3-GATED(D9): Doom 3's v8 idGame has no voice recipients.
 	return false;
 #else
 	msg.BeginReading();
@@ -1766,7 +1766,7 @@ bool idAsyncServer::SendVoiceMessage( int clientNum, const idBitMsg &payload ) {
 	if ( client.clientState != SCS_INGAME ) return false;
 	if ( clientNum == localClientNum ) {
 #if defined( OPEND3 )
-		// OPEND3-GATED(D9): Prey's v7 idGame has no voice recipients.
+		// OPEND3-GATED(D9): Doom 3's v8 idGame has no voice recipients.
 		return false;
 #else
 		payload.BeginReading();
@@ -2128,7 +2128,7 @@ void idAsyncServer::ProcessUnreliableClientMessage( int clientNum, const idBitMs
 	switch( id ) {
 		case CLIENT_UNRELIABLE_MESSAGE_VOICE: {
 #if !defined( OPEND3 )
-			// OPEND3-GATED(D9): Prey's v7 idGame has no voice recipients.
+			// OPEND3-GATED(D9): Doom 3's v8 idGame has no voice recipients.
 			if ( client.clientState == SCS_INGAME && msg.GetRemainingData() > 0 && msg.GetRemainingData() <= 384 ) {
 				game->ServerReceiveVoice( clientNum, msg );
 			}
@@ -3894,7 +3894,7 @@ void idAsyncServer::SendReliableGameMessage( int clientNum, const idBitMsg &msg,
 	byte		msgBuf[MAX_MESSAGE_SIZE];
 
 	// OPEND3-GATED(D9): the route constants and recorder are part of the
-	// extended Q4 game/MVD contract, not Prey's game API v7.
+	// extended Q4 game/MVD contract, not Doom 3's game API v8.
 #if OPEND3_ENABLE_MVD
 	if ( captureDemo && idAsyncNetwork::multiViewDemo.IsRecording() ) {
 		const int routeClient = clientNum >= MAX_ASYNC_CLIENTS ? -1 : clientNum;
@@ -4580,7 +4580,7 @@ void idAsyncServer::ProcessDownloadRequestMessage( const netadr_t from, const id
 }
 
 #if OPEND3_ENABLE_BOTS
-// OPEND3-GATED(D9): no Prey v7 idNetworkSystem entry point exposes these
+// OPEND3-GATED(D9): no Doom 3 v8 idNetworkSystem entry point exposes these
 // helpers. They remain isolated for a future bot-contract design.
 /*
 ===============

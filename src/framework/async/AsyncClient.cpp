@@ -1057,7 +1057,7 @@ void idAsyncClient::AnswerRconVerify( bool success ) {
 	memset( &rconVerifyAddress, 0, sizeof( rconVerifyAddress ) );
 	rconVerifyTime = 0;
 #if !defined( OPEND3 )
-	// OPEND3-GATED(D9): Prey's v7 idGame has no rcon admin page callback.
+	// OPEND3-GATED(D9): Doom 3's v8 idGame has no rcon admin page callback.
 	if ( game != NULL ) {
 		game->ProcessRconReturn( success );
 	}
@@ -1488,7 +1488,7 @@ void idAsyncClient::ProcessUnreliableServerMessage( const idBitMsg &msg ) {
 					frame.SetSize( length );
 					frame.BeginReading();
 #if !defined( OPEND3 )
-					// OPEND3-GATED(D9): Prey's v7 idGame has no voice recipients.
+					// OPEND3-GATED(D9): Doom 3's v8 idGame has no voice recipients.
 					game->ClientReceiveVoice( frame );
 #endif
 					offset += length;
@@ -1614,7 +1614,7 @@ void idAsyncClient::ProcessUnreliableServerMessage( const idBitMsg &msg ) {
 			snapshotGameFrame = receivedSnapshotGameFrame;
 			snapshotGameTime = receivedSnapshotGameTime;
 
-			// Prey API v7 has a void snapshot reader; malformed-message handling
+			// Doom 3's API v8 has a void snapshot reader; malformed-message handling
 			// remains inside the game/bit-message readers rather than a v40 result.
 			game->ClientReadSnapshot(
 				clientNum, snapshotSequence, snapshotGameFrame, snapshotGameTime,
@@ -2348,7 +2348,7 @@ void idAsyncClient::ProcessPrintMessage( const netadr_t from, const idBitMsg &ms
 	idStr::Copynz( string, common->GetLanguageDict()->GetString( raw ), sizeof( string ) );
 	common->Printf( "%s\n", string );
 #if !defined( OPEND3 )
-	// OPEND3-GATED(D9): Prey's v7 idGame has no rcon admin page callback.
+	// OPEND3-GATED(D9): Doom 3's v8 idGame has no rcon admin page callback.
 	if ( opcode == SERVER_PRINT_RCON && game != NULL ) {
 		game->ReceiveRemoteConsoleOutput( string );
 	}
@@ -3139,7 +3139,7 @@ void idAsyncClient::RunFrame( bool allowBlocking ) {
 #if !defined( OPEND3 )
 	// Quake 4 services client work once per presentation frame, including
 	// reliable referee challenges and UI updates, even without a prediction tic.
-	// Prey's v7 idGame does its client work inside ClientPrediction.
+	// Doom 3's v8 idGame does its client work inside ClientPrediction.
 	game->ClientRun();
 #endif
 

@@ -5,8 +5,11 @@
 #include "../../../framework/licensee.h"
 
 #define IDI_ICON1 4001
+#define IDB_BITMAP_LOGO 4000
 
 IDI_ICON1 ICON "..\\..\\..\\..\\assets\\icons\\doom3.ico"
+// The start-up splash and the system console's logo (Sys_ShowSplash, win_syscon.cpp).
+IDB_BITMAP_LOGO BITMAP "..\\..\\..\\..\\assets\\splash\\doom3_splash.bmp"
 
 #define VER_FILEVERSION VERSION_MAJOR_RELEASE,VERSION_MINOR_RELEASE,VERSION_INTERNAL_BUILD,VERSION_BUILD_NUMBER
 #define VER_FILEVERSION_STR VERSION_STRING_DOTTED

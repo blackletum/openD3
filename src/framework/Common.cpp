@@ -8939,7 +8939,7 @@ void idCommonLocal::ShutdownGame( bool reloading ) {
 		// As above, publish the one-shot state before crossing the module boundary.
 		gameShutdownAfterDeclsCalled = true;
 #if !defined( OPEND3 )
-		// Prey's v7 idGame has one shutdown phase; its decls are released by Shutdown.
+		// Doom 3's v8 idGame has one shutdown phase; its decls are released by Shutdown.
 		game->ShutdownAfterDecls();
 #endif
 	}

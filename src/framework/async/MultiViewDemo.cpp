@@ -5880,7 +5880,7 @@ namespace {
 
 void MultiViewDemo_Disabled_f( const idCmdArgs &args ) {
 	(void)args;
-	common->Printf( "Multi-view demos are disabled for the Prey game API\n" );
+	common->Printf( "Multi-view demos are disabled for Doom 3's game API\n" );
 }
 
 }
@@ -5936,7 +5936,7 @@ void idMultiViewDemo::FreeRoam() {}
 bool idMultiViewDemo::QueryFileInfo( const char *name, mvdFileInfo_t &info ) {
 	(void)name;
 	info = mvdFileInfo_t();
-	info.error = "multi-view demos disabled for Prey game API v7";
+	info.error = "multi-view demos disabled for Doom 3's game API v8";
 	return false;
 }
 
@@ -6001,7 +6001,15 @@ void idMultiViewDemo::AutoTrack_f( const idCmdArgs &args ) { MultiViewDemo_Disab
 // Client-view recording, timedemo playback and thumbnails (upstream MP-22).
 bool idMultiViewDemo::IsClientRecording() const { return false; }
 bool idMultiViewDemo::IsClientViewPlayback() const { return false; }
-bool idMultiViewDemo::StartTimeDemo( const char *name, bool quitAfter ) { (void)name; (void)quitAfter; return false; }
+bool idMultiViewDemo::StartTimeDemo( const char *name, bool quitAfter ) {
+	common->Warning( "Can't time '%s': multi-view demos are disabled for Doom 3's game API", name != NULL ? name : "" );
+	if ( quitAfter ) {
+		// timeDemoQuit is for automated runs: end the run rather than leave it
+		// waiting for a timedemo that never starts.
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "quit\n" );
+	}
+	return false;
+}
 bool idMultiViewDemo::IsTimeDemo() const { return false; }
 int idMultiViewDemo::GetPlaybackLocalClient() const { return -1; }
 void idMultiViewDemo::CaptureClientSnapshot( const idBitMsg &msg, int messageStart, int clientGameFrame ) {

@@ -562,6 +562,30 @@ release of Doom 3 (1.3.1 packs):
     players has been run since. `opend3://` links compared 11 characters
     (openPREY's `openprey://`) with the 9 of `opend3://`, so every link was
     refused; no link has been opened since.
+- Doom 3 rules that the openPREY transplant had replaced (2026-11-29, same
+  build and settings):
+  - Choice values are drawn left-aligned again, as Doom 3 and upstream force
+    them: retail GUIs set `textalign` on 50 of their 67 choiceDefs from when
+    it did nothing. Seen on the stock System Options page at 1280x720:
+    "640x480", "No", "Stereo" and "On" start right after their labels.
+  - Window text is drawn in `foreColor`, not `hoverColor` under the
+    pointer, so the menus' own hover fades show again. Not seen: it needs
+    the pointer over a menu.
+  - `DECAL_MACRO` is Doom 3's (polygon offset, discrete, decal sort, no
+    shadows). Prey's version, which still serves `DECAL_ALPHATEST_MACRO`,
+    `SCORCH_MACRO` and `OVERLAY_MACRO`, forced translucent coverage, so 113
+    of retail Doom 3's 242 macro decals, the lit ones, skipped the depth fill
+    and took light without stencil shadows. Not looked at in a level.
+  - Create Server's rate presets are Doom 3's 8000, 9500 and 10500 and
+    upstream's 25600 for the highest, in place of openPREY's 12000 to 32000.
+    Checked by reading the code.
+  - The client carries the start-up splash and console logo again
+    (`IDB_BITMAP_LOGO`, `assets/splash/doom3_splash.bmp`, 768,040 bytes,
+    found in the staged executable's resources), and Meson stages the
+    bitmap on other platforms. The splash was not captured.
+  - `timeDemoQuit` of an `.mvd` warns "Can't time 'nothing.mvd':
+    multi-view demos are disabled for Doom 3's game API" and quits, where it
+    failed silently and left the run waiting.
 
 That is all that has been run. In particular, nothing here is evidence for:
 playing past the first cinematic, combat, AI, the PDA beyond its first page,
@@ -783,29 +807,25 @@ Listed roughly by how much they block a player.
       output, stereo 3D, VR, touch or experimental preview appears on
       openD3's pages, so each is reachable only as a CVar.
     - Demos: there are no network or multi-view demo commands (gate D9), and
-      no demo library or playback GUI in `baseod3`. The old-format reader
-      expects Quake 4's layout, so the retail `demos/demo1.demo` is expected
-      to fail (not run). `timeDemo` of an `.mvd` fails without a message,
-      and `timeDemoQuit` then does not quit. Playback's loading screen warns
-      about `guis/loading/generic.gui` and an image named `}`.
-    - openPREY rules on Doom 3 paths, none looked at on screen:
-      - choice values follow their `textalign`, where Doom 3 forces them
-        left (`ChoiceWindow.cpp`);
-      - hovered text takes `hoverColor` (`Window.cpp`);
-      - `DECAL_MACRO` is Prey's, with translucent coverage;
-      - `r_renderApi best` means OpenGL, justified by Prey's ARB stages;
-      - the server-rate presets are 12000 to 32000, where Doom 3 used 8000
-        to 10500.
-    - There is no start-up splash: the Windows resource has no logo bitmap,
-      and Meson stages no splash on other platforms.
+      no demo library or playback GUI in `baseod3`. Retail Doom 3 render
+      demos do not play: `timedemo demo1` stops at its first record with
+      "SCMD_STATE contains invalid emitter count 0". Doom 3's demos (version
+      1, no header) open the sound world's state with its time and listener,
+      where openD3 reads upstream's emitter count, and their entity, light
+      and view records keep Doom 3's own layout (pointer fields, the sound
+      index after the names, `weaponDepthHack`, version 2's `timeGroup` and
+      `xrayIndex`). Playing them needs a reader for Doom 3's format.
+      Playback's loading screen warns about `guis/loading/generic.gui` and an
+      image named `}`.
+    - `r_renderApi best` means OpenGL on desktop, where upstream means
+      Vulkan; the reason given is Prey's ARB interaction stages and a plan
+      document that does not exist. Which default openD3 wants is undecided.
     - Smaller items:
       - the fallback screen draws the stock splash instead of the retained
         start-up screen;
       - `reloadModels` and `reloadGuis` can miss a changed pack member;
       - `ArenaCampaign.cpp` still tests upstream's `game_sp` and `game_mp`
-        (the Arena ladder loads only with a campaign file);
-      - about 22 gate comments and two multi-view demo messages say "Prey's
-        v7" for Doom 3's game API version 8.
+        (the Arena ladder loads only with a campaign file).
 
 ## Naming
 

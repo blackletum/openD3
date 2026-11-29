@@ -277,7 +277,7 @@ void rvBSE::UpdateAttenuation()
 	idVec3 viewOrigin;
 	idMat3 viewAxis;
 #if defined(OPEND3)
-	// OPEND3-GATED(D3): no BSE callbacks are present in Prey's v7 idGame ABI.
+	// OPEND3-GATED(D3): no BSE callbacks are present in Doom 3's v8 idGame ABI.
 	viewOrigin = mCurrentOrigin;
 	viewAxis = mCurrentAxis;
 #else

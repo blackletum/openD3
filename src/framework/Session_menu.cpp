@@ -1712,14 +1712,15 @@ static int GetListenServerPlayerWarningLimit( const int serverRatePreset, const 
 			break;
 	}
 
-	// Manual mode: infer a safe listen target from net_serverMaxClientRate.
-	if ( maxClientRate <= 12000 ) {
+	// Manual mode: infer a safe listen target from net_serverMaxClientRate,
+	// against Doom 3's and upstream's preset rates below.
+	if ( maxClientRate <= 8000 ) {
 		return 3;
 	}
-	if ( maxClientRate <= 16000 ) {
+	if ( maxClientRate <= 9500 ) {
 		return 4;
 	}
-	if ( maxClientRate <= 24000 ) {
+	if ( maxClientRate <= 10500 ) {
 		return 5;
 	}
 	return LISTEN_SERVER_MAX_PLAYERS;
@@ -5676,25 +5677,31 @@ bool idSessionLocal::StartMenuServer() {
 			}
 			int maxclients = 0;
 			switch ( gui_configServerRate.GetInteger() ) {
+				// Doom 3's rates for its three internet presets, and upstream's
+				// for the highest (Doom 3 had 14000 for four players there).
 				case 1:
-					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 12000 );
+					// 128 kbits
+					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 8000 );
 					maxclients = 2;
 					break;
 				case 2:
-					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 16000 );
+					// 256 kbits
+					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 9500 );
 					maxclients = 3;
 					break;
 				case 3:
-					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 24000 );
+					// 384 kbits
+					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 10500 );
 					maxclients = 4;
 					break;
 				case 4:
-					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 32000 );
+					// highest internet preset: a modern high-bandwidth connection
+					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 25600 );
 					maxclients = LISTEN_SERVER_MAX_PLAYERS;
 					break;
 				default:
 					// unknown preset: fall back to modern defaults
-					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 32000 );
+					cvarSystem->SetCVarInteger( "net_serverMaxClientRate", 16000 );
 					maxclients = LISTEN_SERVER_MAX_PLAYERS;
 					break;
 			}
@@ -8215,7 +8222,7 @@ void idSessionLocal::DrawRetainedHome( int presentationTime ) {
 	if ( ( guiRetainedHome == guiRetainedPause || guiRetainedHome == guiRetainedPauseStrogg ) && mapSpawned &&
 		!com_skipGameDraw.GetBool() && GetLocalClientNum() >= 0 ) {
 		// The paused view stays behind the pause screen, under its scrim.
-		// Prey's v7 idGame::Draw takes no menu-pause flag.
+		// Doom 3's v8 idGame::Draw takes no menu-pause flag.
 		if ( !game->Draw( GetLocalClientNum() ) ) {
 			renderSystem->SetColor( colorBlack );
 			renderSystem->DrawStretchPic( 0, 0, 640, 480, 0, 0, 1, 1, declManager->FindMaterial( "_white" ) );
